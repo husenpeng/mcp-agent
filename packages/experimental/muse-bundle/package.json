@@ -1,7 +1,7 @@
 {
   "name": "@tomato/experimental-muse-bundle",
   "description": "Account-scoped profile and workspace memory across sessions and goal-round focus, switched on together.",
-  "version": "0.2.2-rc.2",
+  "version": "0.2.2-rc.3",
   "icon": "./icon.svg",
   "publishConfig": {
     "access": "public"
@@ -47,7 +47,8 @@
     "@tomato/experimental-focus": "workspace:*",
     "@tomato/experimental-memory": "workspace:*",
     "@tomato/experimental-muse-insights": "workspace:*",
-    "@tomato/experimental-tool-memory": "workspace:*"
+    "@tomato/experimental-tool-memory": "workspace:*",
+    "@tomato/memory-dream": "workspace:*"
   },
   "peerDependencies": {
     "@tomato/cordis": "workspace:~"

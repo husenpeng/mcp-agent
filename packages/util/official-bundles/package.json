@@ -1,7 +1,7 @@
 {
   "name": "@tomato/official-bundles",
   "description": "Installation-owned lists of official tomato bundles (shipped profile templates, optional, on-demand, and retired bundles) and the plugin manager's protected and presented packages",
-  "version": "0.2.2-rc.2",
+  "version": "0.2.2-rc.3",
   "publishConfig": {
     "access": "public"
   },

@@ -1,6 +1,6 @@
 {
   "name": "@tomato/plugin-tomato-market",
-  "version": "0.2.2-rc.2",
+  "version": "0.2.2-rc.3",
   "description": "Plugin markets for Tomato Harness: a curated marketing catalog of open-source plugins, MCP servers, and Skills, plus the open Tomato Harness plugin catalog.",
   "keywords": [
     "tomato-plugin",

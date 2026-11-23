@@ -1,7 +1,7 @@
 {
   "name": "@tomato/web-app",
   "description": "The tomato browser-surface bundle: the web patch layer over @tomato/base plus the runtime glue plugin (frontend dist serving, bash runtime variables, URL line)",
-  "version": "0.2.2-rc.2",
+  "version": "0.2.2-rc.3",
   "publishConfig": {
     "access": "public"
   },

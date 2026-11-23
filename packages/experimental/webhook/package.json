@@ -1,7 +1,7 @@
 {
   "name": "@tomato/webhook",
   "description": "Fire-and-forget webhook rule runtime that creates Workspace-backed Tomato Harness Sessions",
-  "version": "0.2.2-rc.2",
+  "version": "0.2.2-rc.3",
   "publishConfig": {
     "access": "public"
   },

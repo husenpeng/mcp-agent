@@ -1,7 +1,7 @@
 {
   "name": "@tomato/client-ui-plugin-market",
   "description": "Discover tab of the tomato web Plugins page: browse configured plugin market indexes and install their bundles",
-  "version": "0.2.2-rc.2",
+  "version": "0.2.2-rc.3",
   "publishConfig": {
     "access": "public"
   },

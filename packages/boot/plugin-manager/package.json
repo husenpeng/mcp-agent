@@ -1,7 +1,7 @@
 {
   "name": "@tomato/plugin-manager",
   "description": "Current-profile plugin and bundle management shared by tomato CLI, Web and agent tools",
-  "version": "0.2.2-rc.2",
+  "version": "0.2.2-rc.3",
   "publishConfig": {
     "access": "public"
   },

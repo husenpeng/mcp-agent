@@ -279,6 +279,9 @@ importers:
       tar:
         specifier: ^7.5.22
         version: 7.5.22
+      tomato-work-bridge:
+        specifier: workspace:*
+        version: link:plugins/tomato-work-bridge
       tsdown:
         specifier: ^0.22.2
         version: 0.22.14(publint@0.3.25)(tsx@4.23.15)(typescript@6.0.3)
@@ -12162,6 +12165,9 @@ importers:
       '@tomato/experimental-tool-memory':
         specifier: workspace:*
         version: link:../tool-memory
+      '@tomato/memory-dream':
+        specifier: workspace:*
+        version: link:../memory-dream
     devDependencies:
       '@tomato/agent':
         specifier: workspace:*
@@ -12254,6 +12260,9 @@ importers:
       '@tomato/client-test-runtime':
         specifier: workspace:*
         version: link:../../test-support/client-runtime
+      '@tomato/client-ui-chat':
+        specifier: workspace:*
+        version: link:../../client/ui-chat
       '@tomato/client-ui-conversation':
         specifier: workspace:*
         version: link:../../client/ui-conversation
@@ -13635,6 +13644,9 @@ importers:
 
   packages/experimental/tool-work-team:
     dependencies:
+      '@tomato/experimental-robot-room':
+        specifier: workspace:*
+        version: link:../experimental-robot-room
       '@tomato/schemastery':
         specifier: link:../../../vendor/schemastery
         version: link:../../../vendor/schemastery
@@ -13651,9 +13663,12 @@ importers:
       '@tomato/experimental-robot':
         specifier: workspace:*
         version: link:../robot
-      '@tomato/experimental-robot-crew':
+      '@tomato/experimental-robot-local':
         specifier: workspace:*
-        version: link:../experimental-robot-crew
+        version: link:../robot-local
+      '@tomato/experimental-robot-room-local':
+        specifier: workspace:*
+        version: link:../experimental-robot-room-local
       '@tomato/llm':
         specifier: workspace:*
         version: link:../../llm/llm
@@ -14037,26 +14052,69 @@ importers:
         specifier: 5.0.0
         version: 5.0.0
 
+  packages/experimental/wechat-ilink:
+    dependencies:
+      '@tomato/branded':
+        specifier: workspace:*
+        version: link:../../util/branded
+      '@tomato/schemastery':
+        specifier: link:../../../vendor/schemastery
+        version: link:../../../vendor/schemastery
+    devDependencies:
+      '@tomato/agent':
+        specifier: workspace:*
+        version: link:../../core/agent
+      '@tomato/agent-default-model':
+        specifier: workspace:*
+        version: link:../../core/agent-default-model
+      '@tomato/agent-loop-testkit':
+        specifier: workspace:*
+        version: link:../../test-support/agent-loop-testkit
+      '@tomato/cordis':
+        specifier: workspace:~
+        version: link:../../../vendor/cordis
+      '@tomato/llm':
+        specifier: workspace:*
+        version: link:../../llm/llm
+      '@tomato/llm-deepseek-api-key':
+        specifier: workspace:*
+        version: link:../../llm/llm-deepseek-api-key
+      '@tomato/llm-mock-server':
+        specifier: workspace:*
+        version: link:../../test-support/llm-mock-server
+      '@tomato/session':
+        specifier: workspace:*
+        version: link:../../core/session
+      '@tomato/system-prompt':
+        specifier: workspace:*
+        version: link:../../core/system-prompt
+
   packages/experimental/work-team-bundle:
     dependencies:
-      '@tomato/api-robot-crew-controller':
+      '@tomato/api-robot-controller':
         specifier: workspace:*
-        version: link:../../api/api-robot-crew-controller
-      '@tomato/client-ui-robot-crew':
+        version: link:../../api/robot-controller
+      '@tomato/api-robot-room-controller':
         specifier: workspace:*
-        version: link:../../client/client-ui-robot-crew
+        version: link:../../api/api-robot-room-controller
+      '@tomato/client-ui-robot-room':
+        specifier: workspace:*
+        version: link:../../client/client-ui-robot-room
       '@tomato/client-ui-settings-work-team':
         specifier: workspace:*
         version: link:../client-ui-settings-work-team
-      '@tomato/experimental-robot-crew-local':
+      '@tomato/experimental-robot-local':
         specifier: workspace:*
-        version: link:../experimental-robot-crew-local
-      '@tomato/experimental-robot-crew-remote':
+        version: link:../robot-local
+      '@tomato/experimental-robot-remote':
         specifier: workspace:*
-        version: link:../experimental-robot-crew-remote
-      '@tomato/experimental-tool-robot-crew':
+        version: link:../robot-remote
+      '@tomato/experimental-robot-room-local':
         specifier: workspace:*
-        version: link:../experimental-tool-robot-crew
+        version: link:../experimental-robot-room-local
+      '@tomato/experimental-robot-room-remote':
+        specifier: workspace:*
+        version: link:../experimental-robot-room-remote
       '@tomato/tool-work-team':
         specifier: workspace:*
         version: link:../tool-work-team
@@ -20705,6 +20763,27 @@ importers:
       '@tomato/client-connection':
         specifier: workspace:*
         version: link:../../packages/client/connection
+      '@tomato/cordis':
+        specifier: workspace:~
+        version: link:../../vendor/cordis
+
+  plugins/tomato-work-bridge:
+    dependencies:
+      '@tomato/client-locale':
+        specifier: workspace:*
+        version: link:../../packages/client/locale
+      '@tomato/client-ui-layout':
+        specifier: workspace:*
+        version: link:../../packages/client/ui-layout
+      '@tomato/client-ui-primitives':
+        specifier: workspace:*
+        version: link:../../packages/client/ui-primitives
+      '@tomato/client-ui-settings':
+        specifier: workspace:*
+        version: link:../../packages/client/ui-settings
+      '@tomato/client-ui-slots':
+        specifier: workspace:*
+        version: link:../../packages/client/ui-slots
       '@tomato/cordis':
         specifier: workspace:~
         version: link:../../vendor/cordis

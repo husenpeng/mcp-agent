@@ -1,7 +1,7 @@
 {
   "name": "@tomato/llm",
   "description": "Provider-neutral LLM service interface for the Tomato Harness",
-  "version": "0.2.2-rc.2",
+  "version": "0.2.2-rc.3",
   "publishConfig": {
     "access": "public"
   },

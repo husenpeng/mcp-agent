@@ -1,7 +1,7 @@
 {
   "name": "@tomato/work-team-bundle",
-  "description": "Optional Work Team layer: robot-based work teams with conversational robot creation, the crew canvas and team tab, and a work-team settings page",
-  "version": "0.2.2-rc.2",
+  "description": "Optional Work Team layer: persistent supervisor-led agent group chats with Superagent execution and conversational configuration",
+  "version": "0.2.2-rc.3",
   "publishConfig": {
     "access": "public"
   },
@@ -39,12 +39,14 @@
     }
   },
   "dependencies": {
-    "@tomato/api-robot-crew-controller": "workspace:*",
-    "@tomato/client-ui-robot-crew": "workspace:*",
+    "@tomato/api-robot-controller": "workspace:*",
+    "@tomato/api-robot-room-controller": "workspace:*",
+    "@tomato/client-ui-robot-room": "workspace:*",
     "@tomato/client-ui-settings-work-team": "workspace:*",
-    "@tomato/experimental-robot-crew-local": "workspace:*",
-    "@tomato/experimental-robot-crew-remote": "workspace:*",
-    "@tomato/experimental-tool-robot-crew": "workspace:*",
+    "@tomato/experimental-robot-local": "workspace:*",
+    "@tomato/experimental-robot-remote": "workspace:*",
+    "@tomato/experimental-robot-room-local": "workspace:*",
+    "@tomato/experimental-robot-room-remote": "workspace:*",
     "@tomato/tool-work-team": "workspace:*"
   },
   "peerDependencies": {

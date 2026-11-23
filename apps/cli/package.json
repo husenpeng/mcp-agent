@@ -1,7 +1,7 @@
 {
   "name": "@tomato/cli",
   "description": "tomato CLI: profile launch, plugin management, and configuration inspection",
-  "version": "0.2.2-rc.2",
+  "version": "0.2.2-rc.3",
   "publishConfig": {
     "access": "public"
   },
@@ -191,7 +191,8 @@
   },
   "tomato": {
     "runtimePackages": [
-      "tomato-market"
+      "tomato-market",
+      "tomato-work-bridge"
     ]
   }
 }

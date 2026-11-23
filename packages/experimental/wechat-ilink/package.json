@@ -1,0 +1,60 @@
+{
+  "name": "@tomato/wechat-ilink",
+  "description": "WeChat iLink bot channel that turns bound-account messages into Tomato Harness agent turns and sends the reply back",
+  "version": "0.2.2-rc.3",
+  "publishConfig": {
+    "access": "public"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/deepseek-ai/deepseek-harness.git",
+    "directory": "packages/experimental/wechat-ilink"
+  },
+  "type": "module",
+  "main": "lib/index.js",
+  "types": "lib/types/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./lib/types/index.d.ts",
+      "default": "./lib/index.js"
+    },
+    "./qr": {
+      "types": "./lib/types/qr.d.ts",
+      "default": "./lib/types/qr.js"
+    },
+    "./src/*": "./src/*",
+    "./package.json": "./package.json"
+  },
+  "files": [
+    "lib/index.js",
+    "lib/types/**/*.js",
+    "lib/types/**/*.d.ts",
+    "lib/types/**/*.d.ts.map",
+    "lib/**/*.js.map",
+    "src"
+  ],
+  "license": "MIT",
+  "peerDependencies": {
+    "@tomato/agent": "workspace:*",
+    "@tomato/agent-default-model": "workspace:*",
+    "@tomato/cordis": "workspace:~",
+    "@tomato/llm": "workspace:*",
+    "@tomato/session": "workspace:*",
+    "@tomato/system-prompt": "workspace:*"
+  },
+  "dependencies": {
+    "@tomato/branded": "workspace:*",
+    "@tomato/schemastery": "workspace:~"
+  },
+  "devDependencies": {
+    "@tomato/agent": "workspace:*",
+    "@tomato/agent-default-model": "workspace:*",
+    "@tomato/agent-loop-testkit": "workspace:*",
+    "@tomato/cordis": "workspace:~",
+    "@tomato/llm": "workspace:*",
+    "@tomato/llm-deepseek-api-key": "workspace:*",
+    "@tomato/llm-mock-server": "workspace:*",
+    "@tomato/session": "workspace:*",
+    "@tomato/system-prompt": "workspace:*"
+  }
+}
