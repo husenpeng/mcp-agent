@@ -41,6 +41,7 @@ const EXTRA_PACKAGES = [
   '@tomato/brand',
   '@tomato/gateway',
   '@tomato/telemetry',
+  'tomato-work-bridge',
 ] as const
 /** Private workspace packages that supply runtime plugins but are never published. */
 const PRIVATE_RUNTIME_PACKAGES = [
@@ -50,6 +51,7 @@ const PRIVATE_RUNTIME_PACKAGES = [
   'packages/tomato/brand',
   'packages/tomato/gateway',
   'packages/tomato/telemetry',
+  'plugins/tomato-work-bridge',
 ] as const
 
 /**
