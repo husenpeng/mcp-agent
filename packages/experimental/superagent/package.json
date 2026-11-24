@@ -1,7 +1,7 @@
 {
   "name": "@tomato/superagent",
   "description": "Superagent work vocabulary: triggers, threads, mandates, tickets, and the stage each ticket waits in",
-  "version": "0.2.2-rc.3",
+  "version": "0.2.2-rc.4",
   "publishConfig": {
     "access": "public"
   },

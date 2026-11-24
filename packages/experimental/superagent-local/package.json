@@ -1,7 +1,7 @@
 {
   "name": "@tomato/superagent-local",
   "description": "Runs one superagent ticket per in-process agent and reads the report its turn wrote",
-  "version": "0.2.2-rc.3",
+  "version": "0.2.2-rc.4",
   "publishConfig": {
     "access": "public"
   },

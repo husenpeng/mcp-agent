@@ -1,7 +1,7 @@
 {
   "name": "@tomato/experimental-auto-review",
   "description": "Per-tool LLM authorization review for the Tomato Harness Auto permission preset",
-  "version": "0.2.2-rc.3",
+  "version": "0.2.2-rc.4",
   "icon": "./icon.svg",
   "repository": {
     "type": "git",

@@ -1,7 +1,7 @@
 {
   "name": "@tomato/client-ui-settings-work-team",
   "description": "Settings page of the robot work team on the tomato web client's Plugins page: the defaults every work_team_create robot inherits and the model route of each published robot",
-  "version": "0.2.2-rc.3",
+  "version": "0.2.2-rc.4",
   "publishConfig": {
     "access": "public"
   },
