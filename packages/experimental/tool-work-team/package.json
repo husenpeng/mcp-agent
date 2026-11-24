@@ -1,7 +1,7 @@
 {
   "name": "@tomato/tool-work-team",
   "description": "Model-facing work_team_create tool that creates and configures persistent supervisor-led agent group chats",
-  "version": "0.2.2-rc.4",
+  "version": "0.2.2-rc.5",
   "publishConfig": {
     "access": "public"
   },

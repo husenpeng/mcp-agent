@@ -1,7 +1,7 @@
 {
   "name": "@tomato/client-ui-superagent",
   "description": "The team's tickets beside the conversation: submit work, watch the flow live, and step in mid-run",
-  "version": "0.2.2-rc.4",
+  "version": "0.2.2-rc.5",
   "publishConfig": { "access": "public" },
   "repository": {
     "type": "git",

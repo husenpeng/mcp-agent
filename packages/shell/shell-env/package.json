@@ -1,7 +1,7 @@
 {
   "name": "@tomato/shell-env",
   "description": "Tool-independent managed TOMATO_* shell environment registry",
-  "version": "0.2.2-rc.4",
+  "version": "0.2.2-rc.5",
   "publishConfig": {
     "access": "public"
   },

@@ -1,7 +1,7 @@
 {
   "name": "@tomato/work-team-bundle",
   "description": "Optional Work Team layer: persistent supervisor-led agent group chats with Superagent execution and conversational configuration",
-  "version": "0.2.2-rc.4",
+  "version": "0.2.2-rc.5",
   "publishConfig": {
     "access": "public"
   },

@@ -1,7 +1,7 @@
 {
   "name": "@tomato/desktop",
   "description": "Electron desktop shell for a bundled tomato runtime and external plugins",
-  "version": "0.2.2-rc.4",
+  "version": "0.2.2-rc.5",
   "private": true,
   "license": "MIT",
   "author": {

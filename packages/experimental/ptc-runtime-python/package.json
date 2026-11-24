@@ -1,7 +1,7 @@
 {
   "name": "@tomato/experimental-ptc-runtime-python",
   "description": "CPython subprocess implementation of the Tomato Harness PTC execution seam",
-  "version": "0.2.2-rc.4",
+  "version": "0.2.2-rc.5",
   "repository": {
     "type": "git",
     "url": "git+https://github.com/deepseek-ai/deepseek-harness.git",
