@@ -12,7 +12,7 @@ import { RemoteError } from '@tomato/typert-protocol'
 import { describe, expect, it, vi } from 'vitest'
 import type { RobotCapabilityCatalog } from '@tomato/api-robot-controller/client'
 import { apply, inject } from '../src/client/index.ts'
-import type { RobotInjected } from '../src/client/RobotPage.tsx'
+import type { RobotInjected } from '../src/client/types.ts'
 
 const CATALOG: RobotCapabilityCatalog = {
   skills: [{ value: 'brand-insight', label: 'brand-insight' }],
@@ -20,6 +20,7 @@ const CATALOG: RobotCapabilityCatalog = {
   tools: [{ value: 'web_search', label: 'web_search' }],
   mcpServers: [],
   workspaceRoots: [{ value: '/work', label: 'Work', path: '/work' }],
+  memoryAvailable: true,
 }
 
 /** One captured `slots.register` declaration. */
@@ -56,6 +57,9 @@ async function bench() {
   await provide('layout', { selectPanel: vi.fn() })
   await provide('uiWorkspace', { startSession: vi.fn(), listDirectory: vi.fn(), pickDirectory: vi.fn() })
   await provide('uiConversation', { binding: () => ({ target: () => createSnapshotStore(undefined) }) })
+  await provide('conversation', {
+    blocks: { set: vi.fn(), storeFor: () => createSnapshotStore(undefined), forget: vi.fn() },
+  })
   await provide('sessions', {
     list: createSnapshotStore({ ids: [], byId: {}, phase: 'ready', projectionsBySession: {} }),
   })
@@ -65,6 +69,7 @@ async function bench() {
     capabilities,
     publish: vi.fn(), instantiate: vi.fn(), rebind: vi.fn(), install: vi.fn(), remove: vi.fn(), hire: vi.fn(),
     start: vi.fn(), cancel: vi.fn(), interrupt: vi.fn(), correct: vi.fn(),
+    prepareConversation: vi.fn(), openConversation: vi.fn(),
   })
   const presetCatalog = vi.fn(async () => ({
     ok: true as const,

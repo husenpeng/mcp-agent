@@ -12,6 +12,7 @@ import { DomainFacility } from '@tomato/storage-domain'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { MemoryMediaPool, MemoryStorageBackend } from '../../../storage/storage-domain/tests/helpers/memory-backend.ts'
 import { apply as applyRuntime, inject as runtimeInject, name as runtimeName } from '../src/index.ts'
+import { installPresetStub } from './preset-stub.ts'
 
 function makeSpec(triggers: readonly Trigger[]): RobotSpec {
   return {
@@ -109,6 +110,7 @@ async function bench() {
     }
   })
   await ctx.plugin(LocalRobots)
+  installPresetStub(ctx)
   await ctx.plugin({ name: runtimeName, inject: runtimeInject, apply: applyRuntime })
   await ctx.plugin({ name: triggerName, inject: triggerInject, apply: applyTriggers })
   return { ctx, adapter }

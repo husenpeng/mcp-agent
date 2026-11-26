@@ -1002,6 +1002,15 @@ const SERVICE_ROLES: ServiceRole[] = [
     note: 'Owns versioned robot specifications, instantiation, and run control; the service definition declares the contract and an installed provider owns execution, persistence, and A2A transport.',
   },
   {
+    key: 'robotConversations',
+    pkg: 'experimental-robot',
+    title: 'Robot conversation composition and Session opening',
+    mode: 'core',
+    implementations: ['experimental-robot-runtime'],
+    consumers: ['api-robot-controller', 'client-ui-robot'],
+    note: 'Resolves and registers a robot hidden preset, opens one conversation Session bound to it, and is consumed by the Remote controller and the robot page; the preset child that contributes the mission and filters lives in robot-agent.',
+  },
+  {
     key: 'robotTemplates',
     pkg: 'experimental-robot',
     title: 'Robot template registry',

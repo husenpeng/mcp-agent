@@ -11,6 +11,7 @@ import { DomainFacility } from '@tomato/storage-domain'
 import { describe, expect, it } from 'vitest'
 import { MemoryMediaPool, MemoryStorageBackend } from '../../../storage/storage-domain/tests/helpers/memory-backend.ts'
 import { apply, inject, name } from '../src/index.ts'
+import { installPresetStub } from './preset-stub.ts'
 
 const BASE = {
   name: 'Reviewer',
@@ -103,6 +104,7 @@ describe('robot runtime with the production AgentLoop', () => {
         }
       })
       await ctx.plugin(LocalRobots)
+      installPresetStub(ctx)
       await ctx.plugin({ name, inject, apply })
 
       const revision = await ctx.robots.publish(structuredClone(BASE))

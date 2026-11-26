@@ -17,10 +17,18 @@ const robotRunRecordSchema = z.object({
   runId: z.string().min(1).transform(value => brandString<RunId>(value)),
 }).strict()
 
+const robotConversationRecordSchema = z.object({
+  robotId: z.string().min(1).transform(value => brandString<RobotId>(value)),
+}).strict()
+
 const robotRunStateSchema = robotRunRecordSchema.nullable()
+const robotConversationStateSchema = robotConversationRecordSchema.nullable()
 
 /** Projected robot-run identity of one Session. */
 export type RobotRunState = z.infer<typeof robotRunRecordSchema>
+
+/** Projected robot-conversation identity of one Session. */
+export type RobotConversationState = z.infer<typeof robotConversationRecordSchema>
 
 /** Current run identity, or null for a Session no robot run drives. */
 export const robotRunProjectionDefinition = {
@@ -37,3 +45,19 @@ export const robotRunProjectionDefinition = {
   },
   wire: { viewSchema: robotRunStateSchema, view: state => state },
 } satisfies ProjectionDefinition<'robotRun', RobotRunState | null>
+
+/** Current conversation identity, or null for a Session that is not a robot conversation. */
+export const robotConversationProjectionDefinition = {
+  key: 'robotConversation',
+  stateVersion: 1,
+  stateSchema: robotConversationStateSchema,
+  init: () => null,
+  apply: (state, event: SessionEvent) => {
+    const record = pluginRecordOf(event)
+    if (record?.type !== 'plugin:robot/conversation') return state
+    // A malformed record is skipped; throwing would fail every later read of this Session.
+    const parsed = robotConversationRecordSchema.safeParse(record.data)
+    return parsed.success ? parsed.data : state
+  },
+  wire: { viewSchema: robotConversationStateSchema, view: state => state },
+} satisfies ProjectionDefinition<'robotConversation', RobotConversationState | null>

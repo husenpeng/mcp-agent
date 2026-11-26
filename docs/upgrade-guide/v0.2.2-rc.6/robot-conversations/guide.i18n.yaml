@@ -1,0 +1,16 @@
+# Bilingual-pair consistency record for guide.md (docs/i18n/README.md): per heading
+# section, a hash of its English and Chinese blocks outside code blocks and generated regions.
+# After editing either side, bring the other along and re-record with:
+#   pnpm run verify-translation-pairing --write docs/upgrade-guide/v0.2.2-rc.6/robot-conversations/guide.md
+/:
+  en: 27ac7f2c3499d431
+  zh: 49f62ea0930be1f6
+/robot-conversations:
+  en: cdf6b822e1f7e517
+  zh: b74aaac55b01bb99
+/robot-conversations/change:
+  en: 40bb705ce1e8db13
+  zh: 3436d2333d6ffdc6
+/robot-conversations/migration:
+  en: f89cfddc99dc6312
+  zh: 8c6435c9eba6076a

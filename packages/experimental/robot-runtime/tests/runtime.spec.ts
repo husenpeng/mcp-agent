@@ -2,12 +2,13 @@ import AgentRegistry, { AgentModel, modelSelectionProjectionDefinition } from '@
 import type { Agent, AgentHandle, CreateAgentOptions } from '@tomato/agent'
 import { createInboxStub } from '@tomato/agent-loop-testkit'
 import AgentDefaultModelConfig from '@tomato/agent-default-model'
+import { brandString } from '@tomato/branded'
 import { Context } from '@tomato/cordis'
 import type { RobotSpec, Robots, Run, RunId } from '@tomato/experimental-robot'
 import { isTerminalRunState } from '@tomato/experimental-robot'
 import LocalRobots from '@tomato/experimental-robot-local'
 import { createAssistantMessage, createUserMessage } from '@tomato/llm'
-import SessionStore from '@tomato/session'
+import SessionStore, { SessionLogOffset, pluginRecordOf } from '@tomato/session'
 import type { Session, SessionEvent, SessionId, UserMessage } from '@tomato/session'
 import SessionProjectionRegistry from '@tomato/session-projection'
 import Storage from '@tomato/storage'
@@ -151,6 +152,7 @@ async function bench(script: Script, options: BenchOptions = {}) {
   const sections: unknown[] = []
   const filters: unknown[] = []
   const presets: unknown[] = []
+  const presetRegistrations: { id: string; config: Record<string, unknown>; hidden?: boolean }[] = []
   const skillQueries: unknown[] = []
   const skillRestrictions: unknown[] = []
   const created: CreateAgentOptions[] = []
@@ -162,6 +164,22 @@ async function bench(script: Script, options: BenchOptions = {}) {
   ctx.provide('tools', {
     restrict: (filter: unknown) => { filters.push(filter); return () => {} },
     definitions: () => options.tools ?? [],
+  } as never)
+  const registeredPresets = new Set<string>()
+  ctx.provide('agentPresets', {
+    register: async (definition: { id: string; hidden?: boolean; plugins: readonly { config: Record<string, unknown> }[] }) => {
+      if (registeredPresets.has(definition.id)) throw new Error(`Duplicate agent preset: ${definition.id}`)
+      registeredPresets.add(definition.id)
+      presetRegistrations.push({
+        id: definition.id,
+        ...(definition.hidden === undefined ? {} : { hidden: definition.hidden }),
+        config: definition.plugins[0]?.config ?? {},
+      })
+      return async () => { registeredPresets.delete(definition.id) }
+    },
+    resolve: async (id: string) => ({ id }),
+    mount: async (_scope: unknown, id: string) => ({ id }),
+    list: async () => [],
   } as never)
   if (options.skillRegistry !== false) {
     ctx.provide('skills', {
@@ -194,8 +212,14 @@ async function bench(script: Script, options: BenchOptions = {}) {
     } as never)
   }
   if (options.withPresets === true) {
+    const names = ['read-only', 'workspace-write', 'danger-full-access']
     ctx.provide('permissionPresets', {
-      names: ['read-only', 'workspace-write', 'danger-full-access'],
+      names,
+      catalog: () => ({
+        options: names.map(value => ({ value, name: value })),
+        defaultOptions: [],
+        defaultPreset: 'workspace-write',
+      }),
       resolve: (preset: string) => ({ name: preset }),
       set: (session: Session, preset: string) => {
         if (options.failPreset === preset) throw new Error(`permission: unknown preset "${preset}" (known: read-only, workspace-write, danger-full-access)`)
@@ -276,7 +300,7 @@ async function bench(script: Script, options: BenchOptions = {}) {
   }
 
   return {
-    ctx, sections, filters, presets, created, skillQueries, skillRestrictions,
+    ctx, sections, filters, presets, presetRegistrations, created, skillQueries, skillRestrictions,
     disposed: () => disposed, followups: () => followups,
   }
 }
@@ -304,6 +328,12 @@ async function startRun(robots: Robots, spec: RobotSpec = copy()): Promise<Run> 
   return robots.start(robot.id, { message: 'review the diff' })
 }
 
+/** The composition the runtime registered for the run's robot. */
+function presetConfigOf(test: Awaited<ReturnType<typeof bench>>): Record<string, unknown> {
+  expect(test.presetRegistrations).toHaveLength(1)
+  return test.presetRegistrations[0]?.config ?? {}
+}
+
 describe('robot runtime', () => {
   it('keeps only the MCP servers the specification selects', async () => {
     const spec = copy()
@@ -320,7 +350,10 @@ describe('robot runtime', () => {
     try {
       const run = await startRun(test.ctx.robots, spec)
       await expect(waitForRun(test.ctx.robots, run.id)).resolves.toMatchObject({ state: 'succeeded' })
-      expect(test.filters).toEqual([{ allow: ['read', 'mcp__github__create_issue'], deny: ['bash'] }])
+      expect(test.presetRegistrations).toHaveLength(1)
+      expect(test.presetRegistrations[0]?.id).toMatch(/^robot:/)
+      expect(test.presetRegistrations[0]?.hidden).toBe(true)
+      expect(test.presetRegistrations[0]?.config).toMatchObject({ allow: ['read', 'mcp__github__create_issue'], deny: ['bash'] })
     } finally {
       await test.ctx.fiber.dispose()
     }
@@ -334,7 +367,7 @@ describe('robot runtime', () => {
     try {
       const run = await startRun(test.ctx.robots)
       await expect(waitForRun(test.ctx.robots, run.id)).resolves.toMatchObject({ state: 'succeeded' })
-      expect(test.filters).toEqual([{ allow: ['read'], deny: ['bash'] }])
+      expect(presetConfigOf(test)).toMatchObject({ allow: ['read'], deny: ['bash'] })
     } finally {
       await test.ctx.fiber.dispose()
     }
@@ -427,7 +460,7 @@ describe('robot runtime', () => {
     try {
       const run = await startRun(test.ctx.robots, spec)
       await expect(waitForRun(test.ctx.robots, run.id)).resolves.toMatchObject({ state: 'succeeded' })
-      expect(test.filters).toEqual([{ allow: ['read', 'bash', 'mcp__github__create_issue'], deny: ['bash'] }])
+      expect(presetConfigOf(test)).toMatchObject({ allow: ['read', 'bash', 'mcp__github__create_issue'], deny: ['bash'] })
     } finally {
       await test.ctx.fiber.dispose()
     }
@@ -440,7 +473,8 @@ describe('robot runtime', () => {
     try {
       const run = await startRun(test.ctx.robots, spec)
       await expect(waitForRun(test.ctx.robots, run.id)).resolves.toMatchObject({ state: 'succeeded' })
-      expect(test.filters).toEqual([{ deny: ['bash'] }])
+      expect(presetConfigOf(test)).toMatchObject({ deny: ['bash'] })
+      expect(presetConfigOf(test).allow).toBeUndefined()
     } finally {
       await test.ctx.fiber.dispose()
     }
@@ -454,7 +488,7 @@ describe('robot runtime', () => {
       const run = await startRun(test.ctx.robots, spec)
       await expect(waitForRun(test.ctx.robots, run.id)).resolves.toMatchObject({ state: 'succeeded' })
       expect(test.skillQueries).toEqual([{ cwd: '/tmp/workspace' }])
-      expect(test.skillRestrictions).toEqual([{ allow: ['office-docx'] }])
+      expect(presetConfigOf(test)).toMatchObject({ skills: ['office-docx'] })
     } finally {
       await test.ctx.fiber.dispose()
     }
@@ -494,10 +528,10 @@ describe('robot runtime', () => {
       const run = await startRun(test.ctx.robots)
       await expect(waitForRun(test.ctx.robots, run.id)).resolves.toMatchObject({ state: 'succeeded', output: 'reviewed' })
       await waitUntil(() => test.disposed() === 1)
-      expect(test.sections).toMatchObject([{ name: 'robot:mission', order: -500 }])
-      expect(test.filters).toEqual([{ allow: ['read'], deny: ['bash'] }])
+      expect(presetConfigOf(test)).toMatchObject({ allow: ['read'], deny: ['bash'] })
+      expect(presetConfigOf(test).promptText).toContain('## Robot mission\nReview changes')
       expect(test.presets).toEqual([])
-      expect(test.created[0]?.meta).toEqual({ cwd: '/tmp/workspace' })
+      expect(test.created[0]?.meta).toEqual({ cwd: '/tmp/workspace', agentPreset: expect.stringMatching(/^robot:/) as string })
       // A specification without a model override keeps the deployment default.
       expect(test.created[0]?.agentOptions).toMatchObject({ provider: 'test-provider', model: 'test-model' })
     } finally {
@@ -681,7 +715,8 @@ describe('robot runtime', () => {
     try {
       const run = await startRun(test.ctx.robots, spec)
       await expect(waitForRun(test.ctx.robots, run.id)).resolves.toMatchObject({ state: 'succeeded' })
-      expect(test.filters).toEqual([{ deny: ['bash'] }])
+      expect(presetConfigOf(test)).toMatchObject({ deny: ['bash'] })
+      expect(presetConfigOf(test).allow).toBeUndefined()
       expect(test.presets).toEqual([[test.created[0]?.sessionId, 'workspace-write']])
     } finally {
       await test.ctx.fiber.dispose()
@@ -698,7 +733,8 @@ describe('robot runtime', () => {
       expect(settled.state).toBe('failed')
       expect(settled.error).toContain('robot permission preset "legacy" is unavailable in this deployment')
       expect(test.presets).toEqual([])
-      expect(test.disposed()).toBe(1)
+      expect(test.created).toEqual([])
+      expect(test.disposed()).toBe(0)
     } finally {
       await test.ctx.fiber.dispose()
     }
@@ -725,8 +761,9 @@ describe('robot runtime', () => {
     try {
       const run = await startRun(test.ctx.robots, spec)
       await expect(waitForRun(test.ctx.robots, run.id)).resolves.toMatchObject({ state: 'succeeded' })
-      expect(test.filters).toEqual([])
-      expect(test.sections).toMatchObject([{ name: 'robot:mission', text: '## Robot mission\nReview changes' }])
+      expect(presetConfigOf(test).allow).toBeUndefined()
+      expect(presetConfigOf(test).deny).toEqual([])
+      expect(presetConfigOf(test).promptText).toBe('## Robot mission\nReview changes')
     } finally {
       await test.ctx.fiber.dispose()
     }
@@ -797,7 +834,7 @@ describe('robot runtime', () => {
       test.ctx.provide('workspaceRegistry', { list: () => [{ path: '/registered/first' }] } as never)
       const run = await startRun(test.ctx.robots, spec)
       await expect(waitForRun(test.ctx.robots, run.id)).resolves.toMatchObject({ state: 'succeeded' })
-      expect(test.created[0]?.meta).toEqual({ cwd: '/registered/first' })
+      expect(test.created[0]?.meta).toEqual({ cwd: '/registered/first', agentPreset: expect.stringMatching(/^robot:/) as string })
     } finally {
       await test.ctx.fiber.dispose()
     }
@@ -810,7 +847,7 @@ describe('robot runtime', () => {
     try {
       const run = await startRun(test.ctx.robots, spec)
       await expect(waitForRun(test.ctx.robots, run.id)).resolves.toMatchObject({ state: 'succeeded' })
-      expect(test.created[0]?.meta).toEqual({ cwd: process.cwd() })
+      expect(test.created[0]?.meta).toEqual({ cwd: process.cwd(), agentPreset: expect.stringMatching(/^robot:/) as string })
     } finally {
       await test.ctx.fiber.dispose()
     }
@@ -872,6 +909,67 @@ describe('robot runtime', () => {
       expect(settled).toMatchObject({ state: 'cancelled' })
       expect(settled.error).toContain('paused')
       await waitUntil(() => test.disposed() === 1)
+    } finally {
+      await test.ctx.fiber.dispose()
+    }
+  })
+
+  it('prepares a robot preset through the conversation provider and reuses it until the composition changes', async () => {
+    const test = await bench(completedText('reviewed'))
+    try {
+      const revision = await test.ctx.robots.publish(copy())
+      const robot = await test.ctx.robots.instantiate(revision.ref)
+      await expect(test.ctx.robotConversations.prepare(robot.id)).resolves.toEqual({ presetId: `robot:${robot.id}` })
+      expect(test.presetRegistrations).toHaveLength(1)
+      expect(test.presetRegistrations[0]?.config.promptText).toContain('Review changes')
+
+      // The same bound revision reuses the registered generation.
+      await expect(test.ctx.robotConversations.prepare(robot.id)).resolves.toEqual({ presetId: `robot:${robot.id}` })
+      expect(test.presetRegistrations).toHaveLength(1)
+
+      // A rebind to a new mission changes the fingerprint and registers again.
+      const next = copy()
+      next.goal.mission = 'Review twice'
+      const published = await test.ctx.robots.publish(next, revision.ref)
+      await test.ctx.robots.rebind(robot.id, published.ref)
+      await expect(test.ctx.robotConversations.prepare(robot.id)).resolves.toEqual({ presetId: `robot:${robot.id}` })
+      expect(test.presetRegistrations).toHaveLength(2)
+      expect(test.presetRegistrations[1]?.config.promptText).toContain('Review twice')
+    } finally {
+      await test.ctx.fiber.dispose()
+    }
+  })
+
+  it('opens a conversation Session bound to the robot preset and records it', async () => {
+    const test = await bench(completedText('reviewed'), { withPresets: true })
+    try {
+      const revision = await test.ctx.robots.publish(copy())
+      const robot = await test.ctx.robots.instantiate(revision.ref)
+      const opened: SessionId[] = []
+      test.ctx.provide('sessionController', {
+        create: async (request: { cwd: string; agentPreset?: string }) => {
+          const sessionId = brandString<SessionId>(`conversation-${opened.length + 1}`)
+          opened.push(sessionId)
+          await test.ctx.agents.create({
+            sessionId,
+            meta: { cwd: request.cwd, ...request.agentPreset === undefined ? {} : { agentPreset: request.agentPreset } },
+            setup: async (agentCtx) => {
+              if (request.agentPreset !== undefined) await test.ctx.agentPresets.mount(agentCtx, request.agentPreset)
+            },
+          })
+          return { sessionId }
+        },
+        selectModel: async () => ({ selected: { provider: 'test-provider', model: 'test-model' } }),
+      } as never)
+
+      await expect(test.ctx.robotConversations.open(robot.id)).resolves.toEqual({ sessionId: 'conversation-1' })
+      const session = test.ctx.sessions.get(opened[0]!)
+      if (session === undefined) throw new Error('the conversation Session was not published')
+      const records = session.snapshotEvents(SessionLogOffset(0)).map(pluginRecordOf).filter(record => record !== undefined)
+      expect(records).toEqual(expect.arrayContaining([
+        expect.objectContaining({ type: 'plugin:robot/conversation', data: { robotId: robot.id } }),
+      ]))
+      expect(test.presets).toEqual([[opened[0], 'workspace-write']])
     } finally {
       await test.ctx.fiber.dispose()
     }

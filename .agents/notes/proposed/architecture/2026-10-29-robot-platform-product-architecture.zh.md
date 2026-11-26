@@ -127,7 +127,7 @@ Tomato 已经拥有持久化部件——Session 日志、投影、jobs、schedul
 | 规格到 agent | `preset`、`persona`、`subagent` |
 | 产物与边界 | `deliverables`、`workspace`、`credentials`、`sandbox`、`permission-presets`、`interaction` |
 
-- 团队级 `robot-control` Session 保存 spec 发布、roster、task 和邮箱事件；每次 run 有自己的 Session；`storage-domain` 为两者建索引。
+- 团队级 `robot-control` Session 保存 spec 发布、roster、task 和邮箱事件；交互会话是一条绑定机器人隐藏 preset 的 Session，触发器 run 各有自己的 Session；`storage-domain` 为两者建索引。
 - 持久事件属于 `robot/*`、`task/*` 和 `a2a/*` 领域；机队视图、任务看板和 Comms 都是投影。
 - 能力缝三角齐备：`@tomato/robot` 定义 `ctx.robots`，`@tomato/robot-runtime` 提供实现，UI、API 和工具消费它。
 - 切片 1 以 `@tomato/experimental-robot`、`@tomato/experimental-robot-local` 与 `@tomato/experimental-robot-runtime` 落地服务定义、存储提供者与执行器；晋升把定义与执行器映射为 `@tomato/robot` 与 `@tomato/robot-runtime`，存储提供者保持为本地实现。
@@ -147,7 +147,7 @@ Tomato 已经拥有持久化部件——Session 日志、投影、jobs、schedul
 ### 既定决策
 
 1. 控制面是 `robot-control` 类型的 Session，不是独立事件存储。切片 1 把持久状态放在 `tomato_robot` 存储域中，因为持久 Session kind 需要一次会话格式变更；Session 日志控制面仍是回放与投影的目标。
-2. 每次 run 使用独立 Session，不是每个机器人一条长 Session。
+2. 交互式机器人会话是一条绑定机器人隐藏 agent preset 的普通 Session；后续消息留在其中，不开启 run。触发器 run 仍每次使用独立 Session。[ADR 0017](../../../../docs/tomato/adr/0017-robot-conversations.md) 修正了原先只按 run 划分 Session 的决定。
 3. 首个 A2A 传输是本地邮箱；HTTP 沿用同一信封。
 4. 共享记忆是新包 `@tomato/robot-memory`，不扩展 `@tomato/experimental-memory`。[长期记忆提案](../feature/2026-11-05-long-term-memory-for-muse-and-robots.zh.md) 修正了这项决定：`ctx.memory` 保留唯一读取面与按作用域的写入策略，`@tomato/robot-memory` 成为面向机器人的策略与组装层。
 5. 权威模型同时使用 `reportsTo` 与能力 ACL；单独任何一个都不够。
@@ -156,9 +156,9 @@ Tomato 已经拥有持久化部件——Session 日志、投影、jobs、schedul
 
 **基于 DS Bot 构建** —— 否决：它把机器人绑定到聊天 Session，创建路径是对话，机器人之间的投递没有重试、去重或跨进程保证。借鉴它的界面经验不等于复用它的产品模型。
 
-**以聊天为主界面** —— 否决：聊天记录无法显示队列深度、预算、依赖边或待审批，而且会把每个操作都变成消息。对话保留为干预通道。
+**以聊天为主界面** —— 作为控制面否决：聊天记录无法显示队列深度、预算、依赖边或待审批，而且会把每个操作都变成消息。对话是机器人自身工作的交互路径，run 与触发器词汇仍是自动化记录。
 
-**每个机器人一条长 Session** —— 否决：它把每次 run 的上下文、预算和回放与之前所有 run 耦合，让取消和重试含混不清，并迫使压缩机制承载执行状态。按 run 划分的 Session 让每次激活都可检查。
+**每个机器人一条长 Session** —— 原先否决：它把每次 run 的上下文、预算和回放与之前所有 run 耦合，让取消和重试含混不清，并迫使压缩机制承载执行状态。[ADR 0017](../../../../docs/tomato/adr/0017-robot-conversations.md) 为交互会话采纳了它，同时触发器 run 保留按 run 划分的 Session，因此自动化仍可检查，聊天界面也保留上下文。
 
 **为控制面单独建事件存储** —— 否决：Session 日志已经提供持久追加、回放、投影、导出和迁移。第二个存储只会为同一批事实增加第二套一致性模型。
 

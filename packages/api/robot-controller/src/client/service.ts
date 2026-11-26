@@ -12,6 +12,7 @@ import type {
   Robot, RobotCancelRequest, RobotCapabilitiesRequest, RobotCapabilityCatalog, RobotCorrectRequest, RobotHireRequest,
   RobotInstallRequest, RobotInstantiateRequest, RobotInterruptRequest, RobotPublishRequest, RobotRebindRequest,
   RobotRemoveRequest, RobotRunsRequest, RobotSnapshotFrame, RobotSpecRevision, RobotStartRequest, Run,
+  RobotConversationOpened, RobotConversationPrepared, RobotConversationRequest,
 } from '../types.ts'
 import type { RobotRunsModel, RobotRunsSource } from './model.ts'
 
@@ -65,6 +66,18 @@ export interface RobotRemote {
    * @returns the accepted run, or the business/transport failure.
    */
   start(request: RobotStartRequest): Promise<RemoteResult<Run>>
+  /**
+   * Prepare a robot's hidden conversation composition without opening one.
+   * @param request - robot to prepare.
+   * @returns the hidden preset id, or the business/transport failure.
+   */
+  prepareConversation(request: RobotConversationRequest): Promise<RemoteResult<RobotConversationPrepared>>
+  /**
+   * Open one new conversation Session for a robot.
+   * @param request - robot whose conversation to open.
+   * @returns the created Session, or the business/transport failure.
+   */
+  openConversation(request: RobotConversationRequest): Promise<RemoteResult<RobotConversationOpened>>
   /**
    * Cancel one run.
    * @param request - run to cancel.
@@ -149,6 +162,18 @@ export interface IRobotRuns {
    * @returns the accepted run, or the business/transport failure.
    */
   start(request: RobotStartRequest): Promise<RemoteResult<Run>>
+  /**
+   * Prepare a robot's hidden conversation composition without opening one.
+   * @param request - robot to prepare.
+   * @returns the hidden preset id, or the business/transport failure.
+   */
+  prepareConversation(request: RobotConversationRequest): Promise<RemoteResult<RobotConversationPrepared>>
+  /**
+   * Open one new conversation Session for a robot.
+   * @param request - robot whose conversation to open.
+   * @returns the created Session, or the business/transport failure.
+   */
+  openConversation(request: RobotConversationRequest): Promise<RemoteResult<RobotConversationOpened>>
   /**
    * Cancel one run.
    * @param request - run to cancel.
@@ -265,6 +290,24 @@ export class ClientRobotRuns extends Service implements IRobotRuns {
 
   start(request: RobotStartRequest): Promise<RemoteResult<Run>> {
     return this.remote.robot.start(request)
+  }
+
+  /**
+   * Prepare a robot's hidden conversation composition without opening one.
+   * @param request - robot to prepare.
+   * @returns the hidden preset id, or the business/transport failure.
+   */
+  prepareConversation(request: RobotConversationRequest): Promise<RemoteResult<RobotConversationPrepared>> {
+    return this.remote.robot.prepareConversation(request)
+  }
+
+  /**
+   * Open one new conversation Session for a robot.
+   * @param request - robot whose conversation to open.
+   * @returns the created Session, or the business/transport failure.
+   */
+  openConversation(request: RobotConversationRequest): Promise<RemoteResult<RobotConversationOpened>> {
+    return this.remote.robot.openConversation(request)
   }
 
   cancel(request: RobotCancelRequest): Promise<RemoteResult<void>> {

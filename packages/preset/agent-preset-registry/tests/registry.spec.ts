@@ -80,6 +80,15 @@ describe('declarative preset revisions', () => {
     expect(roster.presets.find(row => row.id === 'standard')?.isDefault).toBe(true)
   })
 
+  it('keeps a hidden definition resolvable but out of the roster and inventory', async () => {
+    const ctx = await setup()
+    await declare(ctx, contribution('standard'))
+    await declare(ctx, { ...contribution('robot:one'), hidden: true })
+    expect((await ctx.agentPresets.remoteExportList()).presets.map(row => row.id)).toEqual(['standard'])
+    expect((await ctx.agentPresets.compositionInventory()).map(row => row.id)).toEqual(['standard'])
+    expect(await ctx.agentPresets.resolve('robot:one')).toEqual({ id: 'robot:one' })
+  })
+
   it('rejects duplicate IDs without disposing the first definition', async () => {
     const ctx = await setup()
     await declare(ctx, contribution('standard'))

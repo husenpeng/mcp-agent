@@ -42,7 +42,7 @@ Humans also could not see executor progress: no provider operation wrote a non-t
 - A paused run holds the robot's only execution slot and its Agent. The bounded wait keeps a forgotten pause from blocking a robot forever, and an expired pause ends `cancelled` with an explanatory `error`.
 - `robot.interrupt` and `robot.correct` exist on the Remote namespace; a deployment without a live Agent refuses both instead of pretending to deliver.
 - Correcting a waiting run queues one turn; correcting a running run steers the current one, so the caller sees different placement for the same action.
-- The robot page presents each run as a task: a two-pane run list and detail, a business-language progress list folded from the run Session's Chat nodes, and `interrupt`, `correct`, and `stop` controls. The detail reads the registered Chat target through `ctx.uiConversation.binding(sessionId).target('chat')`, so `@tomato/client-ui-chat` must be mounted, and its technical switch persists in browser storage rather than in profile Settings.
+- The pause and correction controls remain on the Remote controller (`interrupt`, `correct`) for automation clients. The Web robot page now lists conversations and renders the standard Chat body and composer; its run-specific detail and composer were removed, so the pause/continue wording lives in the upgrade guide rather than in that page.
 
 ## Testing
 
@@ -51,4 +51,4 @@ Humans also could not see executor progress: no provider operation wrote a non-t
 - `packages/api/robot-controller/tests/interrupt-correct.host.spec.ts` covers pause ordering, correction placement, and the refusals.
 - `packages/api/session-controller/tests/session-cold.host.spec.ts` covers a stored Session without `cwd`.
 - `packages/experimental/tool-robot/tests/robot-tool.spec.ts` covers the inherited creation directory; `packages/api/robot-controller/tests/controller.host.spec.ts` covers the rootless hire.
-- `packages/client/ui-robot/tests/run-detail.client.spec.tsx` covers the detail states, controls, and step folding; `packages/client/ui-robot/tests/page.client.spec.tsx` covers the run list and the hire directory.
+- `packages/client/ui-robot/tests/page.client.spec.tsx` covers the conversation rail, the legacy read-only block, and the hire directory.

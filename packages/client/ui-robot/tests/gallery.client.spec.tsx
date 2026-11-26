@@ -4,7 +4,7 @@ import { cleanup, fireEvent, render, screen, within } from '@testing-library/rea
 import { brandString } from '@tomato/branded'
 import { makeTranslate } from '@tomato/client-test-runtime'
 import { zh as commonZh } from '@tomato/client-locale/src/locales/zh.ts'
-import type { Robot, RobotId, RobotSpecRevision, RobotTemplate, RobotTemplateId, Run, RunId } from '@tomato/api-robot-controller/client'
+import type { Robot, RobotId, RobotSpecRevision, RobotTemplate, RobotTemplateId } from '@tomato/api-robot-controller/client'
 import type { RobotSpecId } from '@tomato/experimental-robot/types'
 import { emptyRobotSpec } from '../src/client/spec.ts'
 import { RobotGallery } from '../src/client/RobotGallery.tsx'
@@ -48,9 +48,6 @@ const SPECS: RobotSpecRevision[] = ROBOTS.map((entry) => {
     spec: { ...spec, capability: { ...spec.capability, skills: skill === undefined ? [] : [skill] } },
   }
 })
-const RUNS: Run[] = [1, 2, 3].map(index => ({
-  id: brandString<RunId>(`run-${index}`), robot: ROBOTS[0]!.id, spec: ROBOTS[0]!.spec, state: 'succeeded', input: { message: 'go' }, startedAt: 0,
-}))
 
 function mount(overrides: { query?: string; filter?: RobotStatusFilter; robots?: readonly Robot[]; chat?: boolean } = {}) {
   const props = {
@@ -64,7 +61,7 @@ function mount(overrides: { query?: string; filter?: RobotStatusFilter; robots?:
       templates={TEMPLATES}
       robots={overrides.robots ?? ROBOTS}
       specs={SPECS}
-      runs={RUNS}
+      conversationCounts={new Map([['a', 3]])}
       textOf={entry => templateTextFor(entry, 'zh')}
       query={overrides.query ?? ''}
       filter={overrides.filter ?? 'all'}
@@ -75,11 +72,11 @@ function mount(overrides: { query?: string; filter?: RobotStatusFilter; robots?:
 }
 
 describe('robot gallery', () => {
-  it('shows hired robots with descriptions, state, run counts, and role artwork, then the template market', () => {
+  it('shows hired robots with descriptions, state, conversation counts, and role artwork, then the template market', () => {
     mount()
     const mine = screen.getByRole('region', { name: '我的机器人' })
     within(mine).getByText('周报机器人的描述')
-    within(mine).getByText('3 次运行')
+    within(mine).getByText('3 个会话')
     within(mine).getByText('运行中')
     expect(mine.querySelector('[data-art="brand-insight"]')).not.toBeNull()
     expect(mine.querySelector('[data-art="tiktok-data-insight"]')).not.toBeNull()
@@ -150,7 +147,7 @@ describe('robot gallery', () => {
     mount({ robots: [robot('f', '故障机器人', 'failed'), { ...robot('n', '  ', 'idle'), spec: { spec: brandString<RobotSpecId>('none'), revision: 1 } }], chat: false })
     screen.getByText('故障机器人')
     screen.getByText('?')
-    expect(screen.getAllByText('0 次运行')).toHaveLength(2)
+    expect(screen.getAllByText('0 个会话')).toHaveLength(2)
     expect(screen.queryByRole('button', { name: '让助手帮我创建' })).toBeNull()
   })
 

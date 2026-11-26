@@ -23,6 +23,7 @@ import type {} from '@tomato/workspace'
 import { Remote, RemoteError, TypertRemoteService } from '@tomato/typert-protocol'
 import type {
   Robot, RobotCancelRequest, RobotCapabilitiesRequest, RobotCapabilityCatalog, RobotCapabilityOption, RobotCorrectRequest,
+  RobotConversationOpened, RobotConversationPrepared, RobotConversationRequest,
   RobotDependency, RobotDependencyKind, RobotHireRequest, RobotInstallRequest, RobotInstantiateRequest, RobotInterruptRequest,
   RobotPublishRequest, RobotRebindRequest, RobotRemoveRequest, RobotRevisionRequest, RobotRunsRequest, RobotSnapshotFrame,
   RobotSpec, RobotSpecIssue, RobotSpecRef, RobotSpecRevision, RobotStartRequest, RobotTemplate, Run, RunId,
@@ -295,17 +296,60 @@ export class RobotController extends TypertRemoteService {
    */
   @Remote('start')
   async start(request: RobotStartRequest): Promise<Run> {
-    const robot = await this.requireRobot(request.robotId)
-    const revision = await this.ctx.robots.revision(robot.spec)
-    if (revision !== undefined && declaresDependencies(revision.spec) && !isInstalled(robot)) {
-      throw new RemoteError(
-        'robot/conflict',
-        `${robot.name} is not installed; install it on the robot page before starting a run.`,
-        { message: 'not-installed' },
-      )
-    }
+    await this.requireInstalled(request.robotId)
     try {
       return await this.ctx.robots.start(request.robotId, { message: request.message })
+    } catch (error: unknown) {
+      throw new RemoteError('robot/conflict', messageOf(error), { message: messageOf(error) })
+    }
+  }
+
+  /**
+   * Prepare the composition a robot's conversations run, without creating one.
+   * The page calls this when a robot is selected, so a cold conversation's next
+   * message already has its hidden preset registered.
+   * @param request - robot whose conversation composition to prepare.
+   * @returns the hidden preset every conversation of the robot mounts.
+   * @throws RemoteError `robot/not-found` for an unknown robot,
+   *   `robot/conflict` while the robot is not installed or its declared
+   *   dependencies, model, or permission preset are unavailable.
+   */
+  @Remote('prepareConversation')
+  async prepareConversation(request: RobotConversationRequest): Promise<RobotConversationPrepared> {
+    await this.requireInstalled(request.robotId)
+    const conversations = this.ctx.get('robotConversations')
+    if (conversations === undefined) {
+      throw new RemoteError('robot/conflict', 'this deployment mounts no robot conversation provider', {
+        message: 'no-conversation-provider',
+      })
+    }
+    try {
+      return await conversations.prepare(request.robotId)
+    } catch (error: unknown) {
+      throw new RemoteError('robot/conflict', messageOf(error), { message: messageOf(error) })
+    }
+  }
+
+  /**
+   * Open one new conversation Session for a robot. The Session runs the robot's
+   * hidden preset, so every later message in it composes the robot's mission,
+   * tools, skills, and permission preset.
+   * @param request - robot whose conversation to open.
+   * @returns the created Session.
+   * @throws RemoteError `robot/not-found` for an unknown robot, or
+   *   `robot/conflict` when composition or creation fails.
+   */
+  @Remote('openConversation')
+  async openConversation(request: RobotConversationRequest): Promise<RobotConversationOpened> {
+    await this.requireInstalled(request.robotId)
+    const conversations = this.ctx.get('robotConversations')
+    if (conversations === undefined) {
+      throw new RemoteError('robot/conflict', 'this deployment mounts no robot conversation provider', {
+        message: 'no-conversation-provider',
+      })
+    }
+    try {
+      return await conversations.open(request.robotId)
     } catch (error: unknown) {
       throw new RemoteError('robot/conflict', messageOf(error), { message: messageOf(error) })
     }
@@ -391,6 +435,27 @@ export class RobotController extends TypertRemoteService {
   }
 
   /**
+   * Read one robot and refuse a manual conversation or run while its bound
+   * revision declares dependencies the deployment never verified.
+   * @param id - robot identity.
+   * @returns the robot and its bound revision when the revision is readable.
+   * @throws RemoteError `robot/not-found` for an unknown robot, or
+   *   `robot/conflict` when the robot is not installed.
+   */
+  private async requireInstalled(id: Robot['id']): Promise<{ robot: Robot; spec?: RobotSpec }> {
+    const robot = await this.requireRobot(id)
+    const revision = await this.ctx.robots.revision(robot.spec)
+    if (revision !== undefined && declaresDependencies(revision.spec) && !isInstalled(robot)) {
+      throw new RemoteError(
+        'robot/conflict',
+        `${robot.name} is not installed; install it on the robot page before starting a run.`,
+        { message: 'not-installed' },
+      )
+    }
+    return { robot, ...revision === undefined ? {} : { spec: revision.spec } }
+  }
+
+  /**
    * Read the Agent a run is executing with. Paused runs keep their Agent alive,
    * so a non-terminal run without one is not executing and cannot be steered.
    * @param run - run whose executing Agent to read.
@@ -437,6 +502,8 @@ export class RobotController extends TypertRemoteService {
         .sort((left, right) => left.value.localeCompare(right.value)),
       mcpServers: mcpServers.map(name => option(name, name)),
       workspaceRoots: workspaces.map(workspace => option(workspace.path, workspace.title, undefined, workspace.path)),
+      memoryAvailable: this.ctx.get('memory') !== undefined
+        && tools.some(tool => tool.name.startsWith('memory_')),
     }
   }
 

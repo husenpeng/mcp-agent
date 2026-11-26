@@ -1,0 +1,40 @@
+# Bilingual-pair consistency record for README.md (docs/i18n/README.md): per heading
+# section, a hash of its English and Chinese blocks outside code blocks and generated regions.
+# After editing either side, bring the other along and re-record with:
+#   pnpm run verify-translation-pairing --write packages/experimental/robot-agent/README.md
+/:
+  en: 0ba4b89296411369
+  zh: 41fd5ee4289212ea
+/tomato-robot-agent:
+  en: 3adafafe86417228
+  zh: c11c158fbce70153
+/tomato-robot-agent/summary:
+  en: 9789a0679cad57c0
+  zh: 33e31831d4550d71
+/tomato-robot-agent/table-of-contents:
+  en: d7fbbba70852c433
+  zh: b1d8d953f9d82d8a
+/tomato-robot-agent/use-this-package:
+  en: f071eb14e868111d
+  zh: 01fec6301fda5d73
+/tomato-robot-agent/model-experience:
+  en: 215e7ba838619b7b
+  zh: a311da3843709f90
+/tomato-robot-agent/model-experience/robot-composition:
+  en: 4fe4fe150c713c63
+  zh: e0f8e4f9c1b48101
+/tomato-robot-agent/model-experience/robot-composition/what-the-model-sees:
+  en: 5664a4c2f56cfc61
+  zh: 9f095e0cdbbe03f8
+/tomato-robot-agent/model-experience/robot-composition/token-effect:
+  en: 7b226b5b69c272a9
+  zh: 1b20d1591cd34ea1
+/tomato-robot-agent/model-experience/robot-composition/kv-cache-effect:
+  en: 7aaaadc33c91b7fa
+  zh: 7b955e5b2e15a37b
+/tomato-robot-agent/known-limitations-and-deferred-work:
+  en: 2ed9ef793c445bb3
+  zh: f345a28817ea3e5f
+/tomato-robot-agent/known-limitations-and-deferred-work/dev-note:
+  en: f52d66c9076e57a1
+  zh: d77adcedc41416da

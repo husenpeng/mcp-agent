@@ -48,6 +48,15 @@
       "path": "../robot"
     },
     {
+      "path": "../robot-agent"
+    },
+    {
+      "path": "../memory"
+    },
+    {
+      "path": "../../api/session-controller/tsconfig.host.json"
+    },
+    {
       "path": "../../workspace/workspace"
     },
     {

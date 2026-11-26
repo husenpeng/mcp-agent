@@ -32,6 +32,9 @@ kind: "package-reference"
 - 规格可在 `goal.model` 中以 provider 与模型 id 指定每个 run 使用的模型；省略时沿用执行该规格的部署默认模型。解析并校验该路由由执行 provider 负责，因为只有它知道当前部署提供哪些 provider 与模型。
 - 服务没有配置字段。
 - `isTerminalRunState` 是纯谓词，任何进程无需该服务即可调用。
+- `ctx.robotConversations.prepare(robot)` 解析并注册机器人的隐藏组合，`open(robot)` 创建一条绑定它的会话 Session。执行提供者实现该 seam；Remote 控制器委托给它，而不是自己组合 Agent。
+- `robotMissionText(spec)` 渲染 preset 子插件与执行者共享的 `robot:mission` section，因此同一机器人的会话与 run 看到相同的 mission 文本。
+- 会话 Session 写入带 robot id 的 `plugin:robot/conversation`；`robotConversation` projection 把该链接暴露给客户端而无需重放日志。`robotRun` record 仍保留在 run Session 上，也覆盖旧 Session。
 - 将 `@tomato/experimental-robot/templates` 作为单独一行挂载，即可提供 `ctx.robotTemplates`。模板包在 `ctx.effect` 中调用 `register(template)`；id 重复时抛错，每次变更都会发出携带 `templates` 的 `robot/changed`。
 - `templateSpec(template, locale, name?)` 生成一次聘用要发布的完整规格；`templateText(template, locale)` 依次按精确语言（如 `zh-CN`）、其语种（`zh`）、`en` 选择文案。结果与模板不共享任何数组，因此修改已聘用的机器人不会改动模板。
 
@@ -52,6 +55,7 @@ kind: "package-reference"
 - `start` 只从 `idle` 接受 run；机器人在 `provisioning`、`paused`、`failed` 或 `stopped` 时拒绝。
 - `install` 记录调用方已校验当前绑定 revision 的声明依赖可用；`rebind` 在 revision 变化时清除安装记录，`remove` 只删除实例，保留规格与运行记录。
 - `cancel` 是协作式的。已经到达终态的 run 保持该状态。
+- `prepare` 在报告成功前校验每个声明依赖、模型路由与权限 preset；`open` 在返回前写入会话链接并应用权限 preset。
 
 身份是编译期品牌，因此 `RobotId` 不能用在期望 `RunId` 的位置。本包没有运行时身份、存储或 I/O。[源码](src/index.ts)与[类型](src/types.ts)就是完整契约。
 
@@ -84,6 +88,7 @@ kind: "package-reference"
 - **没有持久化或控制面日志** —— revision、机器人和 run 只作为契约类型存在。持久存储、回放与投影属于提供者。
 - **没有校验实现** —— 契约要求 `publish` 做校验，但 schema 与诊断属于提供者。
 - **没有 agent-to-agent 传输** —— 信封、邮箱、投递与重试字段随 A2A 包提供。
+- **这里没有会话执行者** —— seam 只声明契约；注册隐藏 preset 并创建 Session 的 runtime 拥有实现。
 - **没有客户端界面** —— 机队视图、机器人详情、任务看板、run 追踪与收件箱在客户端包落地前不存在。
 
 <a id="dev-note"></a>

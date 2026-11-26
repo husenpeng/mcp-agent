@@ -1,33 +1,38 @@
 /**
- * Executes queued robot runs through one composed Agent per run. It reacts to
- * durable run writes, assembles the specification into the Agent scope, drives
- * the run's turns until the run settles, and records the outcome through
- * `ctx.robots.finish`.
+ * Executes queued robot runs through the robot's hidden Agent preset. It reacts
+ * to durable run writes, opens each run in its own conversation Session, drives
+ * the run's turns until it settles, and records the outcome through
+ * `ctx.robots.finish`. It also registers the conversation provider the Remote
+ * controller delegates to and the memory namespace resolver robot Sessions use.
  * @module @tomato/experimental-robot-runtime
  */
 
 import { randomUUID } from 'node:crypto'
-import type { Agent, AgentHandle, AgentOptions } from '@tomato/agent'
+import type { AgentHandle } from '@tomato/agent'
 import type {} from '@tomato/agent-default-model'
 import { brandString } from '@tomato/branded'
 import type { Context } from '@tomato/cordis'
 import { isTerminalRunState } from '@tomato/experimental-robot'
-import type { RobotSpec, Run, RunId, RunOutcome } from '@tomato/experimental-robot'
-import type { PluginInventorySnapshot } from '@tomato/host-plugin-inventory'
+import type { Run, RunId, RunOutcome } from '@tomato/experimental-robot'
+import type {} from '@tomato/experimental-memory'
 import { createUserMessage } from '@tomato/llm'
-import type { LlmModelInfo } from '@tomato/llm'
 import type {} from '@tomato/mcp-resources'
 import type {} from '@tomato/permission-presets'
 import type {} from '@tomato/skill'
-import type {} from '@tomato/tools'
 import { appendPluginRecord } from '@tomato/session'
-import type { Session, SessionEvent, SessionId } from '@tomato/session'
+import type { SessionEvent, SessionId } from '@tomato/session'
 import type {} from '@tomato/storage-domain'
 import type {} from '@tomato/system-prompt'
 import type {} from '@tomato/tools'
 import type {} from '@tomato/workspace'
 import { z } from 'zod'
-import { robotRunProjectionDefinition } from './projection.ts'
+import {
+  RobotComposition, applyPermissionPreset, robotIdOfPreset,
+} from './composition.ts'
+import { RobotConversationProvider } from './conversations.ts'
+import {
+  robotConversationProjectionDefinition, robotRunProjectionDefinition,
+} from './projection.ts'
 
 /** Stable Cordis plugin name. */
 export const name = 'robot-runtime'
@@ -50,166 +55,10 @@ export type Config = z.infer<typeof Config>
 
 const ROBOT_DOMAIN = 'tomato_robot'
 
+/** Prefix of a hidden robot agent preset. */
+const ROBOT_PRESET_PREFIX = 'robot:'
+
 type TurnEndReason = SessionEvent<'turn/end'>['data']['reason']
-
-function promptText(spec: RobotSpec): string {
-  const lines = ['## Robot mission', spec.goal.mission]
-  if (spec.goal.successCriteria.length > 0) {
-    lines.push('', '## Success criteria', ...spec.goal.successCriteria.map(item => `- ${item}`))
-  }
-  if (spec.goal.stopConditions.length > 0) {
-    lines.push('', '## Stop conditions', ...spec.goal.stopConditions.map(item => `- ${item}`))
-  }
-  if (spec.io.acceptance.length > 0) {
-    lines.push('', '## Output acceptance', ...spec.io.acceptance.map(item => `- ${item}`))
-  }
-  return lines.join('\n')
-}
-
-/**
- * Resolve the directory one run works in. The specification's first Workspace
- * root wins; an unpinned specification falls back to the deployment's first
- * registered Workspace, then to the Host process directory, so a robot always
- * has an inspectable working directory.
- * @param ctx - runtime context carrying the optional Workspace registry.
- * @param spec - specification of the queued run.
- * @returns the absolute working directory the Agent records on its Session.
- */
-function resolveWorkspaceRoot(ctx: Context, spec: RobotSpec): string {
-  const declared = spec.capability.workspaceRoots[0]
-  if (declared !== undefined) return declared
-  const registered = ctx.get('workspaceRegistry')?.list()[0]?.path
-  return registered ?? process.cwd()
-}
-
-/** Prefix that namespaces every tool an MCP server registers. */
-const MCP_TOOL_PREFIX = 'mcp__'
-
-/**
- * Resolve the model route one run uses. A specification that names a route is
- * checked against the live deployment before its Agent exists, because a
- * removed third-party provider must fail the run instead of silently running
- * on another model. A specification that names none keeps the deployment
- * default.
- * @param ctx - runtime context carrying the LLM registry.
- * @param spec - specification of the queued run.
- * @returns the agent route options for this run.
- * @throws when the named provider or model is unavailable, or when the
- *   deployment mounts no LLM registry to verify a named route.
- */
-async function resolveAgentOptions(ctx: Context, spec: RobotSpec): Promise<AgentOptions> {
-  const selected = spec.goal.model
-  if (selected === undefined) return ctx.agentDefaultModel.currentSelection()
-  const llm = ctx.get('llm')
-  if (llm === undefined) {
-    throw new Error('this deployment mounts no LLM registry, so the robot\'s selected model cannot be resolved')
-  }
-  let models: readonly LlmModelInfo[]
-  try {
-    models = await llm.listModels(selected.provider)
-  } catch (error) {
-    throw new Error(`robot model provider "${selected.provider}" is unavailable: ${messageOf(error)}`)
-  }
-  const model = models.find(entry => entry.id === selected.model)
-  if (model === undefined) {
-    throw new Error(
-      `robot model "${selected.provider}/${selected.model}" is unavailable in this deployment.`
-      + ' Republish the robot specification with a model this deployment advertises.',
-    )
-  }
-  if (model.blockedReason !== undefined) {
-    throw new Error(`robot model "${selected.provider}/${selected.model}" is blocked: ${model.blockedReason}`)
-  }
-  return { provider: selected.provider, model: selected.model }
-}
-
-/** Capability filters one run applies to its Agent. */
-interface RunCapabilities {
-  /** Tool allow list; present when the run must exclude registered MCP tools it did not select. */
-  readonly allow?: readonly string[]
-  /** Tool names the specification forbids. */
-  readonly deny: readonly string[]
-  /** Skills the run may load; empty leaves the deployment catalog unfiltered. */
-  readonly skills: readonly string[]
-}
-
-/**
- * Resolve the specification's skill, plugin, and MCP selections against the
- * live deployment. A selection that no mounted service or configured server can
- * satisfy fails the run before an Agent is created, because silently running
- * without a requested capability would misreport what the run did.
- * @param ctx - runtime context carrying the optional skill, plugin, tool, and MCP services.
- * @param spec - specification of the queued run.
- * @param cwd - the run's working directory, which selects project skills.
- * @returns the restrictions to apply in the Agent scope.
- * @throws when a selected skill, plugin, or MCP server is not available.
- */
-async function resolveCapabilities(ctx: Context, spec: RobotSpec, cwd: string): Promise<RunCapabilities> {
-  const skills = spec.capability.skills
-  if (skills.length > 0) {
-    const registry = ctx.get('skills')
-    if (registry === undefined) throw new Error('this deployment mounts no skill registry, so the selected skills cannot load')
-    const available = new Set((await registry.list({ cwd })).map(skill => skill.name))
-    const missing = skills.filter(name => !available.has(name))
-    if (missing.length > 0) throw new Error(`unavailable skill${missing.length > 1 ? 's' : ''}: ${missing.join(', ')}`)
-  }
-
-  const plugins = spec.capability.plugins
-  if (plugins.length > 0) {
-    const inventory = ctx.get('pluginInventory') as { list(): Promise<PluginInventorySnapshot> } | undefined
-    if (inventory === undefined) {
-      throw new Error('this deployment mounts no plugin inventory, so the selected plugins cannot be verified')
-    }
-    const active = new Set((await inventory.list()).entries
-      .filter(entry => entry.enabled && entry.fiberPhase === 'active')
-      .map(entry => entry.moduleName))
-    const missing = plugins.filter(name => !active.has(name))
-    if (missing.length > 0) throw new Error(`unavailable plugin${missing.length > 1 ? 's' : ''}: ${missing.join(', ')}`)
-  }
-
-  const servers = spec.capability.mcpServers
-  if (servers.length > 0) {
-    const mounted = ctx.get('mcpResources')?.list() ?? []
-    const missing = servers.filter(name => !mounted.includes(name))
-    if (missing.length > 0) throw new Error(`unavailable MCP server${missing.length > 1 ? 's' : ''}: ${missing.join(', ')}`)
-  }
-
-  const definitions = ctx.get('tools')?.definitions() ?? []
-  const mcpTools = definitions.filter(tool => tool.name.startsWith(MCP_TOOL_PREFIX))
-  const declared = spec.capability.tools.allow
-  if (mcpTools.length === 0) {
-    return { ...declared.length > 0 ? { allow: declared } : {}, deny: spec.capability.tools.deny, skills }
-  }
-
-  // A robot sees MCP tools only from servers it names; the selection is an
-  // allow list over the registered names because the servers are mounted by
-  // the deployment, not created per run.
-  const selected = new Set(servers)
-  const kept = mcpTools
-    .filter(tool => [...selected].some(server => tool.name.startsWith(`${MCP_TOOL_PREFIX}${server}__`)))
-    .map(tool => tool.name)
-  const native = definitions.filter(tool => !tool.name.startsWith(MCP_TOOL_PREFIX)).map(tool => tool.name)
-  return {
-    allow: [...declared.length > 0 ? declared : native, ...kept],
-    deny: spec.capability.tools.deny,
-    skills,
-  }
-}
-
-function setupFor(spec: RobotSpec, capabilities: RunCapabilities) {
-  return (agentCtx: Context, _agent: Agent): void => {
-    agentCtx.systemPrompt.section({ name: 'robot:mission', order: -500, text: promptText(spec) })
-    const { allow, deny } = capabilities
-    if (allow !== undefined) agentCtx.tools.restrict({ allow, deny })
-    else if (deny.length > 0) agentCtx.tools.restrict({ deny })
-    if (capabilities.skills.length > 0) {
-      const skills = agentCtx.get('skills')
-      /* v8 ignore next -- resolveCapabilities rejected this run before the Agent existed when no registry was mounted */
-      if (skills === undefined) throw new Error('this deployment mounts no skill registry, so the selected skills cannot load')
-      skills.restrict({ allow: capabilities.skills })
-    }
-  }
-}
 
 function outcomeOf(reason: TurnEndReason | undefined, text: string): RunOutcome {
   if (reason === undefined) return { state: 'failed', error: 'run ended without a turn result' }
@@ -233,42 +82,19 @@ function messageOf(error: unknown): string {
 type ResumeOutcome = 'resumed' | 'terminal' | 'timeout'
 
 /**
- * Apply the specification's permission preset to one run Session.
- * The permission catalog is optional; without it the Agent keeps the composed
- * permission settings. A preset the deployment does not register throws before
- * the run's first turn, so the run ends with the reason instead of running
- * under a policy the specification did not choose.
- * @param ctx - runtime context that may carry the permission catalog.
- * @param session - Session the run owns.
- * @param spec - specification being executed.
- * @throws when the named preset is unavailable; the message names the value and
- *   the remedy because the run's failure text is the operator's only report.
- */
-function applyPermissionPreset(ctx: Context, session: Session, spec: RobotSpec): void {
-  const presets = ctx.get('permissionPresets')
-  if (presets === undefined) return
-  const name = spec.capability.permissionPreset
-  try {
-    presets.set(session, name)
-  } catch (error) {
-    throw new Error(
-      `robot permission preset "${name}" is unavailable in this deployment: ${messageOf(error)}`
-      + ' Republish the robot specification with a preset this deployment registers.',
-    )
-  }
-}
-
-/**
- * Mount the queued-run executor. It scans existing queued runs on load and
- * follows `domain/changed` writes afterwards; each run drives its own Agent,
- * across as many turns as the run stays non-terminal, and records the Session
- * it runs in.
+ * Mount the queued-run executor, the conversation provider, and the robot
+ * memory namespace resolver. It scans existing queued runs on load and follows
+ * `domain/changed` writes afterwards; each run drives its own Agent in one
+ * conversation Session, across as many turns as the run stays non-terminal.
  * @param ctx - plugin context carrying the robot service and Agent factory.
  * @param config - validated run-execution limits; direct composition without a
  *   configuration gets the schema defaults.
  */
 export async function apply(ctx: Context, config: Config = Config.parse({})): Promise<void> {
   await ctx.sessionProjections.register(robotRunProjectionDefinition)
+  const conversations = await ctx.sessionProjections.register(robotConversationProjectionDefinition)
+  const compositions = new RobotComposition(ctx)
+  ctx.plugin(RobotConversationProvider, compositions.prepare.bind(compositions))
   const active = new Map<RunId, AgentHandle>()
   const queued = new Set<RunId>()
   /** One resolver per run a paused executor is waiting on. */
@@ -331,31 +157,33 @@ export async function apply(ctx: Context, config: Config = Config.parse({})): Pr
     let created: AgentHandle | undefined
     let stop: (() => void) | undefined
     try {
-      const revision = await ctx.robots.revision(candidate.spec)
-      /* v8 ignore next 4 -- the provider accepts runs only for published revisions */
-      if (revision === undefined) {
-        await ctx.robots.finish(candidate.id, { state: 'failed', error: 'robot specification revision is missing' })
-        return
-      }
-      const spec = revision.spec
-      const cwd = resolveWorkspaceRoot(ctx, spec)
-      const capabilities = await resolveCapabilities(ctx, spec, cwd)
-      const agentOptions = await resolveAgentOptions(ctx, spec)
+      const prepared = await compositions.prepare(candidate.robot)
       const sessionId = candidate.sessionId ?? brandString<SessionId>(`robot-run-${randomUUID()}`)
-      const handle = await ctx.agents.create({
-        sessionId,
-        meta: { cwd },
-        agentOptions,
-        setup: setupFor(spec, capabilities),
-      })
+      const setup = compositions.setup(prepared.presetId)
+      const handle = candidate.sessionId === undefined
+        ? await ctx.agents.create({
+          sessionId,
+          meta: { cwd: prepared.cwd, agentPreset: prepared.presetId },
+          agentOptions: prepared.agentOptions,
+          setup,
+        })
+        : await ctx.agents.resume({
+          resumeSessionId: sessionId,
+          agentOptions: prepared.agentOptions,
+          setup,
+        })
       created = handle
       await ctx.robots.attachSession(candidate.id, sessionId)
-      // Log-only record: clients resolve the run's Session from this projection,
-      // and the record precedes any other event so the fold starts from the link.
+      // Log-only records: clients list conversations from the conversation
+      // projection and resolve the run's Session from the run projection. Both
+      // precede any other event so their folds start from the links.
+      if (conversations.stateOf(handle.agent.session) === null) {
+        appendPluginRecord(handle.agent.session, 'plugin:robot/conversation', { robotId: candidate.robot })
+      }
       appendPluginRecord(handle.agent.session, 'plugin:robot/run', { robotId: candidate.robot, runId: candidate.id })
       await ctx.sessions.flush(handle.agent.session)
       active.set(candidate.id, handle)
-      applyPermissionPreset(ctx, handle.agent.session, spec)
+      applyPermissionPreset(ctx, handle.agent.session, prepared.spec)
       let text = ''
       let reason: TurnEndReason | undefined
       stop = ctx.on('session/event', (session, event) => {
@@ -444,7 +272,18 @@ export async function apply(ctx: Context, config: Config = Config.parse({})): Pr
     )
   })
 
+  ctx.inject(['memory'], (memoryCtx) => {
+    memoryCtx.effect(() => memoryCtx.memory.registerNamespaceResolver(({ session, header }) => {
+      const conversation = session === undefined ? undefined : conversations.stateOf(session)
+      const robot = conversation?.robotId ?? robotIdOfPreset(header.agentPreset)
+      return robot === undefined
+        ? undefined
+        : { namespace: `${ROBOT_PRESET_PREFIX}${String(robot)}`, includeProfile: false }
+    }), 'robot-runtime: memory namespace')
+  })
+
   ctx.effect(() => () => Promise.all([...active.values()].map(handle => handle.dispose())))
+  ctx.effect(() => () => compositions.dispose())
 
   void (async () => {
     for (const robot of await ctx.robots.robots()) {

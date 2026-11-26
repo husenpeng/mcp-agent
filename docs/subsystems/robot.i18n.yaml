@@ -15,8 +15,11 @@
   en: 754775238b24ab2a
   zh: 7c26413d36358835
 /robot-platform/installing-and-removing-robots:
-  en: 79def48d5c3b677b
-  zh: ddec7b6b8910ccda
+  en: 0e0037d6ba6248fb
+  zh: a08912bc5d0d7066
+/robot-platform/conversations:
+  en: f3209ee671236eee
+  zh: b30e79ccb0e06102
 /robot-platform/robot-and-run-lifecycle:
   en: 1c770101f8da2315
   zh: 853076f99946c3f4
@@ -24,5 +27,5 @@
   en: 25ce3d49077499f4
   zh: fd5126bec0bfa311
 /robot-platform/provider-responsibilities:
-  en: f76b789dd43a0667
-  zh: 17cd34b90ea3574d
+  en: 5c888f62a0695d82
+  zh: 70c860b942275729

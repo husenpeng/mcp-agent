@@ -210,7 +210,11 @@ export class AgentPresetRegistry extends TypertRemoteService {
   @Remote('list')
   async remoteExportList(): Promise<AgentPresetRoster> {
     const defaultId = this.defaultId
-    return { presets: (await this.list()).map(row => ({ ...row, isDefault: row.id === defaultId })) }
+    return {
+      presets: (await this.list())
+        .filter(row => this.definitions.get(row.id)?.config.hidden !== true)
+        .map(row => ({ ...row, isDefault: row.id === defaultId })),
+    }
   }
 
   /** Resolve an identity without starting an Agent.
@@ -401,15 +405,17 @@ export class AgentPresetRegistry extends TypertRemoteService {
    * @returns Current declaration metadata and activation states.
    */
   compositionInventory(): Promise<AgentPresetComposition[]> {
-    return Promise.all([...this.definitions.values()].map(async (record) => {
-      const { id, name, description } = record.config
-      const broken = await this.diagnostic(record)
-      const read = definitionComposition(record.config.plugins, () => { throw new Error('Inactive definition') })
-      return { id, ...(name === undefined ? {} : { name }), ...(description === undefined ? {} : { description }),
-        isDefault: id === this.defaultId,
-        ...(broken === undefined ? {} : { broken }),
-        rows: record.generation === undefined ? ('rows' in read ? read.rows : []) : mountedCompositionRows(record.generation.mount.tree) }
-    }))
+    return Promise.all([...this.definitions.values()]
+      .filter(record => record.config.hidden !== true)
+      .map(async (record) => {
+        const { id, name, description } = record.config
+        const broken = await this.diagnostic(record)
+        const read = definitionComposition(record.config.plugins, () => { throw new Error('Inactive definition') })
+        return { id, ...(name === undefined ? {} : { name }), ...(description === undefined ? {} : { description }),
+          isDefault: id === this.defaultId,
+          ...(broken === undefined ? {} : { broken }),
+          rows: record.generation === undefined ? ('rows' in read ? read.rows : []) : mountedCompositionRows(record.generation.mount.tree) }
+      }))
   }
 }
 export default AgentPresetRegistry

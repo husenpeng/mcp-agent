@@ -32,6 +32,7 @@ export const EXPERIMENTAL_PACKAGE_NAME_EXCEPTIONS: Readonly<Record<string, strin
   'packages/experimental/superagent-local': '@tomato/superagent-local',
   'packages/experimental/superagent-runtime': '@tomato/superagent-runtime',
   'packages/experimental/memory-dream': '@tomato/memory-dream',
+  'packages/experimental/robot-agent': '@tomato/robot-agent',
   'packages/experimental/tool-work-team': '@tomato/tool-work-team',
   'packages/experimental/client-ui-settings-work-team': '@tomato/client-ui-settings-work-team',
   'packages/experimental/work-team-bundle': '@tomato/work-team-bundle',

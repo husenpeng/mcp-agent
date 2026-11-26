@@ -7,6 +7,12 @@ export interface PresetDefinition {
   readonly name?: string
   readonly description?: string
   readonly order?: number
+  /**
+   * Keep this preset out of the roster clients list, for compositions one
+   * runtime registers for its own Sessions rather than for people to select.
+   * Resolution, mounting, and selection by id still work.
+   */
+  readonly hidden?: boolean
   readonly plugins: readonly (Omit<EntryOptions, 'id' | 'disabled'> & { id?: string; disabled?: EntryOptions['disabled'] | JsExpr })[]
 }
 

@@ -48,6 +48,7 @@
     "@tomato/experimental-robot-local": "workspace:*",
     "@tomato/experimental-robot-remote": "workspace:*",
     "@tomato/experimental-robot-runtime": "workspace:*",
+    "@tomato/robot-agent": "workspace:*",
     "@tomato/experimental-robot-templates-knowledge-work": "workspace:*",
     "@tomato/experimental-robot-templates-marketing": "workspace:*",
     "@tomato/experimental-robot-triggers": "workspace:*",

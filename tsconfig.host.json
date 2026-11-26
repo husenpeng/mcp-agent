@@ -339,6 +339,9 @@
       "path": "./packages/experimental/robot-runtime"
     },
     {
+      "path": "./packages/experimental/robot-agent"
+    },
+    {
       "path": "./packages/experimental/robot-triggers"
     },
     {

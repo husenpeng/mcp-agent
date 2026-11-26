@@ -9,10 +9,11 @@ import type {
   Robot, RobotDependency, RobotId, RobotSpec, RobotSpecIssue, RobotSpecRef, RobotSpecRevision, RobotTemplate,
   RobotTemplateId, Run, RunId,
 } from '@tomato/experimental-robot/types'
+import type { SessionId } from '@tomato/session/types'
 // Type-only: carries the `robotRun` Session projection declaration this package's wire types assume.
 // The re-export keeps that module reachable through declaration emit, which drops a bare type import.
 import type {} from '@tomato/experimental-robot/session'
-export type { RobotRunRecord } from '@tomato/experimental-robot/session'
+export type { RobotRunRecord, RobotConversationRecord } from '@tomato/experimental-robot/session'
 
 export type {
   Robot, RobotDependency, RobotDependencyKind, RobotId, RobotInstallation, RobotSpec, RobotSpecIssue, RobotSpecRef,
@@ -123,6 +124,12 @@ export interface RobotCapabilityCatalog {
   readonly tools: readonly RobotCapabilityOption[]
   readonly mcpServers: readonly RobotCapabilityOption[]
   readonly workspaceRoots: readonly RobotCapabilityOption[]
+  /**
+   * Whether this deployment mounts the memory service and the memory tools a
+   * robot's memory grants enable. A deployment without both leaves the
+   * specification's memory fields without effect.
+   */
+  readonly memoryAvailable: boolean
 }
 
 /** One robot whose declared dependencies to install. */
@@ -133,6 +140,22 @@ export interface RobotInstallRequest {
 /** One robot instance to delete; its specifications and runs stay. */
 export interface RobotRemoveRequest {
   readonly robotId: RobotId
+}
+
+/** One robot whose conversation composition to prepare. */
+export interface RobotConversationRequest {
+  readonly robotId: RobotId
+}
+
+/** The hidden preset a robot's conversations mount. */
+export interface RobotConversationPrepared {
+  readonly presetId: string
+}
+
+/** One newly opened robot conversation. */
+export interface RobotConversationOpened {
+  /** Session that holds the conversation. */
+  readonly sessionId: SessionId
 }
 
 /**

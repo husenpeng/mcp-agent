@@ -8,7 +8,7 @@ English | [中文](README.zh.md)
 
 ## Summary
 
-`@tomato/experimental-robot-app` mounts Tomato Rbot as one optional bundle: `@tomato/experimental-robot-local` stores specifications, robots, and runs; `@tomato/experimental-robot-runtime` executes queued runs through one Agent per run and records its Session; `@tomato/experimental-robot-triggers` starts cron and event runs; `@tomato/experimental-robot-templates-marketing` and `@tomato/experimental-robot-templates-knowledge-work` add hireable templates; `@tomato/api-robot-controller` exposes the registry over the `robot` Remote namespace; `@tomato/client-ui-robot` renders the template gallery, roster, creation flow, specification editor, and run conversation; `@tomato/experimental-tool-robot` adds `robot_create` and `robot_update`; and the bundle registers the `robot-creation` and `grilling` skills. Profiles without this bundle are unchanged.
+`@tomato/experimental-robot-app` mounts Tomato Rbot as one optional bundle: `@tomato/experimental-robot-local` stores specifications, robots, and runs; `@tomato/experimental-robot-runtime` registers each robot's hidden `@tomato/robot-agent` preset, opens conversation Sessions, and executes queued runs through one Agent per run; `@tomato/experimental-robot-triggers` starts cron and event runs; `@tomato/experimental-robot-templates-marketing` and `@tomato/experimental-robot-templates-knowledge-work` add hireable templates; `@tomato/api-robot-controller` exposes the registry over the `robot` Remote namespace; `@tomato/client-ui-robot` renders the template gallery, roster, creation flow, specification editor, conversation rail, and the standard Chat surface for each conversation; `@tomato/experimental-tool-robot` adds `robot_create` and `robot_update`; and the bundle registers the `robot-creation` and `grilling` skills. Profiles without this bundle are unchanged.
 
 ## Table of Contents
 
@@ -22,7 +22,7 @@ English | [中文](README.zh.md)
 <a id="use-this-package"></a>
 ## Use this package
 
-Add `@tomato/experimental-robot-app` to a profile's bundle list (or install it from the official optional-bundle catalog). The Host rows need a storage backend through `@tomato/storage-domain`, an Agent factory, the Session projection registry, and, for cron triggers, `@tomato/schedule`. The browser row renders only where `ctx.robotRuns` is mounted.
+Add `@tomato/experimental-robot-app` to a profile's bundle list (or install it from the official optional-bundle catalog). The Host rows need a storage backend through `@tomato/storage-domain`, an Agent factory, the Session projection registry, the agent-preset registry the Web bundle already mounts, and, for cron triggers, `@tomato/schedule`. The browser row renders only where `ctx.robotRuns` is mounted. Robot conversations hide their Sessions from the Workspace browser through the `robotConversation` projection.
 
 <a id="create-a-robot"></a>
 ## Create a robot
@@ -58,6 +58,8 @@ The section is stable for one revision; a new revision changes the prefix and st
 - The runtime consumes the mission, tool restrictions, selected skills, selected MCP servers, the first workspace root, and the permission preset; memory, sandbox, network, data-class, credential, and agent-to-agent fields are stored but not enforced.
 - MCP servers are mounted by the deployment as `@tomato/mcp-client` rows; a robot can select only servers the deployment already configured, and the runtime never starts one.
 - Cron and event triggers can start paid model runs; the bundle is opt-in for that reason.
+- Robot conversations need the agent-preset registry; without it the controller reports the composition failure instead of opening a Session.
+- Robot memory needs `@tomato/experimental-muse-bundle`; without it the specification's memory fields have no effect.
 - `robot_create` and `robot_update` collect the four basic fields and the skill, plugin, and MCP lists; triggers, tools, permissions, budgets, memory, and agent-to-agent settings remain editor-only.
 - Installation verifies declared dependencies and records the result; it never installs a plugin package. A missing plugin is reported with its name and installed from Settings → Plugins.
 - Conversation creation opens a workspace Session rather than staying inside the robot page; the created row's **Open robot** action is the path back.
@@ -65,4 +67,4 @@ The section is stable for one revision; a new revision changes the prefix and st
 <a id="dev-note"></a>
 ### Dev Note
 
-The bundle owns composition only: `cordis.patch.yml` inserts the feature rows, and no shipped profile template selects it, so installing the bundle is the opt-in. The page row is inert without a Web host and renders only while `ctx.robotRuns` is mounted; the runtime writes the `robotRun` projection that keeps a run Session out of the workspace session list.
+The bundle owns composition only: `cordis.patch.yml` inserts the feature rows, and no shipped profile template selects it, so installing the bundle is the opt-in. The page row is inert without a Web host and renders only while `ctx.robotRuns` is mounted; the runtime writes the `robotRun` and `robotConversation` projections that keep robot Sessions out of the workspace session list.

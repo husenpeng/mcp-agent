@@ -1,16 +1,16 @@
 /**
  * Tomato Rbot plugin, browser half: the robot roster in the left sidebar, the
  * `robots` main page with its template and robot gallery, guided creation
- * flow, six-block specification editor, and run list, a robot conversation
- * surface bound to a run's Session, and the `robot_create` transcript row.
- * All registry state and control calls go through the `robotRuns` client
- * service; this plugin holds no transport state of its own.
+ * flow, the specification editor, a robot's conversation rail, the standard
+ * Conversation surface bound to each conversation Session, and the
+ * `robot_create` transcript row. All registry state and control calls go
+ * through the `robotRuns` client service; this plugin holds no transport state.
  */
 import { brandString } from '@tomato/branded'
 import type { Context as ClientContext } from '@tomato/cordis'
 import type { MainPanelId } from '@tomato/client-ui-layout/client'
 import type { SessionReference } from '@tomato/api-session-controller/client'
-import type { RobotId, RobotTemplate, Run } from '@tomato/api-robot-controller/client'
+import type { RobotId, RobotTemplate } from '@tomato/api-robot-controller/client'
 import type { SessionId } from '@tomato/session/types'
 import type {} from '@tomato/api-remotes/client'
 import type {} from '@tomato/api-remote-access/client'
@@ -23,11 +23,11 @@ import type {} from '@tomato/client-ui-renderer/client'
 import type {} from '@tomato/client-ui-session/client'
 import type {} from '@tomato/client-ui-sidebar/client'
 import { RobotCreateRow, type RobotCreateRowInjected } from './RobotCreateRow.tsx'
-import { RobotPage, type RobotReferenceOption } from './RobotPage.tsx'
-import { RobotRunPanel } from './RobotRunPanel.tsx'
-import type { RobotIdentity, RunDetailActions } from './RunDetail.tsx'
+import { RobotConversationPanel } from './RobotConversationPanel.tsx'
+import { RobotPage } from './RobotPage.tsx'
+import type { RobotIdentity, RobotReferenceOption } from './types.ts'
 import { RobotPanelIcon } from './RobotPanelIcon.tsx'
-import { retainRunSession } from './run-session.ts'
+import { retainConversationSession } from './conversation-session.ts'
 import { robotModelCatalog, type RobotModelCatalog } from './model-catalog.ts'
 import { createRobotPageStore } from './store.ts'
 import { templateTextFor } from './template-text.ts'
@@ -39,28 +39,29 @@ export const PANEL_ID = 'robots' as MainPanelId
 declare module '@tomato/client-ui-slots' {
   interface SlotMap {
     /**
-     * One run's task-style detail, bound to the run's Session by the enclosing
+     * One robot conversation, bound to its Session by the enclosing
      * SessionProvider. Declared by this package's `robots` main entry; this
      * package registers the occupant.
      */
-    'robots.run': {
+    'robots.conversation': {
       kind: 'single'
       scope: 'session'
-      owner: { run: Run; robot: RobotIdentity; actions: RunDetailActions; startBlocked: boolean; hasRuns: boolean }
+      owner: { robot: RobotIdentity; legacy: boolean }
     }
   }
 }
 
 /**
  * Required services: the robot registry and control, Session retention, the
- * gateway and the permission and model catalogs it carries, layout, slots, and
- * copy. `remote` is required alongside its namespaces because the editor reads
- * them through the gateway service; injecting only `remote.permissionPresets`
- * leaves `ctx.remote` unreachable, so every catalog read failed and the
- * skill, plugin, and MCP pickers opened empty.
+ * Conversation composer block registry, the gateway and the permission and
+ * model catalogs it carries, layout, slots, and copy. `remote` is required
+ * alongside its namespaces because the editor reads them through the gateway
+ * service; injecting only `remote.permissionPresets` leaves `ctx.remote`
+ * unreachable, so every catalog read failed and the skill, plugin, and MCP
+ * pickers opened empty.
  */
 export const inject = [
-  'slots', 'locale', 'layout', 'robotRuns', 'sessions', 'uiWorkspace', 'uiConversation',
+  'slots', 'locale', 'layout', 'robotRuns', 'sessions', 'conversation', 'uiWorkspace', 'uiConversation',
   'remote', 'remote.permissionPresets', 'remote.session',
 ]
 
@@ -115,7 +116,7 @@ export function apply(ctx: ClientContext): void {
         presets,
         capabilities: local.ok
           ? local.value
-          : { skills: [], plugins: [], tools: [], mcpServers: [], workspaceRoots: [] },
+          : { skills: [], plugins: [], tools: [], mcpServers: [], workspaceRoots: [], memoryAvailable: false },
         ...models === undefined ? {} : { models },
         ...(cwd === undefined ? {} : { defaultWorkspaceRoot: cwd }),
       }
@@ -127,13 +128,14 @@ export function apply(ctx: ClientContext): void {
       install: ctx.robotRuns.install.bind(ctx.robotRuns),
       remove: ctx.robotRuns.remove.bind(ctx.robotRuns),
       hire: ctx.robotRuns.hire.bind(ctx.robotRuns),
-      start: ctx.robotRuns.start.bind(ctx.robotRuns),
-      cancel: ctx.robotRuns.cancel.bind(ctx.robotRuns),
-      interrupt: ctx.robotRuns.interrupt.bind(ctx.robotRuns),
-      correct: ctx.robotRuns.correct.bind(ctx.robotRuns),
-      // The page releases the reference when the run selection or the page unmounts.
+      prepareConversation: ctx.robotRuns.prepareConversation.bind(ctx.robotRuns),
+      openConversation: ctx.robotRuns.openConversation.bind(ctx.robotRuns),
+      // The page releases the reference when the conversation or page closes.
       retainSession: (sessionId: SessionId): Promise<SessionReference | undefined> =>
-        retainRunSession(ctx.sessions, sessionId),
+        retainConversationSession(ctx.sessions, sessionId),
+      setComposerBlock: (sessionId: SessionId, reason: string | undefined): void => {
+        ctx.conversation.blocks.set(sessionId, reason === undefined ? undefined : { reason })
+      },
     },
   })
 
@@ -142,7 +144,7 @@ export function apply(ctx: ClientContext): void {
     key: PANEL_ID,
     locale: NS,
     store,
-    children: { 'robots.run': { kind: 'single', scope: 'session' } },
+    children: { 'robots.conversation': { kind: 'single', scope: 'session' } },
     inject: injected,
   }, RobotPage))
 
@@ -152,7 +154,7 @@ export function apply(ctx: ClientContext): void {
     locale: NS,
     inject: (): RobotCreateRowInjected => ({
       // The tool card lives in a conversation, so one click both selects the
-      // robot the call named and reveals the panel that owns its runs.
+      // robot the call named and reveals the panel that owns its conversations.
       openRobot: (robotId) => {
         instance.actions.selectRobot(brandString<RobotId>(robotId))
         ctx.layout.selectPanel(PANEL_ID)
@@ -160,13 +162,10 @@ export function apply(ctx: ClientContext): void {
     }),
   }, RobotCreateRow))
 
-  ctx.slots.inject('robots.run', () => ctx.slots.register({
-    name: 'robots.run',
+  ctx.slots.inject('robots.conversation', () => ctx.slots.register({
+    name: 'robots.conversation',
     locale: NS,
-    inject: (sessionId: SessionId) => ({
-      hooks: { runChat: ctx.uiConversation.binding(sessionId).target('chat') },
-    }),
-  }, RobotRunPanel))
+  }, RobotConversationPanel))
 
   ctx.slots.inject('sidebar.panellist', () => ctx.slots.register({
     name: 'sidebar.panellist',

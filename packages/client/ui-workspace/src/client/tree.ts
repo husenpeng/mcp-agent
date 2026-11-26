@@ -235,8 +235,11 @@ function sessionVisible(
   archivedFilter: ArchivedFilter,
 ): boolean {
   if (session.origin === 'subagent') return false
-  // Robot-run Sessions belong to the robot page's own conversation surface.
-  // Ordinary Sessions still carry the summary projection as null.
+  // Robot conversations belong to the robot page's own rail and the standard
+  // Conversation there; legacy run Sessions predate the conversation record.
+  // Ordinary Sessions still carry both summary projections as null.
+  const robotConversation = session.projectionValues?.robotConversation
+  if (robotConversation !== undefined && robotConversation !== null) return false
   const robotRun = session.projectionValues?.robotRun
   if (robotRun !== undefined && robotRun !== null) return false
   if (session.blank && session.id !== current) return false

@@ -490,7 +490,13 @@ export function RobotConfigEditor({
         <section className={css.card}>
           <h3>{t('config.memory')}</h3>
           <div className={css.row}>
-            {tags('field.memoryRead', spec.memory.read, (value) => { set((draft) => { draft.memory.read = value }) }, [], 'editor.memoryHint')}
+            {tags(
+              'field.memoryRead',
+              spec.memory.read,
+              (value) => { set((draft) => { draft.memory.read = value }) },
+              [],
+              capabilities?.memoryAvailable === false ? 'editor.memoryUnavailable' : 'editor.memoryHint',
+            )}
             {tags('field.memoryWrite', spec.memory.write, (value) => { set((draft) => { draft.memory.write = value }) }, [])}
           </div>
           <div className={css.row}>

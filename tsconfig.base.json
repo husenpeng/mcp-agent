@@ -114,6 +114,9 @@
       "@tomato/experimental-robot-runtime": [
         "./packages/experimental/robot-runtime/src/index.ts"
       ],
+      "@tomato/robot-agent": [
+        "./packages/experimental/robot-agent/src/index.ts"
+      ],
       "@tomato/experimental-robot-triggers": [
         "./packages/experimental/robot-triggers/src/index.ts"
       ],

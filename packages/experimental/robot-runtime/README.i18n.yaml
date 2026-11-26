@@ -3,59 +3,59 @@
 # After editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write packages/experimental/robot-runtime/README.md
 /:
-  en: 0531e9362eff5170
-  zh: 64d401d59785e9f6
+  en: 125c66c7095d5fed
+  zh: d09f47c29d661713
 /tomato-experimental-robot-runtime:
   en: 5dd9d1c8fc867599
   zh: 4f30e7c632aa0604
 /tomato-experimental-robot-runtime/summary:
-  en: f71a4111b2f25775
-  zh: f90f507d196ec9ad
+  en: 5358bf0b7989a299
+  zh: 7d4fe1d06c6d2666
 /tomato-experimental-robot-runtime/table-of-contents:
   en: d152484eb41ac6b4
   zh: f14f34fce35a8d90
 /tomato-experimental-robot-runtime/use-this-package:
-  en: 7558597800d1f93c
-  zh: 7a9c1da22bec94a5
+  en: 493bc5af9907236c
+  zh: fa79bf36814fe2a4
 /tomato-experimental-robot-runtime/understand-the-implementation:
-  en: 8c75016a100eeab8
-  zh: ec5a8664cf5c8d44
+  en: 45cc939c96cb49e6
+  zh: b25a96ebd6b9105a
 /tomato-experimental-robot-runtime/further-exploration:
-  en: 2e5dcd91bdd18b69
-  zh: 0d741535e6625519
+  en: 8ff5a5a929d93aca
+  zh: fe4d60a8302bfea7
 /tomato-experimental-robot-runtime/model-experience:
   en: 215e7ba838619b7b
   zh: a311da3843709f90
 /tomato-experimental-robot-runtime/model-experience/robot-mission-prompt-section:
   en: 978a67b63d04c9a7
-  zh: df5d412fbd93b8ba
+  zh: 99fab816c3cc584e
 /tomato-experimental-robot-runtime/model-experience/robot-mission-prompt-section/what-the-model-sees:
-  en: f77620d54a0bbf1c
-  zh: 44ff4078f8ed2e04
+  en: 2441103c6113f720
+  zh: abab8038ef6d7a2f
 /tomato-experimental-robot-runtime/model-experience/robot-mission-prompt-section/what-the-model-sees/robot-mission-section:
   en: 902f25500428fb26
-  zh: 97e8f12a35781e11
+  zh: f35e50e166bf2b5e
 /tomato-experimental-robot-runtime/model-experience/robot-mission-prompt-section/token-effect:
-  en: 2402bbe4a1facbd9
-  zh: 2a8a512c3bcc2cfd
+  en: e050d14e2204c161
+  zh: a6b3b34b49340e45
 /tomato-experimental-robot-runtime/model-experience/robot-mission-prompt-section/kv-cache-effect:
-  en: 527e9eb852956acc
-  zh: f88b193591a8207c
-/tomato-experimental-robot-runtime/model-experience/tool-admission:
-  en: a6454bc43260379a
-  zh: 8187a0d9f205765a
-/tomato-experimental-robot-runtime/model-experience/tool-admission/what-the-model-sees:
-  en: 53d4d611bfdb6a43
-  zh: 7a2680adf11cc144
-/tomato-experimental-robot-runtime/model-experience/tool-admission/token-effect:
-  en: e022fe123d92d7cb
-  zh: c3eaee2fce49a218
-/tomato-experimental-robot-runtime/model-experience/tool-admission/kv-cache-effect:
+  en: ded269107a14a235
+  zh: 992f345aa9219b5d
+/tomato-experimental-robot-runtime/model-experience/tool-admission-and-memory-grants:
+  en: ebcb47540e951efc
+  zh: 3f35c3e54e2b0f2f
+/tomato-experimental-robot-runtime/model-experience/tool-admission-and-memory-grants/what-the-model-sees:
+  en: f7ce120cf73e2157
+  zh: 4c60ec7680ef29ca
+/tomato-experimental-robot-runtime/model-experience/tool-admission-and-memory-grants/token-effect:
+  en: 968079287b022968
+  zh: eb4a28aafa7dd365
+/tomato-experimental-robot-runtime/model-experience/tool-admission-and-memory-grants/kv-cache-effect:
   en: 10a93b183d540d43
-  zh: f8f6d8c80e7dda11
+  zh: 992eb8982bc2b862
 /tomato-experimental-robot-runtime/known-limitations-and-deferred-work:
-  en: fc69c5d719f3c45e
-  zh: 69a7d1c4ac960b4f
+  en: 8e93ec6b8de86ac2
+  zh: 441a4e02a79f6081
 /tomato-experimental-robot-runtime/known-limitations-and-deferred-work/dev-note:
   en: e67f633dc6fe7773
-  zh: 8ec3e73528ddb1a6
+  zh: b2ee0fbaa165910d

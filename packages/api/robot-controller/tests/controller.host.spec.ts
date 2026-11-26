@@ -3,6 +3,7 @@ import { Context } from '@tomato/cordis'
 import type { RobotId, RobotSpec, RobotSpecId, RobotTemplate, RobotTemplateId, RunId } from '@tomato/experimental-robot/types'
 import RobotTemplateRegistry from '@tomato/experimental-robot/templates'
 import LocalRobots from '@tomato/experimental-robot-local'
+import { SessionId } from '@tomato/session'
 import Storage from '@tomato/storage'
 import { DomainFacility } from '@tomato/storage-domain'
 import TypertRegistry from '@tomato/typert-registry'
@@ -122,6 +123,57 @@ describe('robot Remote controller', () => {
       await expect(ctx.robotController.robots()).resolves.toMatchObject([{ id: robot.id }])
       await ctx.robotController.cancel({ runId: run.id })
       await expect(ctx.robotController.runs({ robotId: robot.id })).resolves.toMatchObject([{ state: 'cancelled' }])
+    } finally {
+      await ctx.fiber.dispose()
+    }
+  })
+
+  it('delegates conversation preparation and opening to the robot conversation provider', async () => {
+    const ctx = await bench()
+    try {
+      const first = await ctx.robotController.publish({ spec: structuredClone(BASE) })
+      const robot = await ctx.robotController.instantiate({ ref: first.ref })
+      const calls: string[] = []
+      ctx.provide('robotConversations', {
+        prepare: async (id: RobotId) => {
+          calls.push(`prepare:${id}`)
+          return { presetId: `robot:${id}` }
+        },
+        open: async (id: RobotId) => {
+          calls.push(`open:${id}`)
+          return { sessionId: SessionId('robot-conversation') }
+        },
+      } as never)
+      await expect(ctx.robotController.prepareConversation({ robotId: robot.id }))
+        .resolves.toEqual({ presetId: `robot:${robot.id}` })
+      await expect(ctx.robotController.openConversation({ robotId: robot.id }))
+        .resolves.toEqual({ sessionId: 'robot-conversation' })
+      expect(calls).toEqual([`prepare:${robot.id}`, `open:${robot.id}`])
+    } finally {
+      await ctx.fiber.dispose()
+    }
+  })
+
+  it('refuses conversation opening without a provider or before installation', async () => {
+    const ctx = await bench()
+    try {
+      const first = await ctx.robotController.publish({ spec: structuredClone(BASE) })
+      const robot = await ctx.robotController.instantiate({ ref: first.ref })
+      await expect(ctx.robotController.prepareConversation({ robotId: robot.id }))
+        .rejects.toMatchObject({ code: 'robot/conflict' })
+
+      const dependent: RobotSpec = {
+        ...structuredClone(BASE),
+        name: 'Dependent reviewer',
+        capability: { ...structuredClone(BASE).capability, skills: ['office-docx'] },
+      }
+      const second = await ctx.robotController.publish({ spec: dependent })
+      const bound = await ctx.robotController.rebind({ robotId: robot.id, ref: second.ref })
+      expect(bound.installation).toBeUndefined()
+      await expect(ctx.robotController.openConversation({ robotId: robot.id }))
+        .rejects.toMatchObject({ code: 'robot/conflict', details: { message: 'not-installed' } })
+      await expect(ctx.robotController.prepareConversation({ robotId: brandString<RobotId>('missing') }))
+        .rejects.toMatchObject({ code: 'robot/not-found' })
     } finally {
       await ctx.fiber.dispose()
     }
@@ -333,6 +385,7 @@ describe('robot Remote controller', () => {
           { value: 'github', label: 'github' },
         ],
         workspaceRoots: [{ value: '/work/alpha', label: 'Alpha', path: '/work/alpha' }],
+        memoryAvailable: false,
       })
       await ctx.robotController.capabilities({})
       expect(queries).toEqual([{ cwd: '/work/alpha' }, {}])
@@ -345,7 +398,7 @@ describe('robot Remote controller', () => {
     const ctx = await bench()
     try {
       await expect(ctx.robotController.capabilities({})).resolves.toEqual({
-        skills: [], plugins: [], tools: [], mcpServers: [], workspaceRoots: [],
+        skills: [], plugins: [], tools: [], mcpServers: [], workspaceRoots: [], memoryAvailable: false,
       })
     } finally {
       await ctx.fiber.dispose()

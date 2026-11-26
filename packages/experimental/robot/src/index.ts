@@ -14,13 +14,15 @@ import type {
 export type * from './types.ts'
 export { RobotSpecValidationError } from './types.ts'
 export { emptyRobotSpec } from './spec.ts'
-export type { RobotRunRecord } from './session.ts'
+export type { RobotRunRecord, RobotConversationRecord } from './session.ts'
 export { isTerminalRunState } from './state.ts'
 export { templateSpec, templateText } from './template-spec.ts'
+export { robotMissionText } from './prompt.ts'
 
 declare module '@tomato/cordis' {
   interface Context {
     robots: Robots
+    robotConversations: RobotConversations
   }
 
   interface Events {
@@ -200,6 +202,58 @@ export abstract class Robots extends Service {
    * @returns runs in acceptance order.
    */
   abstract runs(robot: RobotId): Promise<readonly Run[]>
+}
+
+/** One prepared robot preset the conversation opener found usable. */
+export interface RobotConversationPreparation {
+  /** Hidden agent preset every conversation of the robot runs. */
+  readonly presetId: string
+}
+
+/** One opened robot conversation. */
+export interface RobotConversationOpened {
+  /** Session that holds the conversation. */
+  readonly sessionId: SessionId
+}
+
+/**
+ * Abstract conversation seam: prepare the robot's Agent composition and open a
+ * new conversation Session. An executor provider implements it; the Remote
+ * controller delegates, so no API layer composes Agents or writes robot records.
+ *
+ * Implementations must honor these semantics:
+ * - prepare validates every declared dependency and the selected model route
+ *   before it reports success; a rejection leaves no Session behind.
+ * - open creates one ordinary Session bound to the robot's hidden preset,
+ *   records the conversation link, and applies the specification's permission
+ *   preset before it returns.
+ * - a provider without the composition services reports the missing capability
+ *   instead of silently opening a Session that cannot run as the robot.
+ */
+export abstract class RobotConversations extends Service {
+  /**
+   * @param ctx - Cordis context the service registers on.
+   */
+  constructor(ctx: Context) {
+    super(ctx, 'robotConversations')
+  }
+
+  /**
+   * Resolve and validate the composition a robot's conversations run.
+   * @param robot - robot identity.
+   * @returns the preset every conversation of this robot mounts.
+   * @throws when the deployment lacks a preset registry, a declared dependency,
+   *   or the selected model or permission preset.
+   */
+  abstract prepare(robot: RobotId): Promise<RobotConversationPreparation>
+
+  /**
+   * Open one new conversation Session for a robot.
+   * @param robot - robot identity.
+   * @returns the created Session.
+   * @throws when preparation fails or the Session cannot be created.
+   */
+  abstract open(robot: RobotId): Promise<RobotConversationOpened>
 }
 
 export default Robots

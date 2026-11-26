@@ -127,7 +127,7 @@ Tomato owns the durable pieces — Session logs, projections, jobs, schedules, g
 | Spec to agent | `preset`, `persona`, `subagent` |
 | Artifacts and limits | `deliverables`, `workspace`, `credentials`, `sandbox`, `permission-presets`, `interaction` |
 
-- A `robot-control` team Session holds spec publications, roster, task, and mailbox events; each run has its own Session; `storage-domain` indexes both.
+- A `robot-control` team Session holds spec publications, roster, task, and mailbox events; an interactive conversation is one Session bound to the robot's hidden preset, and each trigger run has its own Session; `storage-domain` indexes both.
 - Durable events live in the `robot/*`, `task/*`, and `a2a/*` domains; Floor, Task board, and Comms are projections.
 - The capability seam has all three roles: `@tomato/robot` defines `ctx.robots`, `@tomato/robot-runtime` provides it, and UI, API, and tools consume it.
 - Slice 1 ships the definition, storage provider, and executor as `@tomato/experimental-robot`, `@tomato/experimental-robot-local`, and `@tomato/experimental-robot-runtime`; promotion maps the definition and executor to `@tomato/robot` and `@tomato/robot-runtime`, while the storage provider stays a local implementation.
@@ -147,7 +147,7 @@ Tomato owns the durable pieces — Session logs, projections, jobs, schedules, g
 ### Decisions
 
 1. The control plane is a `robot-control` Session kind, not a separate event store. Slice 1 stores durable state in the `tomato_robot` storage domain because a persisted Session kind requires a session-format change; the Session-log control plane remains the target for replay and projections.
-2. Each run gets its own Session, not one long Session per robot.
+2. An interactive robot conversation is one ordinary Session bound to the robot's hidden agent preset; later messages stay in it and do not start a run. Trigger runs keep one Session per run. [ADR 0017](../../../../docs/tomato/adr/0017-robot-conversations.md) revises the original run-scoped-only decision.
 3. The first A2A transport is the local mailbox; HTTP follows the same envelope.
 4. Shared memory is a new `@tomato/robot-memory`, not an extension of `@tomato/experimental-memory`. The [long-term memory proposal](../feature/2026-11-05-long-term-memory-for-muse-and-robots.md) amends this decision: `ctx.memory` keeps one read surface with a per-scope write policy, and `@tomato/robot-memory` becomes the robot-facing policy and assembly layer.
 5. Authority uses `reportsTo` plus capability ACLs; either alone is insufficient.
@@ -156,9 +156,9 @@ Tomato owns the durable pieces — Session logs, projections, jobs, schedules, g
 
 **Building on DS Bot** — rejected: it binds a robot to a chat Session, its creation path is conversation, and its inter-Bot delivery has no retry, deduplication, or cross-process guarantee. Reusing its UI lessons is not the same as reusing its product model.
 
-**Chat as the primary surface** — rejected: a chat transcript cannot show queue depth, budget, dependency edges, or pending approvals, and it makes every operation a message. Conversation is retained as the intervention path.
+**Chat as the primary surface** — rejected as the control plane: a chat transcript cannot show queue depth, budget, dependency edges, or pending approvals, and it makes every operation a message. Conversation is the interaction path for a robot's own work, while the run and trigger vocabulary remains the automation record.
 
-**One long-lived Session per robot** — rejected: it couples every run's context, budget, and replay to all earlier runs, makes cancellation and retry ambiguous, and forces compaction to carry execution state. A run-scoped Session keeps each activation inspectable.
+**One long-lived Session per robot** — originally rejected: it couples every run's context, budget, and replay to all earlier runs, makes cancellation and retry ambiguous, and forces compaction to carry execution state. [ADR 0017](../../../../docs/tomato/adr/0017-robot-conversations.md) adopts it for interactive conversations while trigger runs keep their run-scoped Sessions, so automation stays inspectable and the chat surface keeps its context.
 
 **A dedicated event store for the control plane** — rejected: the Session log already provides durable append, replay, projections, export, and migrations. A second store adds a second consistency model for the same facts.
 

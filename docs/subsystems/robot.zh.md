@@ -22,9 +22,15 @@
 
 规格在 `capability.skills`、`capability.plugins`（按部署加载的模块名）与 `capability.mcpServers` 中声明 run 必须解析的依赖。安装会按当前部署逐项校验：机器人工作目录可见的技能目录、插件清单中启用且活跃的项、已配置的 MCP 服务器，以及权限目录；只有全部可用时才在机器人上记录 `installation`。失败时按 `skill`、`plugin`、`mcpServer` 或 `permissionPreset` 列出每个缺失依赖；页面正是以此报告部署尚未安装的插件，因为安装只校验、从不安装包。重绑定到其他 revision 会清除安装记录，因此 run 不会沿用用户未执行过的校验。
 
-规格声明上述三类列表任一项时，机器人页面会在其绑定 revision 安装之前阻止开始新的手动运行。触发器或其他 Host 代码通过 `ctx.robots.start` 启动的 run 仍按自身规则接受；运行时在 run 开始时仍会解析每个声明依赖，缺失时显式失败。
+规格声明上述三类列表任一项时，机器人页面会在其绑定 revision 安装之前阻止新建会话；`openConversation` 与 `start` 共用同一安装校验。触发器或其他 Host 代码通过 `ctx.robots.start` 启动的 run 仍按自身规则接受；运行时在 run 开始时仍会解析每个声明依赖，缺失时显式失败。
 
 删除机器人只删除实例：已发布 revision 与运行记录仍可读取；仍有未终态 run 的机器人在该 run 结束前拒绝删除。
+
+## 会话
+
+机器人会话是一条绑定到隐藏 agent preset `robot:<id>` 的普通 Session。`@tomato/experimental-robot-runtime` 在首次使用时注册该 preset：`@tomato/robot-agent` 子行添加 `robot:mission` prompt section 以及解析后的工具与技能过滤，runtime 在创建会话或 run Session 时应用规格的权限 preset。之后标准 session prompt 会通过 agent preset registry 恢复同一份组合，因此会话在跨回合与 Host 重启后仍保持其 mission、工具与技能。Remote 控制器的 `prepareConversation` 注册并校验该组合，`openConversation` 创建一条 Session、写入 `plugin:robot/conversation`，并应用规格选择的模型。
+
+`ctx.robotConversations` 是会话 seam：`prepare` 解析并注册隐藏 preset，`open` 创建绑定它的 Session。[机器人页](../../packages/client/ui-robot/README.zh.md)从 `robotConversation` summary projection 列出机器人的会话 Session（projection 缓存较冷时回退到 preset id），复用 blank 会话而不是堆积空行，并用标准 Chat 正文与输入器渲染每个会话，因此模型切换、附件、队列、steer、命令与停止的行为与工作区对话完全一致。只带 `robotRun` projection 的旧 run Session 没有 agent preset；它保持可读，但输入器被禁用。记忆授权跟随规格：当 `memory.read`、`memory.write` 与可召回的 `memory.recall` 同时存在时，机器人 Session 使用自己的 `robot:<id>` 记忆命名空间，profile records 留在该命名空间之外。
 
 ## 机器人与 run 生命周期
 
@@ -38,7 +44,7 @@
 
 ## 提供者职责
 
-本定义不添加提示、工具、存储或传输。提供者实现每个操作，拥有校验诊断与持久化，并把每次 run 绑定到规格 revision。存储支持的[本地提供者](../../packages/experimental/robot-local/README.zh.md)实现发布、实例化与 run 接受，但不执行；[运行时](../../packages/experimental/robot-runtime/README.zh.md)为每个 run 组合一个 Agent 并驱动排队的 run，并在创建 Agent 前校验所选模型路由；[触发器包](../../packages/experimental/robot-triggers/README.zh.md)从 cron 调度与机器人事件主题启动 run。各包 README 记录剩余的触发器、预算、记忆与 A2A 缺口。
+本定义不添加提示、工具、存储或传输。提供者实现每个操作，拥有校验诊断与持久化，并把每次 run 绑定到规格 revision。存储支持的[本地提供者](../../packages/experimental/robot-local/README.zh.md)实现发布、实例化与 run 接受，但不执行；[运行时](../../packages/experimental/robot-runtime/README.zh.md)注册每台机器人的隐藏 preset、打开会话 Session，并在校验所选模型路由与能力清单后，为每个 run 组合一个 Agent 驱动排队的 run；[触发器包](../../packages/experimental/robot-triggers/README.zh.md)从 cron 调度与机器人事件主题启动 run。各包 README 记录剩余的触发器、预算、记忆与 A2A 缺口。
 
 <!-- BEGIN GENERATED cordis-surface (gen-cordis-catalog.ts) — do not edit between markers -->
 
@@ -314,6 +320,29 @@ Host service backing the generated `ctx.remote.robot` namespace.
 @Remote('start') async start(request: RobotStartRequest): Promise<Run>
 
 /**
+ * Prepare the composition a robot's conversations run, without creating one.
+ * The page calls this when a robot is selected, so a cold conversation's next
+ * message already has its hidden preset registered.
+ * @param request - robot whose conversation composition to prepare.
+ * @returns the hidden preset every conversation of the robot mounts.
+ * @throws RemoteError `robot/not-found` for an unknown robot,
+ *   `robot/conflict` while the robot is not installed or its declared
+ *   dependencies, model, or permission preset are unavailable.
+ */
+@Remote('prepareConversation') async prepareConversation(request: RobotConversationRequest): Promise<RobotConversationPrepared>
+
+/**
+ * Open one new conversation Session for a robot. The Session runs the robot's
+ * hidden preset, so every later message in it composes the robot's mission,
+ * tools, skills, and permission preset.
+ * @param request - robot whose conversation to open.
+ * @returns the created Session.
+ * @throws RemoteError `robot/not-found` for an unknown robot, or
+ *   `robot/conflict` when composition or creation fails.
+ */
+@Remote('openConversation') async openConversation(request: RobotConversationRequest): Promise<RobotConversationOpened>
+
+/**
  * Cancel a run cooperatively.
  * @param request - run to cancel.
  * @returns nothing after the cancellation is recorded.
@@ -364,6 +393,39 @@ Host service backing the generated `ctx.remote.robot` namespace.
 ```
 
 Source: [`packages/api/robot-controller/src/index.ts`](../../packages/api/robot-controller/src/index.ts)
+
+<a id="ctxrobotconversations--robotconversations-abstract-seam"></a>
+
+### `ctx.robotConversations` — `RobotConversations` (abstract seam)
+
+Abstract conversation seam: prepare the robot's Agent composition and open a new conversation Session. An executor provider implements it; the Remote controller delegates, so no API layer composes Agents or writes robot records.
+
+Implementations must honor these semantics:
+
+- prepare validates every declared dependency and the selected model route before it reports success; a rejection leaves no Session behind.
+- open creates one ordinary Session bound to the robot's hidden preset, records the conversation link, and applies the specification's permission preset before it returns.
+- a provider without the composition services reports the missing capability instead of silently opening a Session that cannot run as the robot.
+
+```ts cordis-catalog
+/**
+ * Resolve and validate the composition a robot's conversations run.
+ * @param robot - robot identity.
+ * @returns the preset every conversation of this robot mounts.
+ * @throws when the deployment lacks a preset registry, a declared dependency,
+ *   or the selected model or permission preset.
+ */
+abstract prepare(robot: RobotId): Promise<RobotConversationPreparation>
+
+/**
+ * Open one new conversation Session for a robot.
+ * @param robot - robot identity.
+ * @returns the created Session.
+ * @throws when preparation fails or the Session cannot be created.
+ */
+abstract open(robot: RobotId): Promise<RobotConversationOpened>
+```
+
+Source: [`packages/experimental/robot/src/index.ts`](../../packages/experimental/robot/src/index.ts)
 
 <a id="ctxrobots--robots-abstract-seam"></a>
 

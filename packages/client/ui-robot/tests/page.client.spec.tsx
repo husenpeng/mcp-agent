@@ -5,14 +5,14 @@ import { brandString } from '@tomato/branded'
 import { createSnapshotStore } from '@tomato/client-store'
 import { allowAllAccess, bindSnapshotSelector, makeTranslate, SlotTestRuntime } from '@tomato/client-test-runtime'
 import { zh as commonZh } from '@tomato/client-locale/src/locales/zh.ts'
-import type { Robot, RobotId, RobotRunsSnapshot, RobotSpecRevision, RobotTemplate, RobotTemplateId, Run } from '@tomato/api-robot-controller/client'
+import type { Robot, RobotId, RobotRunsSnapshot, RobotSpecRevision, RobotTemplate, RobotTemplateId } from '@tomato/api-robot-controller/client'
+import type { SessionListState, SessionSummary } from '@tomato/api-session-controller/client'
 import { RemoteError, type RemoteResult } from '@tomato/typert-protocol'
 import type { SessionProviderComponent } from '@tomato/client-ui-slots'
-import type { RobotSpecId } from '@tomato/experimental-robot/types'
+import type { RobotSpecId, RunId } from '@tomato/experimental-robot/types'
 import type { SessionId } from '@tomato/session/types'
 import { RobotPage, type RobotPageProps } from '../src/client/RobotPage.tsx'
 import { emptyRobotSpec } from '../src/client/spec.ts'
-import type { RunId } from '@tomato/experimental-robot/types'
 import { createRobotPageStore } from '../src/client/store.ts'
 import { templateTextFor } from '../src/client/template-text.ts'
 import { zh } from '../src/client/locales.ts'
@@ -40,26 +40,72 @@ type Hire = RobotPageProps['registryActions']['hire']
 
 const unused = (): never => { throw new Error('robot page fixture does not provide this action') }
 
+/** One conversation row the fixture serves through the Session list. */
+interface SessionRow {
+  readonly id: SessionId
+  readonly title: string
+  readonly updatedAt: number
+  readonly running?: boolean
+  readonly blank?: boolean
+  readonly conversation?: boolean
+  readonly run?: boolean
+  readonly origin?: 'subagent'
+}
+
+function sessionList(rows: readonly SessionRow[]): SessionListState {
+  const byId: Record<string, SessionSummary> = {}
+  for (const row of rows) {
+    byId[row.id] = {
+      id: row.id,
+      displayTitle: row.title,
+      running: row.running === true,
+      blank: row.blank === true,
+      updatedAt: row.updatedAt,
+      retainedBy: { mainView: 0 },
+      ...(row.origin === undefined ? {} : { origin: row.origin }),
+      projectionValues: {
+        ...(row.conversation === false ? { robotConversation: null } : { robotConversation: { robotId: HIRED.id } }),
+        ...(row.run === true ? { robotRun: { robotId: HIRED.id, runId: brandString<RunId>('run-1') } } : {}),
+        agentPreset: row.conversation === false ? null : `robot:${HIRED.id}`,
+      },
+    }
+  }
+  return { ids: rows.map(row => row.id), byId, phase: 'ready', projectionsBySession: {} }
+}
+
 /** Fixture overrides for one page mount. */
 interface MountOptions {
   readonly defaultWorkspaceRoot?: string
+  readonly rows?: readonly SessionRow[]
   readonly retainSession?: RobotPageProps['registryActions']['retainSession']
   readonly SessionProvider?: SessionProviderComponent
+  readonly renderSlot?: RobotPageProps['renderSlot']
   readonly actions?: Partial<RobotPageProps['registryActions']>
   readonly referencesFail?: boolean
 }
 
 function mount(snapshot: RobotRunsSnapshot, hire: Hire, options: MountOptions = {}) {
-  const { defaultWorkspaceRoot, retainSession = unused, SessionProvider, actions: overrides = {}, referencesFail = false } = options
+  const {
+    defaultWorkspaceRoot, rows = [], retainSession = unused, SessionProvider, actions: overrides = {},
+    referencesFail = false, renderSlot = () => null,
+  } = options
   // The session-scope seat is required; this fixture renders the page outside a Session.
   const SessionProviderSeat: SessionProviderComponent = SessionProvider ?? (({ children }) => <>{children}</>)
   const page = createRobotPageStore().create()
   const registry = createSnapshotStore(snapshot, { flush: 'sync' })
+  const sessions = createSnapshotStore(sessionList(rows), { flush: 'sync' })
   const unusedStandardHook = (): never => { throw new Error('robot page fixture does not provide global state') }
+  const prepareConversation = vi.fn<RobotPageProps['registryActions']['prepareConversation']>(
+    () => Promise.resolve({ ok: true, value: { presetId: `robot:${HIRED.id}` } }),
+  )
+  const openConversation = vi.fn<RobotPageProps['registryActions']['openConversation']>(
+    () => Promise.resolve({ ok: true, value: { sessionId: brandString<SessionId>('opened') } }),
+  )
+  const setComposerBlock = vi.fn<RobotPageProps['registryActions']['setComposerBlock']>()
   const props: RobotPageProps = {
     usePanelInfo: unusedStandardHook,
     useWorkspaces: unusedStandardHook,
-    useSessions: unusedStandardHook,
+    useSessions: bindSnapshotSelector(sessions),
     useSessionStatus: unusedStandardHook,
     useSessionRetainInfo: unusedStandardHook,
     useContextMenu: unusedStandardHook,
@@ -71,13 +117,14 @@ function mount(snapshot: RobotRunsSnapshot, hire: Hire, options: MountOptions = 
     useRegistry: bindSnapshotSelector(registry),
     actions: page.actions,
     registryActions: {
-      publish: unused, instantiate: unused, rebind: unused, install: unused, remove: unused, start: unused,
-      cancel: unused, interrupt: unused, correct: unused, retainSession, hire, ...overrides,
+      publish: unused, instantiate: unused, rebind: unused, install: unused, remove: unused, hire,
+      prepareConversation, openConversation, setComposerBlock, retainSession,
+      ...overrides,
     },
     createWithConversation: vi.fn(),
     references: () => referencesFail ? Promise.reject(new Error('catalog unavailable')) : Promise.resolve({
       presets: [],
-      capabilities: { skills: [], plugins: [], tools: [], mcpServers: [], workspaceRoots: [] },
+      capabilities: { skills: [], plugins: [], tools: [], mcpServers: [], workspaceRoots: [], memoryAvailable: false },
       ...(defaultWorkspaceRoot === undefined ? {} : { defaultWorkspaceRoot }),
     }),
     locale: () => 'zh',
@@ -90,17 +137,18 @@ function mount(snapshot: RobotRunsSnapshot, hire: Hire, options: MountOptions = 
       truncated: false,
     }),
     pickDirectory: async () => null,
-    renderSlot: () => null,
+    renderSlot,
     SessionProvider: SessionProviderSeat,
   }
   const view = render(<RobotPage {...props} />)
   const rerender = (): void => { view.rerender(<RobotPage {...props} />) }
-  return { page, registry, rerender }
+  return { page, registry, sessions, rerender, prepareConversation, openConversation, setComposerBlock }
 }
 
-describe('robot page', () => {
+const CONVERSATION: SessionId = brandString<SessionId>('robot-conversation')
 
-  it('installs a robot whose specification declares skills before a run can start', async () => {
+describe('robot page', () => {
+  it('installs a robot whose specification declares skills before a conversation can start', async () => {
     const base = emptyRobotSpec({ name: 'Insight', mission: 'Report insight', successCriteria: [] })
     const spec: RobotSpecRevision = {
       ref: { spec: brandString<RobotSpecId>('spec-insight'), revision: 1 },
@@ -117,7 +165,7 @@ describe('robot page', () => {
     page.actions.selectRobot(robot.id)
     rerender()
     expect(screen.getByText('未安装')).toBeDefined()
-    expect(screen.getAllByText('先安装这个机器人，再开始运行。').length).toBeGreaterThan(0)
+    expect(screen.getAllByText('先安装这个机器人，再开始会话。').length).toBeGreaterThan(0)
     fireEvent.click(screen.getByRole('button', { name: '安装' }))
     await waitFor(() => { expect(install).toHaveBeenCalledWith({ robotId: robot.id }) })
   })
@@ -276,115 +324,148 @@ describe('robot page', () => {
     expect((await screen.findByRole('alert')).textContent).toBe('聘用失败: name taken')
   })
 
-  it('lists runs with business state labels and opens the selected run as a task', () => {
-    const run: Run = {
-      id: brandString<RunId>('run-waiting'), robot: HIRED.id,
-      spec: { spec: HIRED.spec.spec, revision: 1 }, state: 'waiting',
-      input: { message: '整理竞品报告' }, startedAt: 0,
+  it('lists conversations, selects one, and binds the standard conversation slot', async () => {
+    const runtime = await SlotTestRuntime.create()
+    try {
+      const older = brandString<SessionId>('older')
+      await runtime.sessions.add({ id: CONVERSATION, summary: { title: '整理竞品报告' } })
+      await runtime.sessions.add({ id: older, summary: { title: '上周复盘' } })
+      const references = new Map([
+        [CONVERSATION, runtime.sessions.retain(CONVERSATION)],
+        [older, runtime.sessions.retain(older)],
+      ])
+      const retainSession = vi.fn<RobotPageProps['registryActions']['retainSession']>(
+        sessionId => Promise.resolve(references.get(sessionId)),
+      )
+      const renderSlot = vi.fn(() => null)
+      const rows: SessionRow[] = [
+        { id: CONVERSATION, title: '整理竞品报告', updatedAt: 2 },
+        { id: older, title: '上周复盘', updatedAt: 1 },
+      ]
+      const { page, rerender } = mount(
+        { specs: [], robots: [HIRED], runs: [], templates: [] },
+        unused,
+        { rows, retainSession, renderSlot },
+      )
+      page.actions.selectRobot(HIRED.id)
+      rerender()
+      await act(async () => { await Promise.resolve() })
+      expect(screen.getByText('整理竞品报告')).toBeDefined()
+      expect(screen.getByText('上周复盘')).toBeDefined()
+      fireEvent.click(screen.getByRole('button', { name: /上周复盘/ }))
+      rerender()
+      await act(async () => { await Promise.resolve() })
+      expect(page.getSnapshot().conversationId).toBe('older')
+      expect(retainSession).toHaveBeenCalledWith('older')
+      expect(renderSlot).toHaveBeenCalledWith('robots.conversation', { robot: { name: HIRED.name, skills: [] }, legacy: false })
+    } finally {
+      await runtime.dispose()
     }
-    const { page, rerender } = mount({ specs: [], robots: [HIRED], runs: [run], templates: [] }, unused)
-    page.actions.selectRobot(HIRED.id)
-    page.actions.openRun(run.id)
-    rerender()
-    // The row keeps its state label; the detail strip repeats it for the selected run.
-    expect(screen.getAllByText('已暂停')).toHaveLength(2)
-    expect(screen.getAllByText('整理竞品报告')).toHaveLength(2)
-    expect(screen.getByRole('region', { name: '运行详情' })).toBeDefined()
-    // A run that never created a Session waits for the robot instead of claiming a load failure.
-    expect(screen.getByText('等待机器人开始执行…')).toBeDefined()
-    expect(screen.getAllByText('当前运行还没结束，先打断并继续，或结束它。').length).toBeGreaterThan(0)
   })
 
-  it('labels every run state and marks the live ones', () => {
-    const states: readonly Run['state'][] = ['queued', 'leased', 'running', 'waiting', 'finalizing', 'succeeded', 'failed', 'timed_out']
-    const runs = states.map((state): Run => ({
-      id: brandString<RunId>(`run-${state}`),
-      robot: HIRED.id,
-      spec: { spec: HIRED.spec.spec, revision: 1 },
-      state,
-      input: { message: `任务 ${state}` },
-      startedAt: 0,
-    }))
-    const { page, rerender } = mount({ specs: [], robots: [HIRED], runs, templates: [] }, unused)
-    page.actions.selectRobot(HIRED.id)
-    rerender()
-    for (const label of ['排队中', '已认领', '执行中', '已暂停', '收尾中', '已完成', '失败', '超时']) {
-      expect(screen.getAllByText(label).length).toBeGreaterThan(0)
-    }
-    expect(screen.getAllByText('当前运行还没结束，先打断并继续，或结束它。').length).toBeGreaterThan(0)
-  })
-
-  it('starts a run from the conversation composer and opens it', async () => {
-    const started: Run = {
-      id: brandString<RunId>('run-new'), robot: HIRED.id,
-      spec: { spec: HIRED.spec.spec, revision: 1 }, state: 'running',
-      input: { message: '看下这周的声量' }, startedAt: Date.now(),
-    }
-    const start = vi.fn<RobotPageProps['registryActions']['start']>(() => Promise.resolve({ ok: true, value: started }))
-    const { page, registry, rerender } = mount(
-      { specs: [], robots: [HIRED], runs: [], templates: [] },
-      unused,
-      { actions: { start } },
-    )
-    page.actions.selectRobot(HIRED.id)
-    rerender()
-    fireEvent.change(screen.getByRole('textbox', { name: '本次运行的指令' }), { target: { value: '看下这周的声量' } })
-    fireEvent.click(screen.getByRole('button', { name: '运行' }))
-    await waitFor(() => { expect(start).toHaveBeenCalledWith({ robotId: HIRED.id, message: '看下这周的声量' }) })
-    await waitFor(() => { expect(page.getSnapshot().runId).toBe(started.id) })
-    registry.set({ specs: [], robots: [HIRED], runs: [started], templates: [] })
-    rerender()
-    expect(screen.getAllByText('执行中').length).toBeGreaterThan(0)
-  })
-
-  it('reports a failed start instead of opening a run', async () => {
-    const start = vi.fn<RobotPageProps['registryActions']['start']>(() => Promise.resolve({
-      ok: false,
-      error: new RemoteError('robot/conflict', 'already running', { message: 'already running' }),
-    }))
+  it('keeps a subagent transcript out of the conversation rail', async () => {
+    const rows: SessionRow[] = [
+      { id: CONVERSATION, title: '整理竞品报告', updatedAt: 2 },
+      { id: brandString<SessionId>('child'), title: '子任务', updatedAt: 3, origin: 'subagent' },
+    ]
     const { page, rerender } = mount(
       { specs: [], robots: [HIRED], runs: [], templates: [] },
       unused,
-      { actions: { start } },
+      { rows },
     )
     page.actions.selectRobot(HIRED.id)
     rerender()
-    fireEvent.change(screen.getByRole('textbox', { name: '本次运行的指令' }), { target: { value: '看下声量' } })
-    fireEvent.click(screen.getByRole('button', { name: '运行' }))
-    await waitFor(() => { expect(screen.getByRole('alert').textContent).toBe('already running') })
-    expect(page.getSnapshot().runId).toBeUndefined()
+    await act(async () => { await Promise.resolve() })
+    expect(screen.getByText('整理竞品报告')).toBeDefined()
+    expect(screen.queryByText('子任务')).toBeNull()
   })
 
-  it('drives interrupt, stop, and correction from the live conversation', async () => {
-    const live: Run = {
-      id: brandString<RunId>('run-live'), robot: HIRED.id,
-      spec: { spec: HIRED.spec.spec, revision: 1 }, state: 'waiting',
-      input: { message: '整理竞品报告' }, startedAt: 0,
-    }
-    const denied = (): Promise<RemoteResult<void>> => Promise.resolve({
-      ok: false,
-      error: new RemoteError('robot/not-found', 'run already settled', { id: 'run-live' }),
-    })
-    const interrupt = vi.fn<RobotPageProps['registryActions']['interrupt']>(denied)
-    const cancel = vi.fn<RobotPageProps['registryActions']['cancel']>(denied)
-    const correct = vi.fn<RobotPageProps['registryActions']['correct']>(denied)
+  it('opens a new conversation and selects the returned Session', async () => {
+    const openConversation = vi.fn<RobotPageProps['registryActions']['openConversation']>(
+      () => Promise.resolve({ ok: true, value: { sessionId: CONVERSATION } }),
+    )
     const { page, rerender } = mount(
-      { specs: [], robots: [HIRED], runs: [live], templates: [] },
+      { specs: [], robots: [HIRED], runs: [], templates: [] },
       unused,
-      { actions: { interrupt, cancel, correct } },
+      { actions: { openConversation } },
     )
     page.actions.selectRobot(HIRED.id)
-    page.actions.openRun(live.id)
     rerender()
-    fireEvent.click(screen.getByRole('button', { name: '打断' }))
-    fireEvent.click(screen.getByRole('button', { name: '结束运行' }))
-    fireEvent.change(screen.getByRole('textbox', { name: '补充或纠正指令' }), { target: { value: '先看美国' } })
-    fireEvent.click(screen.getByRole('button', { name: '继续' }))
-    await waitFor(() => { expect(interrupt).toHaveBeenCalledWith({ runId: live.id }) })
-    expect(cancel).toHaveBeenCalledWith({ runId: live.id })
-    expect(correct).toHaveBeenCalledWith({ runId: live.id, message: '先看美国' })
-    // A refused control keeps the conversation and reports why under the rail.
-    expect((await screen.findByRole('alert')).textContent).toBe('run already settled')
+    await act(async () => { await Promise.resolve() })
+    fireEvent.click(screen.getAllByRole('button', { name: '新建会话' })[0]!)
+    await waitFor(() => { expect(openConversation).toHaveBeenCalledWith({ robotId: HIRED.id }) })
+    await waitFor(() => { expect(page.getSnapshot().conversationId).toBe(CONVERSATION) })
+  })
+
+  it('reuses an existing blank conversation instead of opening another', async () => {
+    const openConversation = vi.fn()
+    const rows: SessionRow[] = [{ id: CONVERSATION, title: '', updatedAt: 1, blank: true }]
+    const { page, rerender } = mount(
+      { specs: [], robots: [HIRED], runs: [], templates: [] },
+      unused,
+      { rows, actions: { openConversation } },
+    )
+    page.actions.selectRobot(HIRED.id)
+    rerender()
+    await act(async () => { await Promise.resolve() })
+    fireEvent.click(screen.getAllByRole('button', { name: '新建会话' })[0]!)
+    expect(openConversation).not.toHaveBeenCalled()
+    expect(page.getSnapshot().conversationId).toBe('robot-conversation')
+  })
+
+  it('keeps a legacy run conversation readable and blocks its composer', async () => {
+    const legacy: SessionId = brandString<SessionId>('legacy-run')
+    const rows: SessionRow[] = [{ id: legacy, title: '旧版运行记录', updatedAt: 1, conversation: false, run: true }]
+    const { page, rerender, setComposerBlock } = mount(
+      { specs: [], robots: [HIRED], runs: [], templates: [] },
+      unused,
+      { rows },
+    )
+    page.actions.selectRobot(HIRED.id)
+    rerender()
+    await act(async () => { await Promise.resolve() })
+    expect(screen.getByText('历史运行')).toBeDefined()
+    expect(setComposerBlock).toHaveBeenCalledWith('legacy-run', '这是旧版运行记录，只能查看；请新建会话继续对话。')
+    page.actions.back()
+    rerender()
+    expect(setComposerBlock).toHaveBeenLastCalledWith('legacy-run', undefined)
+  })
+
+  it('shows the composition failure and retries without rendering the composer', async () => {
+    const prepareConversation = vi.fn<RobotPageProps['registryActions']['prepareConversation']>(
+      () => Promise.resolve({
+        ok: false,
+        error: new RemoteError('robot/conflict', 'unavailable skill: office-docx', { message: 'unavailable skill' }),
+      }),
+    )
+    const renderSlot = vi.fn(() => null)
+    const { page, rerender } = mount(
+      { specs: [], robots: [HIRED], runs: [], templates: [] },
+      unused,
+      { actions: { prepareConversation }, renderSlot },
+    )
+    page.actions.selectRobot(HIRED.id)
+    rerender()
+    await act(async () => { await Promise.resolve() })
+    expect(screen.getByRole('alert').textContent).toContain('unavailable skill: office-docx')
+    expect(renderSlot).not.toHaveBeenCalled()
+    prepareConversation.mockResolvedValue({ ok: true, value: { presetId: `robot:${HIRED.id}` } })
+    fireEvent.click(screen.getByRole('button', { name: '重试' }))
+    await waitFor(() => { expect(prepareConversation).toHaveBeenCalledTimes(2) })
+  })
+
+  it('reports a conversation Session the Client cannot resolve', async () => {
+    const retainSession = vi.fn<RobotPageProps['registryActions']['retainSession']>(() => Promise.resolve(undefined))
+    const rows: SessionRow[] = [{ id: CONVERSATION, title: '整理竞品报告', updatedAt: 1 }]
+    const { page, rerender } = mount(
+      { specs: [], robots: [HIRED], runs: [], templates: [] },
+      unused,
+      { rows, retainSession },
+    )
+    page.actions.selectRobot(HIRED.id)
+    rerender()
+    await act(async () => { await Promise.resolve() })
+    screen.getByText('这个会话暂时无法读取。')
   })
 
   it('returns to the roster and opens the editor from the rail', () => {
@@ -485,49 +566,13 @@ describe('robot page', () => {
     expect(screen.getByLabelText('搜索机器人名称或描述')).toBeDefined()
   })
 
-  it('opens the run a row names', () => {
-    const run: Run = {
-      id: brandString<RunId>('run-row'), robot: HIRED.id,
-      spec: { spec: HIRED.spec.spec, revision: 1 }, state: 'succeeded',
-      input: { message: '整理竞品报告' }, startedAt: 0, endedAt: 1_000,
-    }
-    const { page, rerender } = mount({ specs: [], robots: [HIRED], runs: [run], templates: [] }, unused)
-    page.actions.selectRobot(HIRED.id)
-    rerender()
-    fireEvent.click(screen.getByRole('button', { name: /整理竞品报告/ }))
-    expect(page.getSnapshot().runId).toBe(run.id)
-  })
-
-  it('keeps the run readable when the Client no longer holds its Session', async () => {
-    const run: Run = {
-      id: brandString<RunId>('run-gone'), robot: HIRED.id,
-      spec: { spec: HIRED.spec.spec, revision: 1 }, state: 'succeeded',
-      input: { message: '整理竞品报告' }, output: '报告已生成', startedAt: 0,
-      sessionId: brandString<SessionId>('robot-run-gone'),
-    }
-    const retainSession = vi.fn<RobotPageProps['registryActions']['retainSession']>(() => Promise.resolve(undefined))
-    const { page, rerender } = mount({ specs: [], robots: [HIRED], runs: [run], templates: [] }, unused, { retainSession })
-    page.actions.selectRobot(HIRED.id)
-    page.actions.openRun(run.id)
-    expect(() => { rerender() }).not.toThrow()
-    await act(async () => { await Promise.resolve() })
-    expect(retainSession).toHaveBeenCalledWith(run.sessionId)
-    screen.getByText('报告已生成')
-    screen.getByText(/这次运行的会话记录已不在当前列表中/)
-  })
-
-  it('retains afresh when another selection released the same run Session', async () => {
+  it('retains afresh when another selection released the same conversation Session', async () => {
     const runtime = await SlotTestRuntime.create()
     try {
-      const sessionId = await runtime.sessions.add({ id: 'robot-run-reselect', summary: { title: '竞品报告' } })
+      const sessionId = await runtime.sessions.add({ id: 'robot-conversation-reselect', summary: { title: '竞品报告' } })
       const other: Robot = {
         id: brandString<RobotId>('other'), name: '另一个机器人', state: 'idle', createdAt: 0,
         spec: { spec: brandString<RobotSpecId>('spec-other'), revision: 1 },
-      }
-      const run: Run = {
-        id: brandString<RunId>('run-reselect'), robot: HIRED.id,
-        spec: { spec: HIRED.spec.spec, revision: 1 }, state: 'succeeded',
-        input: { message: '整理竞品报告' }, startedAt: 0, sessionId,
       }
       // Production SessionProvider rejects a reference whose last owner released it.
       const renderedSessions: SessionId[] = []
@@ -543,24 +588,24 @@ describe('robot page', () => {
       const retainSession = vi.fn<RobotPageProps['registryActions']['retainSession']>(
         () => Promise.resolve(runtime.sessions.retain(sessionId)),
       )
+      const rows: SessionRow[] = [{ id: sessionId, title: '竞品报告', updatedAt: 1 }]
       const { page, rerender } = mount(
-        { specs: [], robots: [HIRED, other], runs: [run], templates: [] },
+        { specs: [], robots: [HIRED, other], runs: [], templates: [] },
         unused,
-        { retainSession, SessionProvider },
+        { rows, retainSession, SessionProvider },
       )
       page.actions.selectRobot(HIRED.id)
-      page.actions.openRun(run.id)
+      rerender()
       await act(async () => { await Promise.resolve() })
       expect(renderedSessions).toEqual([sessionId])
-      // Selecting another robot clears the run and releases its reference.
+      // Selecting another robot clears the conversation and releases its reference.
       page.actions.selectRobot(other.id)
       rerender()
       await act(async () => { await Promise.resolve() })
       expect(runtime.sessions.retainInfo(sessionId).getSnapshot().referenceCount).toBe(0)
-      // The same run retained again must render a new, live reference.
+      // The same conversation retained again must render a new, live reference.
       page.actions.selectRobot(HIRED.id)
-      page.actions.openRun(run.id)
-      expect(() => { rerender() }).not.toThrow()
+      rerender()
       await act(async () => { await Promise.resolve() })
       expect(retainSession).toHaveBeenCalledTimes(2)
       expect(renderedSessions).toEqual([sessionId, sessionId])

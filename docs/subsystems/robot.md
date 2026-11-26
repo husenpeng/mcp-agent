@@ -22,9 +22,15 @@ A `RobotTemplate` is a hireable starting point: a stable `RobotTemplateId`, a ca
 
 A specification declares the dependencies a run must resolve in `capability.skills`, `capability.plugins`, (by the module name the deployment loads), and `capability.mcpServers`. Installing checks each declared dependency against the live deployment — the skill catalog for the robot's working directory, the plugin inventory's enabled and active entries, the configured MCP servers, and the permission catalog — and records `installation` on the robot only when every one is available. A failure lists each missing dependency as `skill`, `plugin`, `mcpServer`, or `permissionPreset`; this is how the page reports a plugin the deployment has not installed, because installation verifies and never installs a package. Rebinding to another revision clears the installation, so a run is never covered by a verification the user did not perform.
 
-The robot page blocks a new manual run until a specification that declares any of those three lists is installed for its bound revision. Runs started through `ctx.robots.start` by triggers or other Host code keep their own acceptance rules; the runtime still resolves every declared dependency when the run begins and fails it loudly when one is gone.
+The robot page blocks a new conversation until a specification that declares any of those three lists is installed for its bound revision; `openConversation` and `start` share the same installation check. Runs started through `ctx.robots.start` by triggers or other Host code keep their own acceptance rules; the runtime still resolves every declared dependency when the run begins and fails it loudly when one is gone.
 
 Deleting a robot removes the instance only: published revisions and recorded runs stay readable, and a robot that still owns a non-terminal run refuses removal until that run settles.
+
+## Conversations
+
+A robot conversation is an ordinary Session bound to the hidden agent preset `robot:<id>`. `@tomato/experimental-robot-runtime` registers that preset on first use: the `@tomato/robot-agent` child row adds the `robot:mission` prompt section and the resolved tool and skill filters, and the runtime applies the specification's permission preset when it creates a conversation or run Session. A standard session prompt then resumes the same composition through the agent-preset registry, so a conversation keeps its mission, tools, and skills across turns and Host restarts. The Remote controller's `prepareConversation` registers and validates the composition, and `openConversation` creates one Session, records `plugin:robot/conversation`, and applies the specification's selected model.
+
+`ctx.robotConversations` is the conversation seam: `prepare` resolves and registers the hidden preset, and `open` creates the Session bound to it. The [robot page](../../packages/client/ui-robot/README.md) lists a robot's conversation Sessions from the `robotConversation` summary projection (falling back to the preset id while the projection cache is cold), reuses a blank conversation instead of accumulating empty rows, and renders each one through the standard Chat body and composer, so model selection, attachments, queueing, steering, commands, and stop behave exactly as in workspace chat. A legacy run Session that carries only the `robotRun` projection has no agent preset; it stays readable and its composer is blocked. Memory grants follow the specification: a robot Session uses its own `robot:<id>` memory namespace when `memory.read`, `memory.write`, and a recalling `memory.recall` are all present, and the profile records stay outside that namespace.
 
 ## Robot and run lifecycle
 
@@ -38,7 +44,7 @@ A run spans turns while it stays non-terminal. The executor reports progress thr
 
 ## Provider responsibilities
 
-The definition adds no prompt, tool, storage, or transport. A provider implements every operation, owns validation diagnostics and persistence, and binds each run to a specification revision. The storage-backed [local provider](../../packages/experimental/robot-local/README.md) implements publication, instantiation, and run acceptance without execution, the [runtime](../../packages/experimental/robot-runtime/README.md) drives queued runs through one Agent per run and verifies a selected model route before it creates the Agent, and the [trigger package](../../packages/experimental/robot-triggers/README.md) starts runs for cron schedules and robot event topics; the package READMEs record the remaining trigger, budget, memory, and A2A gaps.
+The definition adds no prompt, tool, storage, or transport. A provider implements every operation, owns validation diagnostics and persistence, and binds each run to a specification revision. The storage-backed [local provider](../../packages/experimental/robot-local/README.md) implements publication, instantiation, and run acceptance without execution, the [runtime](../../packages/experimental/robot-runtime/README.md) registers each robot's hidden preset, opens conversation Sessions, and drives queued runs through one Agent per run after it verifies the selected model route and capability lists, and the [trigger package](../../packages/experimental/robot-triggers/README.md) starts runs for cron schedules and robot event topics; the package READMEs record the remaining trigger, budget, memory, and A2A gaps.
 
 <!-- BEGIN GENERATED cordis-surface (gen-cordis-catalog.ts) — do not edit between markers -->
 
@@ -314,6 +320,29 @@ Host service backing the generated `ctx.remote.robot` namespace.
 @Remote('start') async start(request: RobotStartRequest): Promise<Run>
 
 /**
+ * Prepare the composition a robot's conversations run, without creating one.
+ * The page calls this when a robot is selected, so a cold conversation's next
+ * message already has its hidden preset registered.
+ * @param request - robot whose conversation composition to prepare.
+ * @returns the hidden preset every conversation of the robot mounts.
+ * @throws RemoteError `robot/not-found` for an unknown robot,
+ *   `robot/conflict` while the robot is not installed or its declared
+ *   dependencies, model, or permission preset are unavailable.
+ */
+@Remote('prepareConversation') async prepareConversation(request: RobotConversationRequest): Promise<RobotConversationPrepared>
+
+/**
+ * Open one new conversation Session for a robot. The Session runs the robot's
+ * hidden preset, so every later message in it composes the robot's mission,
+ * tools, skills, and permission preset.
+ * @param request - robot whose conversation to open.
+ * @returns the created Session.
+ * @throws RemoteError `robot/not-found` for an unknown robot, or
+ *   `robot/conflict` when composition or creation fails.
+ */
+@Remote('openConversation') async openConversation(request: RobotConversationRequest): Promise<RobotConversationOpened>
+
+/**
  * Cancel a run cooperatively.
  * @param request - run to cancel.
  * @returns nothing after the cancellation is recorded.
@@ -364,6 +393,39 @@ Host service backing the generated `ctx.remote.robot` namespace.
 ```
 
 Source: [`packages/api/robot-controller/src/index.ts`](../../packages/api/robot-controller/src/index.ts)
+
+<a id="ctxrobotconversations--robotconversations-abstract-seam"></a>
+
+### `ctx.robotConversations` — `RobotConversations` (abstract seam)
+
+Abstract conversation seam: prepare the robot's Agent composition and open a new conversation Session. An executor provider implements it; the Remote controller delegates, so no API layer composes Agents or writes robot records.
+
+Implementations must honor these semantics:
+
+- prepare validates every declared dependency and the selected model route before it reports success; a rejection leaves no Session behind.
+- open creates one ordinary Session bound to the robot's hidden preset, records the conversation link, and applies the specification's permission preset before it returns.
+- a provider without the composition services reports the missing capability instead of silently opening a Session that cannot run as the robot.
+
+```ts cordis-catalog
+/**
+ * Resolve and validate the composition a robot's conversations run.
+ * @param robot - robot identity.
+ * @returns the preset every conversation of this robot mounts.
+ * @throws when the deployment lacks a preset registry, a declared dependency,
+ *   or the selected model or permission preset.
+ */
+abstract prepare(robot: RobotId): Promise<RobotConversationPreparation>
+
+/**
+ * Open one new conversation Session for a robot.
+ * @param robot - robot identity.
+ * @returns the created Session.
+ * @throws when preparation fails or the Session cannot be created.
+ */
+abstract open(robot: RobotId): Promise<RobotConversationOpened>
+```
+
+Source: [`packages/experimental/robot/src/index.ts`](../../packages/experimental/robot/src/index.ts)
 
 <a id="ctxrobots--robots-abstract-seam"></a>
 

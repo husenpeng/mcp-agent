@@ -1,5 +1,5 @@
 ---
-description: "为排队的机器人 run 各自组合一个 Agent 执行，并记录其结果。"
+description: "为每台机器人注册隐藏 agent preset、打开会话 Session，并通过每次 run 一个组合 Agent 执行排队的机器人 run。"
 kind: "package-reference"
 ---
 
@@ -9,7 +9,7 @@ kind: "package-reference"
 
 ## 概述
 
-`@tomato/experimental-robot-runtime` 把 [`@tomato/experimental-robot-local`](../robot-local/README.zh.md) 中排队的 run 转化为 Agent turn。它在加载时扫描排队 run、跟随后续 run 写入、为每个 run 创建一个 Agent、把绑定的规格应用到该 Agent、在 run 未到终态期间驱动它的各个 turn，并通过 `ctx.robots.finish` 结算 run。
+`@tomato/experimental-robot-runtime` 把每台机器人只组合一次，并在会话与自动化之间复用它。它注册隐藏的 `robot:<id>` agent preset，其子行 `@tomato/robot-agent` 贡献 mission prompt section 与解析后的工具、技能过滤；之后任何标准 Session prompt 都会通过 agent preset registry 恢复同一份组合。它通过 `ctx.robotConversations` 打开会话 Session，通过每次 run 一个 Agent 驱动来自 [`@tomato/experimental-robot-local`](../robot-local/README.zh.md) 的排队 run，并为机器人 Session 提供按机器人隔离的记忆命名空间。
 
 ## 目录
 
@@ -25,12 +25,13 @@ kind: "package-reference"
 <a id="use-this-package"></a>
 ## 使用本包
 
-在同一组合中，于 `@tomato/experimental-robot-local` 与 Agent 工厂（`@tomato/agent-loop`）之后挂载本插件。它需要 `agentDefaultModel`、`agents`、`robots` 与 `sessions`。
+在同一组合中先挂载 `@tomato/experimental-robot-local`、`@tomato/agent-loop` 工厂与 `@tomato/agent-preset-registry`，再挂载本插件。它需要 `agentDefaultModel`、`agents`、`robots`、`sessionProjections` 与 `sessions`；会话还会读取可选的 `agentPresets` 与 `sessionController`，记忆命名空间 resolver 只在 `memory` 挂载时注册。
 
-- `pauseTimeoutMs` 限定暂停中的 run 等待人工输入多久后结算为 `cancelled`，默认为 30 分钟。
-- run 处于 `queued` 时被认领；runtime 创建 Agent、报告 `running`、驱动各 turn，然后把 run 结算为 `succeeded`、`failed` 或 `cancelled`。
-- `waiting` 表示 run 为等待纠正而暂停：Agent、它的 Session 与 run 都保持存活，下一条纠正继续同一条 Session。
-- 取消 run 会在提供者中结算它，并中止该 run 拥有的 Agent；卸载插件会销毁它仍拥有的每个 Agent。
+- `pauseTimeoutMs` 限制暂停 run 等待人工输入的时间，超时后结算为 `cancelled`；默认 30 分钟。
+- `ctx.robotConversations.prepare(robot)` 解析并注册隐藏 preset；`ctx.robotConversations.open(robot)` 创建一条绑定该 preset 的普通 Session，写入 `plugin:robot/conversation` 链接，应用规格的模型与权限 preset。
+- 排队 run 在 `queued` 时被认领；runtime 创建绑定同一 preset 的独立 Session，报告 `running`，驱动回合，并结算为 `succeeded`、`failed` 或 `cancelled`。
+- `waiting` 表示 run 为纠正而暂停：Agent、Session 与 run 都保持存活，下一次纠正继续同一 Session。
+- 取消 run 会在 provider 中结算它并中止该 run 拥有的 Agent；标准 Session 的停止按钮从会话输入器执行同样的操作。
 
 -----
 
@@ -38,15 +39,19 @@ kind: "package-reference"
 ## 理解实现
 
 <details>
-<summary>实现内部 — 点击展开</summary>
+<summary>实现内部——点击展开</summary>
 
-每个 run 在 `robot-run-<uuid>` 身份下获得一条新 Session，以及由 Agent 工厂组合的一个 Agent。run 在规格的第一个 workspace 根目录中工作，否则取部署第一个已注册的工作区，否则取 Host 进程目录，并把该目录记录到 Session 上。规格贡献一个提示段落、工具准入掩码、技能限制、权限预设，以及它的模型路由：`goal.model` 选择 provider 与模型，未选择时使用 `agentDefaultModel` 选出的默认模型。所选 provider 或模型未被当前部署提供，或被该部署阻止时，run 会在创建 Agent 之前失败，而不会改用其他模型。
+**组合。** 每次 `prepare` 都按当前部署解析机器人绑定的规格：第一个工作区根、技能目录、插件清单、已配置的 MCP 服务器、已注册工具、所选模型路由与权限目录。它把规格的工具 deny 清单与未启用记忆时移除的记忆工具合并，渲染 mission 文本，并在组合指纹与上次注册一致时复用隐藏 preset，指纹或绑定 revision 变化时替换 generation。注册失败会通过 preset registry 的诊断保持可读，页面因此能报告机器人为何无法组合，而不是静默回退默认组合。
 
-`allow` 非空时成为允许掩码；否则 `deny` 非空时成为拒绝掩码。规格点名了组合中不存在的工具时，run 会失败，而不是静默放行。部署注册了 MCP 工具（`mcp__<server>__<tool>`）时，run 只放行 `capability.mcpServers` 中点名的服务器；列表为空则一个都不放行，其余原生工具仍按 `allow` 处理（无论其是否为空）。选中的 MCP 服务器未配置、选中的技能不在目录中，或选中的插件未被插件清单报告为启用且活跃时，run 会在创建 Agent 之前失败；技能列表为空表示沿用部署目录，非空则通过 `ctx.skills.restrict` 限制该 Agent 作用域。挂载了可选的 `permissionPresets` 服务时，权限预设通过它应用；目录中不存在该预设时，run 以目录给出的报告失败，而不会改用另一种策略运行。
+**会话。** `open` 用解析出的工作目录与隐藏 preset id 调用 Session controller 的 `create`，向新 Session 追加 `plugin:robot/conversation` 并 flush，规格指定模型时选择该模型，并应用权限 preset。隐藏 preset 在首次使用时注册，因此冷会话的下一条消息会通过 agent preset registry 解析它；页面在渲染会话前调用 `prepare`。没有 agent preset 的旧 run Session 保持可读并拒绝输入。
 
-runtime 只监听该 Agent 的已提交 `session/event`。最后一段助手文本成为 run 输出；最后一个 `turn/end` 原因决定结果：`completed` 成功，`error` 以提供者 code 与 message 失败，`aborted` 结算为 `cancelled`，其他原因以该 kind 失败。turn 结束时没有 `turn/end` 事件的 run 失败。每个回合空闲之后 runtime 会读取 run 记录：`waiting` 的 run 保留 Agent 并等待下一次写入，终态 run 直接释放 Agent 而不重复结算，其余非终态则以该回合结果结算 run。超过 `pauseTimeoutMs` 的暂停以 `cancelled` 结算，并把过期等待写进错误。Agent 创建或 turn 驱动失败会以错误消息把 run 结算为 `failed`。run 失败绝不会逃逸为未处理的 Promise 拒绝：执行器包住每一步，并只对无法记录的失败写日志，因为未处理的拒绝会终止 Host 进程。
+**Run。** provider 未持有 Session 时，每次 run 以 `robot-run-<uuid>` 创建自己的 Session；否则恢复 run 已记录的 Session。Agent 挂载同一隐藏 preset，因此同一机器人的 run 与会话共享 mission、工具、技能与权限 preset。规格的 allow/deny 清单合并为一条限制；被选中的 MCP 服务器只贡献它的 `mcp__<server>__*` 工具，空清单不贡献任何 MCP 工具。部署无法解析的技能、插件或 MCP 服务器、未公布的模型路由、权限目录未注册的 preset，都会在 Agent 创建前失败。
 
-排队 run 通过两条路径发现：插件加载时扫描一次，之后跟随 `tomato_robot` 的 `runs` 表上的 `domain/changed` 写入。进程内记账阻止同一个 run 被认领两次。卸载插件会释放它仍拥有的每个 Agent。
+**回合。** runtime 只监听该 Agent 的已提交 `session/event`。最后一条 assistant 文本成为 run 输出；最后一个 `turn/end` 的 reason 决定结果：`completed` 成功，`error` 以 provider 错误码与消息失败，`aborted` 结算为 `cancelled`，其他 reason 以它的 kind 失败。每个空闲回合后 runtime 读取 run 记录：`waiting` 的 run 保留 Agent 等待下一次写入，终态 run 释放 Agent 且不重复结算，其他非终态用回合结果结算 run。超过 `pauseTimeoutMs` 的暂停结算为 `cancelled`。失败不会逃逸为未处理 rejection。
+
+**记忆命名空间。** 挂载 `memory` 时，runtime 注册 namespace resolver。机器人会话使用 `robot:<id>`（并隐藏 profile records）；其他 Session 回退到 header 或 projection 记录的 preset id，因此机器人的 subagent 共享同一命名空间。memory 服务随后按该 identity 存储、召回与注入记录，无需改动 tool-memory。
+
+**认领。** 排队 run 由加载扫描与之后 `tomato_robot` `runs` 表的 `domain/changed` 写入发现。进程内簿记防止同一 run 被认领两次。卸载插件会 dispose 它仍拥有的每个 Agent，并注销它注册的 preset。
 
 </details>
 
@@ -55,23 +60,24 @@ runtime 只监听该 Agent 的已提交 `session/event`。最后一段助手文�
 <a id="further-exploration"></a>
 ## 延伸阅读
 
-- [`@tomato/experimental-robot`](../robot/README.zh.md)——服务定义、类型与契约。
-- [`@tomato/experimental-robot-local`](../robot-local/README.zh.md)——本 runtime 消费的持久规格与 run 注册。
-- [机器人平台](../../../docs/subsystems/robot.zh.md)——规格、revision、生命周期与 agent-to-agent 字段。
-- [机器人平台产品架构](../../../.agents/notes/proposed/architecture/2026-10-29-robot-platform-product-architecture.zh.md)——运行时、A2A、记忆与交付决策。
+- [`@tomato/experimental-robot`](../robot/README.zh.md) — 服务定义、类型与 `ctx.robotConversations` seam。
+- [`@tomato/robot-agent`](../robot-agent/README.zh.md) — 贡献 mission 与过滤的 preset 子插件。
+- [`@tomato/experimental-robot-local`](../robot-local/README.zh.md) — 本 runtime 消费的持久规格与 run 注册表。
+- [机器人平台](../../../docs/subsystems/robot.zh.md) — 规格、revision、会话、生命周期与 agent-to-agent 字段。
+- [机器人平台产品架构](../../../.agents/notes/proposed/architecture/2026-10-29-robot-platform-product-architecture.zh.md) — 运行时、A2A、记忆与交付决策。
 
 -----
 
 <a id="model-experience"></a>
 ## 模型体验
 
-### 机器人任务提示段落
+### 机器人 mission prompt section
 
-#### 模型看到的内容
+#### 模型看到什么
 
-一个名为 `robot:mission`、order 为 `-500` 的段落，由绑定规格生成；后三个标题仅在其列表非空时出现。
+每个已挂载的 preset generation 对应一个 order `-500` 的 `robot:mission` section，内容来自绑定的规格；后三个标题只在对应列表非空时出现。
 
-##### 机器人任务段落
+##### 机器人 mission section
 
 ```markdown
 ## Robot mission
@@ -89,44 +95,49 @@ runtime 只监听该 Agent 的已提交 `session/event`。最后一段助手文�
 
 #### Token 影响
 
-把任务文本以及每条成功判据、停止条件与验收项各一个条目加入该 run 的每次模型请求。
+为该机器人的每个模型请求加入 mission 文本，以及每条成功标准、停止条件与验收项一行。
 
 #### KV Cache 影响
 
-该段落在同一规格 revision 内稳定，因此延长可复用的请求前缀；发布 revision 或修改这些列表会替换文本，并使从该段落起的复用失效。
+section 在同一 preset generation 内稳定。发布 revision、rebind 或改变解析出的能力清单会注册新 generation，下一次冷启动的 Agent 从新的请求前缀开始；已 live 的 Agent 保持其挂载时的 generation。
 
-### 工具准入
+### 工具准入与记忆授权
 
-#### 模型看到的内容
+#### 模型看到什么
 
-只有被 `capability.tools` 与所选 MCP 服务器准入的工具可见：`allow` 非空时把模型限制在这些名称内，`deny` 从可见集合中移除名称，`mcp__<server>__*` 只在 `capability.mcpServers` 点名该服务器时出现——列表为空会隐藏全部 MCP 工具。`capability.skills` 非空时把技能目录收窄到这些名称。
+只有被 `capability.tools` 与选中的 MCP 服务器准入的工具可见：非空 `allow` 清单只保留这些名字，`deny` 移除名字，`mcp__<server>__*` 工具只出现在 `capability.mcpServers` 命名的服务器下。非空 `capability.skills` 清单会收窄技能目录。当 `memory.read`、`memory.write` 与可召回的 `memory.recall` 未同时存在时，五个 `memory_*` 工具被禁用。
 
 #### Token 影响
 
-通过省略被拒绝的工具减少工具 schema token。
+通过省略被拒绝的工具减少 schema token；启用记忆会增加记忆工具 schema 与 `@tomato/experimental-tool-memory` 注入的快照。
 
 #### KV Cache 影响
 
-修改任一列表会改变可见工具 schema，并使从第一个变化的 schema token 起的复用失效。
+改变任一清单都会改变可见工具 schema，并从第一个变化的 schema token 起使复用失效。
 
+<a id="known-limitations-and-deferred-work"></a>
 ## 已知限制与延期工作
 
 <a id="known-limitations-and-deferred-work"></a>
 
-- **每个 run 一个 turn** —— `GoalSpec.strategy` 尚未解释；runtime 从不计划、循环或恢复 run。
-- **模型可用性只校验一次** —— 所选路由在 run 开始时校验；部署在 run 进行中移除了该路由时，下一次模型请求会失败。
-- **不执行预算** —— token、时间、成本与工具调用预算记录在规格中，但未执行。
-- **单进程认领** —— 两个共享同一存储后端的主机可能执行同一个排队 run；没有跨进程租约。
-- **没有记忆或 A2A** —— 记忆 namespace 与 agent-to-agent 信封尚未实现；这些规格字段只保存。
-- **挂载属于部署职责** —— 运行时不会启动 MCP 服务器或安装技能，只裁掉部署已提供的能力中未被规格选中的部分。
-- **没有触发器或调度器** —— run 只通过提供者的 `start` 到达；cron、事件、webhook 与依赖触发均未实现。
+- **Preset 只存在于进程内** — runtime 在首次使用时注册机器人隐藏 preset；Host 重启后必须在冷会话恢复前重新 prepare，未 prepare 就 prompt 的入口会以 `agent-preset/not-found` 失败。
+- **Live Agent 保持其 generation** — rebind 或编辑机器人会注册下一个 generation，但已运行的 Agent 保持挂载时的组合。
+- **没有规划循环** — 不解释 `GoalSpec.strategy`；runtime 驱动回合直到 run 结算，但不会自行重新规划以继续。
+- **模型可用性只在准备时校验** — 在 Agent 创建前验证所选路由；部署之后移除该路由会让下一次模型请求失败。
+- **不执行预算** — token、时间、成本与工具调用预算只记录在规格中，不执行。
+- **单进程认领** — 两个共享同一存储的 Host 可能执行同一个排队 run；没有跨进程租约。
+- **记忆依赖 Muse bundle** — 记忆服务与工具由 `@tomato/experimental-muse-bundle` 挂载；没有它们时规格的记忆字段不生效，`memory.retentionDays` 也不执行。
+- **记忆授权不会抑制快照** — 关闭机器人授权只停止新写入，不会清除之前写入的记录；已有的 tool-memory 快照仍可能注入它们。
+- **没有 agent-to-agent 传输** — A2A 规格字段只保存。
+- **挂载属于部署工作** — runtime 从不启动 MCP 服务器或安装技能；它只收窄部署已提供的工具。
+- **没有触发器或调度器** — run 只通过 provider 的 `start` 到达；cron、事件、webhook 与依赖触发器属于 `@tomato/experimental-robot-triggers`。
 
 <a id="dev-note"></a>
 ### 开发备注
 
 <details>
-<summary>维护者工作上下文 — 点击展开</summary>
+<summary>维护者工作上下文——点击展开</summary>
 
-无。
+None.
 
 </details>

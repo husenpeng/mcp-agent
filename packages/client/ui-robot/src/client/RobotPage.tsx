@@ -1,162 +1,90 @@
-/** Tomato Rbot main page: the template and robot gallery, the specification editor, one robot's runs, and the run conversation. */
+/**
+ * Tomato Rbot main page: the template and robot gallery, the specification
+ * editor, one robot's conversations, and the standard conversation surface.
+ */
 import type { ReactNode } from 'react'
-import { useEffect, useState } from 'react'
-import type {
-  Robot, RobotCapabilityCatalog, RobotHireRequest, RobotId, RobotSpec, RobotSpecIssue, RobotSpecRef, RobotSpecRevision,
-  RobotTemplate, RobotTemplateText, Run,
-} from '@tomato/api-robot-controller/client'
-import type { DirectoryListing } from '@tomato/api-remotes/client'
-import type { SessionReference } from '@tomato/api-session-controller/client'
-import type { RemoteResult } from '@tomato/typert-protocol'
-import type { SessionId } from '@tomato/session/types'
+import { useEffect, useMemo, useState } from 'react'
 import type { InjectFace, PropsLocale, PropsRenderSlots, PropsRuntime, PropsStore } from '@tomato/client-ui-slots'
-import type { RobotRunsSource } from '@tomato/api-robot-controller/client'
-import type { RobotPageInstance, RobotPageStore } from './store.ts'
-import { Button, StateDot, Tag, type StateDotState } from '@tomato/client-ui-primitives'
+import { Button, IconPlusOutlineMedium, StateDot, Tag } from '@tomato/client-ui-primitives'
+import type {
+  Robot, RobotId, RobotSpec, RobotSpecIssue, RobotSpecRevision, RobotTemplate,
+} from '@tomato/api-robot-controller/client'
+import type { SessionReference } from '@tomato/api-session-controller/client'
+import type { SessionId } from '@tomato/session/types'
+import type {} from '@tomato/experimental-robot/session'
 import { RobotAvatar } from './RobotAvatar.tsx'
 import { RobotConfigEditor } from './RobotConfigEditor.tsx'
 import { RobotCreateFlow } from './RobotCreateFlow.tsx'
 import { RobotGallery } from './RobotGallery.tsx'
-import type { RobotModelCatalog } from './model-catalog.ts'
-import { NS } from './locales.ts'
-import { RunDetail, STATE_KEYS, type RobotIdentity } from './RunDetail.tsx'
+import type { RobotConversationRow, RobotIdentity, RobotInjected, RobotReferenceData } from './types.ts'
+import type { RobotPageStore } from './store.ts'
 import { isInstalled, needsInstallation } from './spec.ts'
-import type { RunStep } from './run-steps.ts'
-import { durationLabel, runElapsed } from './run-time.ts'
-import { useLiveNow } from './use-live-now.ts'
+import { NS } from './locales.ts'
 import css from './RobotPage.module.css'
 
-/** Run states that still hold the robot's only execution slot. */
-const TERMINAL_RUN_STATES: ReadonlySet<Run['state']> = new Set<Run['state']>([
-  'succeeded', 'failed', 'cancelled', 'timed_out',
-])
-
-/** Progress rows of a run whose Session the Client cannot read. */
-const NO_STEPS: readonly RunStep[] = []
+/** Prefix of the hidden agent preset a robot's conversations record. */
+const ROBOT_PRESET_PREFIX = 'robot:'
 
 /**
  * Read a reportable message from a registry action that rejected instead of
  * settling as a `RemoteResult`.
  * @param error - rejection value.
- * @returns the message the page shows.
+ * @returns the message a banner shows.
  */
 function rejectionMessage(error: unknown): string {
   return error instanceof Error ? error.message : String(error)
 }
 
-/**
- * Map one run state to the shared status mark.
- * @param state - run lifecycle state.
- * @returns the dot state that conveys it.
- */
-function dotState(state: Run['state']): StateDotState {
-  switch (state) {
-    case 'succeeded':
-      return 'done'
-    case 'failed':
-    case 'timed_out':
-      return 'error'
-    case 'waiting':
-      return 'warning'
-    case 'running':
-    case 'leased':
-    case 'finalizing':
-      return 'ongoing'
-    default:
-      return 'idle'
-  }
+/** Fields the page reads from one Session list row. */
+interface ConversationSummaryView {
+  /** Coarse durable origin; a subagent transcript never belongs to the rail. */
+  readonly origin?: 'subagent'
+  readonly projectionValues?: Readonly<{
+    robotConversation?: { readonly robotId: string } | null
+    agentPreset?: string | null
+  }>
 }
 
-/** Registry and control actions the page drives. */
-export interface RobotPageActions {
-  readonly publish: (request: { spec: RobotSpec; previous?: RobotSpecRef }) => Promise<RemoteResult<RobotSpecRevision>>
-  readonly instantiate: (request: { ref: RobotSpecRef }) => Promise<RemoteResult<Robot>>
-  readonly rebind: (request: { robotId: Robot['id']; ref: RobotSpecRef }) => Promise<RemoteResult<Robot>>
-  /** Verify the declared dependencies of the robot's bound revision. */
-  readonly install: (request: { robotId: Robot['id'] }) => Promise<RemoteResult<Robot>>
-  /** Delete the robot instance, keeping its specifications and runs. */
-  readonly remove: (request: { robotId: Robot['id'] }) => Promise<RemoteResult<void>>
-  /** Publish and instantiate a user-owned copy of one template. */
-  readonly hire: (request: RobotHireRequest) => Promise<RemoteResult<Robot>>
-  readonly start: (request: { robotId: Robot['id']; message: string }) => Promise<RemoteResult<Run>>
-  readonly cancel: (request: { runId: Run['id'] }) => Promise<RemoteResult<void>>
-  readonly interrupt: (request: { runId: Run['id'] }) => Promise<RemoteResult<void>>
-  readonly correct: (request: { runId: Run['id']; message: string }) => Promise<RemoteResult<void>>
-  /**
-   * Retain one run Session for the Conversation bound around the child slot,
-   * re-reading the Host catalog once when the Client holds no row for it.
-   * @param sessionId - Session the run record names.
-   * @returns the owned reference, or undefined while the Session stays unresolvable.
-   */
-  readonly retainSession: (sessionId: SessionId) => Promise<SessionReference | undefined>
+/** The robot a session list entry belongs to, from its conversation record or preset. */
+function robotOfSession(row: ConversationSummaryView): string | undefined {
+  if (row.origin === 'subagent') return undefined
+  const conversation = row.projectionValues?.robotConversation
+  if (conversation !== undefined && conversation !== null) return conversation.robotId
+  const preset = row.projectionValues?.agentPreset
+  return typeof preset === 'string' && preset.startsWith(ROBOT_PRESET_PREFIX)
+    ? preset.slice(ROBOT_PRESET_PREFIX.length)
+    : undefined
 }
 
-/** One selectable reference option (permission preset). */
-export interface RobotReferenceOption {
-  readonly value: string
-  readonly label: string
+/** Whether one summary is the designated UI surface for its robot's conversations. */
+function isConversation(row: { projectionValues?: Readonly<{ robotConversation?: unknown }> }): boolean {
+  return row.projectionValues?.robotConversation !== undefined && row.projectionValues.robotConversation !== null
 }
 
-/** Host-provided option lists the specification editor offers as references. */
-export interface RobotReferenceData {
-  readonly presets: readonly RobotReferenceOption[]
-  /** Local skills, tools, MCP servers, and Workspace directories. */
-  readonly capabilities: RobotCapabilityCatalog
-  /**
-   * Model routes the deployment advertises, grouped by configured provider.
-   * Omitted when the catalog could not be read, so the editor still opens with
-   * the deployment default as its only choice.
-   */
-  readonly models?: RobotModelCatalog
-  /**
-   * Workspace directory the page is viewing. A new robot and a rootless
-   * template hire start in it, and the editor fills an empty root list from it.
-   */
-  readonly defaultWorkspaceRoot?: string
-}
-
-/** Injected face of the robot page and sidebar registrations. */
-export interface RobotInjected {
-  readonly hooks: {
-    /** Page selection snapshot source. */
-    readonly robotPage: RobotPageInstance
-    /** Registry snapshot source. */
-    readonly registry: RobotRunsSource
-  }
-  readonly registryActions: RobotPageActions
-  /** Open a new Session carrying the robot-creation skill and its interview prompt. */
-  readonly createWithConversation: () => void
-  /** Load option lists from the Host; failures degrade to empty lists. */
-  readonly references: () => Promise<RobotReferenceData>
-  /** Active locale id used to pick template copy and the hire's language. */
-  readonly locale: () => string
-  /** Template copy for the active locale. */
-  readonly templateText: (template: RobotTemplate) => RobotTemplateText
-  /** List one Host directory level for the editor's folder picker. */
-  readonly listDirectory: (path?: string, signal?: AbortSignal) => Promise<DirectoryListing>
-  /** Open the Host's own folder chooser for the editor's folder picker. */
-  readonly pickDirectory: () => Promise<string | null>
+function timeOf(at: number): string {
+  return new Date(at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
 }
 
 /** Props of the robot main page. */
 export type RobotPageProps =
   PropsRuntime<'main'>
-  & PropsRenderSlots<'robots.run'>
+  & PropsRenderSlots<'robots.conversation'>
   & PropsStore<RobotPageStore>
   & InjectFace<RobotInjected>
   & PropsLocale<typeof NS>
 
 /**
- * Render the gallery, the specification editor, or one robot's runs and conversation.
+ * Render the gallery, the specification editor, or one robot's conversations and standard conversation.
  * @param props - slot runtime props, injected registry actions, and copy.
  * @returns the page body.
  */
 export function RobotPage({
   useRobotPage, useRegistry, actions, registryActions, createWithConversation, references, locale, templateText,
-  listDirectory, pickDirectory, useRemoteAccess, SessionProvider, renderSlot, t,
+  listDirectory, pickDirectory, useRemoteAccess, useSessions, SessionProvider, renderSlot, t,
 }: RobotPageProps): ReactNode {
   const page = useRobotPage(snapshot => snapshot)
   const registry = useRegistry(snapshot => snapshot)
+  const sessions = useSessions(snapshot => snapshot.byId)
   const canCreateSession = useRemoteAccess('session/create')
   const [created, setCreated] = useState<Robot>()
   const [createdSpec, setCreatedSpec] = useState<RobotSpecRevision>()
@@ -167,20 +95,6 @@ export function RobotPage({
   // robot a create or hire just returned until its watch frame arrives, so the
   // page never drops back to the gallery for a robot that already exists.
   const robot = registered ?? (created !== undefined && created.id === page.robotId ? created : undefined)
-  const runs = robot === undefined ? [] : registry.runs.filter(run => run.robot === robot.id)
-  const run = page.runId === undefined ? undefined : runs.find(candidate => candidate.id === page.runId)
-  const runInProgress = runs.some(candidate => !TERMINAL_RUN_STATES.has(candidate.state))
-  // One clock drives every elapsed label; it only ticks while a run is live.
-  const now = useLiveNow(runInProgress)
-  /** The Session reference held for one exact run Session. */
-  const [owned, setOwned] = useState<{ readonly sessionId: SessionId; readonly reference: SessionReference }>()
-  /** Run Session whose retention settled without a readable reference. */
-  const [unresolved, setUnresolved] = useState<SessionId>()
-  const runSessionId = run?.sessionId
-  // A reference or failure names its own Session, so a different selection never
-  // borrows the previous run's conversation while its own attempt is pending.
-  const reference = owned !== undefined && owned.sessionId === runSessionId ? owned.reference : undefined
-  const sessionUnavailable = runSessionId !== undefined && unresolved === runSessionId
   const [busy, setBusy] = useState(false)
   const [installing, setInstalling] = useState(false)
   const [removing, setRemoving] = useState(false)
@@ -189,12 +103,53 @@ export function RobotPage({
   const [issues, setIssues] = useState<readonly RobotSpecIssue[]>()
   const [referenceOptions, setReferenceOptions] = useState<RobotReferenceData>({
     presets: [],
-    capabilities: { skills: [], plugins: [], tools: [], mcpServers: [], workspaceRoots: [] },
+    capabilities: { skills: [], plugins: [], tools: [], mcpServers: [], workspaceRoots: [], memoryAvailable: false },
   })
+  /** Composition readiness for the selected robot; `undefined` while the RPC is pending. */
+  const [prepared, setPrepared] = useState<{ robotId: RobotId; error?: string }>()
+  /** Bumped after an edit or install so the composition is re-read. */
+  const [prepareNonce, setPrepareNonce] = useState(0)
+  const [opening, setOpening] = useState(false)
+  /** The Session reference held for one exact conversation Session. */
+  const [owned, setOwned] = useState<{ readonly sessionId: SessionId; readonly reference: SessionReference }>()
+  /** Conversation Session whose retention settled without a readable reference. */
+  const [unresolved, setUnresolved] = useState<SessionId>()
   // A confirmation belongs to the selection that opened it. Selection lives in
   // the page store, so leaving that robot or the detail view drops the pending
   // destructive action during render instead of reviving it on the next visit.
   if (confirmingDelete !== undefined && confirmingDelete !== page.robotId) setConfirmingDelete(undefined)
+
+  const conversations = useMemo<readonly RobotConversationRow[]>(() => {
+    if (robot === undefined) return []
+    const rows: RobotConversationRow[] = []
+    for (const summary of Object.values(sessions)) {
+      const owner = robotOfSession(summary)
+      const conversation = isConversation(summary)
+      const run = summary.projectionValues?.robotRun
+      const legacyRun = run !== undefined && run !== null && run.robotId === robot.id
+      if (owner !== robot.id && !(legacyRun && !conversation)) continue
+      rows.push({
+        sessionId: summary.id,
+        title: summary.blank ? undefined : summary.displayTitle,
+        updatedAt: summary.updatedAt,
+        running: summary.running,
+        blank: summary.blank,
+        legacy: !conversation,
+      })
+    }
+    return rows.sort((left, right) => right.updatedAt - left.updatedAt)
+  }, [sessions, robot])
+
+  // Prefer a continuable conversation when no selection is stored; a legacy
+  // run Session is read-only and should not become the default pane.
+  const selected = page.conversationId === undefined
+    ? conversations.find(row => !row.legacy) ?? conversations[0]
+    : conversations.find(row => row.sessionId === page.conversationId)
+  const selectedSessionId = selected?.sessionId
+  const legacy = selected?.legacy === true
+  const reference = owned !== undefined && owned.sessionId === selectedSessionId ? owned.reference : undefined
+  const sessionUnavailable = selectedSessionId !== undefined && unresolved === selectedSessionId
+  const conversationsRunning = conversations.some(row => row.running)
 
   useEffect(() => {
     let live = true
@@ -203,26 +158,44 @@ export function RobotPage({
   }, [references])
 
   useEffect(() => {
-    const sessionId = run?.sessionId
-    if (sessionId === undefined) return
+    if (robot === undefined) return
+    let live = true
+    setPrepared(undefined)
+    void registryActions.prepareConversation({ robotId: robot.id }).then((result) => {
+      if (!live) return
+      setPrepared({ robotId: robot.id, ...result.ok ? {} : { error: result.error.message } })
+    }, (error: unknown) => {
+      if (live) setPrepared({ robotId: robot.id, error: rejectionMessage(error) })
+    })
+    return () => { live = false }
+  }, [robot?.id, prepareNonce, registryActions])
+
+  useEffect(() => {
+    if (selectedSessionId === undefined) return
     const scope = { live: true }
     let held: SessionReference | undefined
     setUnresolved(undefined)
     void (async () => {
-      const next = await registryActions.retainSession(sessionId)
+      let next: SessionReference | undefined
+      try {
+        next = await registryActions.retainSession(selectedSessionId)
+      } catch {
+        // A transport failure leaves the transcript unreadable here; the page
+        // reports it instead of failing the enclosing main panel.
+        if (scope.live) setUnresolved(selectedSessionId)
+        return
+      }
       if (!scope.live) {
         next?.release()
         return
       }
       held = next
-      if (next === undefined) setUnresolved(sessionId)
-      else setOwned({ sessionId, reference: next })
+      if (next === undefined) setUnresolved(selectedSessionId)
+      else setOwned({ sessionId: selectedSessionId, reference: next })
     })()
     // Retiring the reference also retires the render state that names it: a
-    // later selection of the same run must retain again, never render a
+    // later selection of the same conversation must retain again, never render a
     // released reference.
-    // A Session the Client cannot resolve keeps the run readable as a task
-    // instead of failing the enclosing page (and blanking the main panel).
     return () => {
       scope.live = false
       setUnresolved(undefined)
@@ -230,7 +203,15 @@ export function RobotPage({
       setOwned(current => current !== undefined && current.reference === held ? undefined : current)
       held.release()
     }
-  }, [run?.sessionId, actions])
+  }, [selectedSessionId, registryActions])
+
+  // A legacy run Session has no agent preset, so a standard resume would drop
+  // the robot composition; keep its transcript readable and the composer inert.
+  useEffect(() => {
+    if (selectedSessionId === undefined || !legacy) return
+    registryActions.setComposerBlock(selectedSessionId, t('conversation.legacyReadOnly'))
+    return () => { registryActions.setComposerBlock(selectedSessionId, undefined) }
+  }, [selectedSessionId, legacy, registryActions, t])
 
   const submitSpec = (spec: RobotSpec): void => {
     setBusy(true)
@@ -254,6 +235,7 @@ export function RobotPage({
       }
       setCreated(target.value)
       setCreatedSpec(published.value)
+      setPrepareNonce(value => value + 1)
       actions.selectRobot(target.value.id)
     })()
   }
@@ -273,17 +255,31 @@ export function RobotPage({
     actions.selectRobot(hired.value.id)
   }
 
-  const startRun = (text: string): void => {
-    setBusy(true)
+  const startConversation = (): void => {
+    if (robot === undefined || opening) return
+    // Reuse an existing blank conversation instead of accumulating empty rows.
+    const blank = conversations.find(row => !row.legacy && row.blank && !row.running)
+    if (blank !== undefined) {
+      actions.openConversation(blank.sessionId)
+      return
+    }
+    setOpening(true)
     setError(undefined)
     void (async () => {
-      const started = await registryActions.start({ robotId, message: text })
-      setBusy(false)
-      if (!started.ok) {
-        setError(started.error.message)
+      let opened: Awaited<ReturnType<typeof registryActions.openConversation>>
+      try {
+        opened = await registryActions.openConversation({ robotId: robot.id })
+      } catch (caught: unknown) {
+        setOpening(false)
+        setError(rejectionMessage(caught))
         return
       }
-      actions.openRun(started.value.id)
+      setOpening(false)
+      if (!opened.ok) {
+        setError(opened.error.message)
+        return
+      }
+      actions.openConversation(opened.value.sessionId)
     })()
   }
 
@@ -350,7 +346,7 @@ export function RobotPage({
             templates={registry.templates}
             robots={registry.robots}
             specs={registry.specs}
-            runs={registry.runs}
+            conversationCounts={conversationCounts(sessions, registry.robots)}
             textOf={templateText}
             query={page.query}
             filter={page.filter}
@@ -371,18 +367,6 @@ export function RobotPage({
     )
   }
 
-  const runActions = {
-    interrupt: (target: Run): void => {
-      void registryActions.interrupt({ runId: target.id }).then((result) => { if (!result.ok) setError(result.error.message) })
-    },
-    correct: (target: Run, text: string): void => {
-      void registryActions.correct({ runId: target.id, message: text }).then((result) => { if (!result.ok) setError(result.error.message) })
-    },
-    stop: (target: Run): void => {
-      void registryActions.cancel({ runId: target.id }).then((result) => { if (!result.ok) setError(result.error.message) })
-    },
-    start: startRun,
-  }
   const robotId = robot.id
   // The pending confirmation names one robot: selecting a different robot must
   // never inherit another's destructive action.
@@ -393,8 +377,9 @@ export function RobotPage({
   }
   const installed = isInstalled(robot)
   // A specification that declares nothing resolvable needs no install step;
-  // one that does must be verified before its first run can start.
+  // one that does must be verified before its conversations can run.
   const installRequired = edition !== undefined && needsInstallation(edition.spec) && !installed
+  const running = conversationsRunning || robot.state === 'running'
   const installRobot = (): void => {
     if (installing) return
     setInstalling(true)
@@ -403,10 +388,11 @@ export function RobotPage({
       try {
         const result = await registryActions.install({ robotId })
         if (!result.ok) setError(`${t('roster.installFailed')}: ${result.error.message}`)
-      } catch (error: unknown) {
+        else setPrepareNonce(value => value + 1)
+      } catch (caught: unknown) {
         // A transport or assembly failure still ends the attempt; leaving the
         // control in its pending label would report progress that is not there.
-        setError(`${t('roster.installFailed')}: ${rejectionMessage(error)}`)
+        setError(`${t('roster.installFailed')}: ${rejectionMessage(caught)}`)
       } finally {
         setInstalling(false)
       }
@@ -427,53 +413,46 @@ export function RobotPage({
         setCreatedSpec(undefined)
         setConfirmingDelete(undefined)
         actions.back()
-      } catch (error: unknown) {
-        setError(`${t('roster.deleteFailed')}: ${rejectionMessage(error)}`)
+      } catch (caught: unknown) {
+        setError(`${t('roster.deleteFailed')}: ${rejectionMessage(caught)}`)
       } finally {
         setRemoving(false)
       }
     })()
   }
 
-  // The Session-bound occupant reads the run's Chat nodes; without a readable
-  // Session the same conversation still shows the task, status, and result.
   let detail: ReactNode
-  if (run === undefined) {
+  if (prepared === undefined || prepared.robotId !== robotId) {
+    detail = <div className={css.detailState} role="status">{t('conversation.preparing')}</div>
+  } else if (prepared.error !== undefined) {
     detail = (
-      <RunDetail
-        run={undefined}
-        robot={identity}
-        openState="cold"
-        openError={undefined}
-        steps={NO_STEPS}
-        actions={runActions}
-        startBlocked={runInProgress || installRequired}
-        startBlockedHint={installRequired ? t('run.installFirst') : undefined}
-        hasRuns={runs.length > 0}
-        now={now}
-        t={t}
-      />
+      <div className={css.detailState} role="alert">
+        <span>{t('conversation.prepareFailed', { message: prepared.error })}</span>
+        <Button size="sm" variant="outline" onClick={() => { setPrepareNonce(value => value + 1) }}>
+          {t('conversation.retry')}
+        </Button>
+      </div>
+    )
+  } else if (selected === undefined) {
+    detail = (
+      <div className={css.detailState}>
+        <span>{t('conversation.emptyTitle')}</span>
+        <p>{t('conversation.emptyBody')}</p>
+        <Button size="sm" variant="primary" disabled={opening || installRequired} onClick={startConversation}>
+          {opening ? t('conversation.opening') : t('conversation.newAction')}
+        </Button>
+      </div>
     )
   } else if (reference === undefined) {
     detail = (
-      <RunDetail
-        run={run}
-        robot={identity}
-        openState={sessionUnavailable ? 'error' : run.sessionId === undefined ? 'open' : 'loading'}
-        openError={sessionUnavailable ? t('run.sessionUnavailable') : undefined}
-        steps={NO_STEPS}
-        actions={runActions}
-        startBlocked={runInProgress || installRequired}
-        startBlockedHint={installRequired ? t('run.installFirst') : undefined}
-        hasRuns
-        now={now}
-        t={t}
-      />
+      <div className={css.detailState} role={sessionUnavailable ? 'alert' : 'status'}>
+        {sessionUnavailable ? t('conversation.unavailable') : t('conversation.loading')}
+      </div>
     )
   } else {
     detail = (
       <SessionProvider session={reference}>
-        {renderSlot('robots.run', { run, robot: identity, actions: runActions, startBlocked: runInProgress, hasRuns: true })}
+        {renderSlot('robots.conversation', { robot: identity, legacy })}
       </SessionProvider>
     )
   }
@@ -514,8 +493,8 @@ export function RobotPage({
                   <Button
                     size="sm"
                     variant="outline"
-                    disabled={runInProgress}
-                    title={runInProgress ? t('roster.deleteRunning') : t('roster.deleteKeep')}
+                    disabled={running}
+                    title={running ? t('roster.deleteRunning') : t('roster.deleteKeep')}
                     onClick={() => { setConfirmingDelete(robot.id) }}
                   >
                     {t('roster.delete')}
@@ -527,9 +506,9 @@ export function RobotPage({
             <RobotAvatar name={robot.name} skills={identity.skills} />
             <div className={css.robotInfo}>
               <h2 className={css.robotName}>{robot.name}</h2>
-              <span className={css.robotState} data-running={runInProgress}>
-                <StateDot state={runInProgress ? 'ongoing' : 'idle'} />
-                {runInProgress ? t('roster.running') : t('roster.idle')}
+              <span className={css.robotState} data-running={running}>
+                <StateDot state={running ? 'ongoing' : 'idle'} />
+                {running ? t('roster.running') : t('roster.idle')}
                 {edition !== undefined && needsInstallation(edition.spec)
                   ? <Tag tone={installed ? 'success' : 'warning'}>{installed ? t('roster.installed') : t('roster.notInstalled')}</Tag>
                   : null}
@@ -537,43 +516,60 @@ export function RobotPage({
               {edition === undefined ? null : <p className={css.mission}>{edition.spec.goal.mission}</p>}
             </div>
           </div>
+          <Button size="sm" variant="primary" className={css.newConversation} disabled={opening || installRequired} onClick={startConversation}>
+            <IconPlusOutlineMedium size={13} />
+            {opening ? t('conversation.opening') : t('conversation.newAction')}
+          </Button>
         </div>
         <div className={css.listLabel}>
-          <span>{t('roster.runs')}</span>
-          <span>{runs.length}</span>
+          <span>{t('roster.conversations')}</span>
+          <span>{conversations.length}</span>
         </div>
         <div className={css.runList}>
-          {runs.length === 0
-            ? <p className={css.empty}>{t('roster.noRuns')}</p>
-            : runs.map(candidate => (
+          {conversations.length === 0
+            ? <p className={css.empty}>{t('roster.noConversations')}</p>
+            : conversations.map(row => (
               <button
-                key={candidate.id}
+                key={row.sessionId}
                 type="button"
                 className={css.runItem}
-                data-state={candidate.state}
-                aria-current={run?.id === candidate.id ? 'true' : undefined}
-                onClick={() => { actions.openRun(candidate.id) }}
+                data-state={row.legacy ? 'legacy' : row.running ? 'running' : 'idle'}
+                aria-current={selectedSessionId === row.sessionId ? 'true' : undefined}
+                onClick={() => { actions.openConversation(row.sessionId) }}
               >
-                <span className={css.runText}>{candidate.input.message}</span>
+                <span className={css.runText}>{row.title ?? t('conversation.new')}</span>
                 <span className={css.runMeta}>
-                  <StateDot state={dotState(candidate.state)} />
-                  <span className={css.runState}>{t(STATE_KEYS[candidate.state])}</span>
-                  <span className={css.sep} aria-hidden="true">·</span>
-                  <span>
-                    {candidate.endedAt === undefined
-                      ? t('run.elapsed', { duration: durationLabel(runElapsed(candidate, now), t) })
-                      : t('run.usedFor', { duration: durationLabel(runElapsed(candidate, now), t) })}
+                  <StateDot state={row.running ? 'ongoing' : 'idle'} />
+                  <span className={css.runState}>
+                    {row.legacy ? t('conversation.legacy') : row.running ? t('conversation.running') : t('conversation.idle')}
                   </span>
+                  <span className={css.sep} aria-hidden="true">·</span>
+                  <span>{timeOf(row.updatedAt)}</span>
                 </span>
               </button>
             ))}
         </div>
         {installRequired
-          ? <p className={css.railFoot}>{t('run.installFirst')}</p>
-          : runInProgress ? <p className={css.railFoot}>{t('run.newRunBlocked')}</p> : null}
+          ? <p className={css.railFoot}>{t('conversation.installFirst')}</p>
+          : null}
         {error === undefined ? null : <p className={css.railError} role="alert">{error}</p>}
       </aside>
       <div className={css.detail}>{detail}</div>
     </div>
   )
+}
+
+/** Count each robot's conversation sessions for the gallery cards. */
+function conversationCounts(
+  sessions: Readonly<Record<string, ConversationSummaryView>>,
+  robots: readonly { id: RobotId }[],
+): ReadonlyMap<string, number> {
+  const counts = new Map<string, number>()
+  for (const summary of Object.values(sessions)) {
+    const owner = robotOfSession(summary)
+    if (owner === undefined) continue
+    counts.set(owner, (counts.get(owner) ?? 0) + 1)
+  }
+  for (const robot of robots) if (!counts.has(robot.id)) counts.set(robot.id, 0)
+  return counts
 }

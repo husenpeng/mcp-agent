@@ -1,7 +1,7 @@
 /** Card grid of hireable templates and hired robots, with search and a status filter. */
 import type { ReactNode } from 'react'
 import { useState } from 'react'
-import type { Robot, RobotSpecRevision, RobotTemplate, RobotTemplateText, Run } from '@tomato/api-robot-controller/client'
+import type { Robot, RobotSpecRevision, RobotTemplate, RobotTemplateText } from '@tomato/api-robot-controller/client'
 import type { TranslateNS } from '@tomato/client-ui-slots'
 import { Button, IconPlusOutlineRegular, IconSearchOutlineRegular, Input, Pill, StateDot, Tag } from '@tomato/client-ui-primitives'
 import type { NS } from './locales.ts'
@@ -16,7 +16,8 @@ export interface RobotGalleryProps {
   readonly templates: readonly RobotTemplate[]
   readonly robots: readonly Robot[]
   readonly specs: readonly RobotSpecRevision[]
-  readonly runs: readonly Run[]
+  /** Conversation count per robot id. */
+  readonly conversationCounts: ReadonlyMap<string, number>
   /** Template copy for the active locale. */
   readonly textOf: (template: RobotTemplate) => RobotTemplateText
   readonly query: string
@@ -43,11 +44,9 @@ function matches(query: string, ...fields: readonly (string | undefined)[]): boo
  * @returns the gallery body.
  */
 export function RobotGallery({
-  t, templates, robots, specs, runs, textOf, query, filter, onQuery, onFilter, onHire, onOpen, onCreate, onCreateWithChat,
+  t, templates, robots, specs, conversationCounts, textOf, query, filter, onQuery, onFilter, onHire, onOpen, onCreate, onCreateWithChat,
 }: RobotGalleryProps): ReactNode {
   const [hiring, setHiring] = useState<string>()
-  const runCount = new Map<string, number>()
-  for (const run of runs) runCount.set(run.robot, (runCount.get(run.robot) ?? 0) + 1)
   const specOf = new Map(specs.map(revision => [revision.ref.spec, revision.spec] as const))
 
   const shownRobots = robots.filter(robot =>
@@ -105,7 +104,7 @@ export function RobotGallery({
                       </span>
                     </div>
                     <p className={css.description}>{spec?.description ?? ''}</p>
-                    <span className={css.meta}>{t('gallery.runCount', { count: runCount.get(robot.id) ?? 0 })}</span>
+                    <span className={css.meta}>{t('gallery.conversationCount', { count: conversationCounts.get(robot.id) ?? 0 })}</span>
                     {installRequired ? <Tag tone="warning">{t('gallery.notInstalled')}</Tag> : null}
                   </li>
                 )

@@ -9,7 +9,7 @@ English | [中文](README.zh.md)
 
 ## Summary
 
-`@tomato/experimental-robot` defines the durable vocabulary and the `ctx.robots` service contract for a robot platform: versioned specifications, robot instances bound to one exact revision, runs with explicit lifecycle states, and agent-to-agent admission fields. It adds no provider, persistence, execution, transport, tools, or prompt text; an installed provider owns all of that. It also ships the robot template registry, a separate in-memory `ctx.robotTemplates` row that lists hireable starting points.
+`@tomato/experimental-robot` defines the durable vocabulary and the `ctx.robots` service contract for a robot platform: versioned specifications, robot instances bound to one exact revision, runs with explicit lifecycle states, and agent-to-agent admission fields. It also defines the separate `ctx.robotConversations` seam for interactive conversations and the `plugin:robot/conversation` Session record that identifies one. It adds no provider, persistence, execution, transport, tools, or prompt text; an installed provider owns all of that. It also ships the robot template registry, a separate in-memory `ctx.robotTemplates` row that lists hireable starting points.
 
 ## Table of Contents
 
@@ -32,6 +32,9 @@ This package is a Service Definition, not a provider. Load a package whose plugi
 - A specification may name the model every run uses in `goal.model` as a provider and model id; omitting it keeps the executing deployment's default model. The executing provider owns resolving and verifying that route, because only it knows which providers and models the deployment advertises.
 - The service has no configuration fields.
 - `isTerminalRunState` is a pure predicate that any process can call without the service.
+- `ctx.robotConversations.prepare(robot)` resolves and registers the robot's hidden composition, and `open(robot)` creates one conversation Session bound to it. The executor provider implements the seam; a Remote controller delegates to it rather than composing Agents itself.
+- `robotMissionText(spec)` renders the `robot:mission` section a preset child and an executor share, so a conversation and a run of one robot see the same mission text.
+- A conversation Session records `plugin:robot/conversation` with its robot id; the `robotConversation` projection exposes that link to the Client without replaying the log. The `robotRun` record remains on run Sessions and also covers legacy Sessions.
 - Mount `@tomato/experimental-robot/templates` as its own row to provide `ctx.robotTemplates`. Template packages call `register(template)` inside `ctx.effect`; a duplicate id throws, and every change emits `robot/changed` with `templates`.
 - `templateSpec(template, locale, name?)` builds the complete specification a hire publishes; `templateText(template, locale)` selects copy for an exact locale such as `zh-CN`, then its language `zh`, then `en`. The result shares no arrays with the template, so editing a hired robot never changes the template.
 
@@ -52,6 +55,7 @@ The abstract class constructor binds the Cordis service key, so a second provide
 - `start` accepts a run only from `idle`; it rejects while the robot is `provisioning`, `paused`, `failed`, or `stopped`.
 - `install` records the caller's verification that the bound revision's declared dependencies are available; `rebind` clears an installation that named another revision, and `remove` deletes the instance without its specifications or runs.
 - `cancel` is cooperative. A run that already reached a terminal state keeps that state.
+- `prepare` validates every declared dependency, the model route, and the permission preset before it reports success, and `open` records the conversation link and applies the permission preset before it returns.
 
 Identities are compile-time brands, so a `RobotId` cannot be passed where a `RunId` is expected. The package has no runtime identity, storage, or I/O. The [source](src/index.ts) and [types](src/types.ts) are the complete contract.
 
@@ -84,6 +88,7 @@ Installing the definition changes no model request; providers own their prompt s
 - **No persistence or control-plane log** — revisions, robots, and runs exist only as contract types. Durable storage, replay, and projections belong to the provider.
 - **No validation implementation** — `publish` requires validation by contract, but the schema and diagnostics belong to the provider.
 - **No agent-to-agent transport** — envelope, mailbox, delivery, and retry fields arrive with the A2A package.
+- **No conversation executor here** — the seam states the contract; the runtime that registers the hidden preset and creates the Session owns it.
 - **No client surface** — Floor, robot detail, task board, run trace, and inbox are absent until a client package lands.
 
 <a id="dev-note"></a>

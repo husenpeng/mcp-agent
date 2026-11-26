@@ -3,38 +3,38 @@
 # After editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write packages/client/ui-robot/README.md
 /:
-  en: 8acb4a449b08ffe4
-  zh: 910ca59c096c0f20
+  en: cd83cb3aec1ee9ad
+  zh: 7eb1d2af32904f59
 /robot-ui:
   en: 80f8edd09a932929
   zh: e70a66f9bf8ac89a
 /robot-ui/summary:
-  en: e9204f0082f82c8b
-  zh: 2b5f6d9c0f9b5ad0
+  en: b34b1b13f38709f2
+  zh: cfbb842bbed8221c
 /robot-ui/table-of-contents:
   en: 134c9b5c374e0e8e
   zh: f79065d96be7863e
 /robot-ui/use-this-package:
-  en: 6b8afa7e5d5ebc55
-  zh: 615ff61a8ab0267b
+  en: c335aed3ddf21e35
+  zh: 2546b462bd859333
 /robot-ui/dev-note:
-  en: 66a7daa4b5869b08
-  zh: 66b3ffa5c6fe14c7
+  en: 3a883e60d679ca51
+  zh: 191dbdf7c4e0eb67
 /robot-ui/model-experience:
   en: 215e7ba838619b7b
   zh: a311da3843709f90
-/robot-ui/model-experience/run-mission:
-  en: c5a870bb2fbdc782
-  zh: 27302e3a021b156f
-/robot-ui/model-experience/run-mission/what-the-model-sees:
-  en: e8ab7f48303a3df6
-  zh: 3429043f38021a76
-/robot-ui/model-experience/run-mission/token-effect:
-  en: 33d1d4bd70c06177
-  zh: 67e95eb46ab0b680
-/robot-ui/model-experience/run-mission/kv-cache-effect:
-  en: 08672aaed2728c7f
-  zh: bf88365de5710b28
+/robot-ui/model-experience/conversation-mission:
+  en: 9bf88388beb2fc6b
+  zh: 19e0d4f65ff964f0
+/robot-ui/model-experience/conversation-mission/what-the-model-sees:
+  en: 3fb195648aae30c6
+  zh: ee0aaf37b2d3ac0a
+/robot-ui/model-experience/conversation-mission/token-effect:
+  en: b471ccbe6c2e410b
+  zh: 0cf16b68e02314f7
+/robot-ui/model-experience/conversation-mission/kv-cache-effect:
+  en: f78c3172a8c67c11
+  zh: 2117098bada9d5de
 /robot-ui/known-limitations-and-deferred-work:
-  en: 61cb0fcee72e6dee
-  zh: c2b715d7b868ef8d
+  en: 7cac74412d2c3e33
+  zh: 39b2315e0836f6e1

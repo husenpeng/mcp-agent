@@ -1,6 +1,7 @@
 /** Robot page selection shared by the sidebar roster and the main page. */
 import { defineStore, type EngineStoreHandle } from '@tomato/client-store'
-import type { RobotId, RunId } from '@tomato/api-robot-controller/client'
+import type { RobotId } from '@tomato/api-robot-controller/client'
+import type { SessionId } from '@tomato/session/types'
 
 /** Which robot page view is showing. */
 export type RobotPageView = 'roster' | 'config' | 'create'
@@ -18,8 +19,8 @@ export interface RobotPageState {
   view: RobotPageView
   /** Robot the page shows or edits, when one is selected. */
   robotId?: RobotId | undefined
-  /** Run whose conversation is open, when one is selected. */
-  runId?: RunId | undefined
+  /** Conversation Session currently open, when one is selected. */
+  conversationId?: SessionId | undefined
 }
 
 type RobotPageActions = {
@@ -27,7 +28,7 @@ type RobotPageActions = {
   selectRobot: (draft: RobotPageState, robotId: RobotId) => void
   startCreate: (draft: RobotPageState) => void
   configure: (draft: RobotPageState, robotId?: RobotId) => void
-  openRun: (draft: RobotPageState, runId: RunId) => void
+  openConversation: (draft: RobotPageState, conversationId: SessionId) => void
   back: (draft: RobotPageState) => void
   search: (draft: RobotPageState, query: string) => void
   filterBy: (draft: RobotPageState, filter: RobotStatusFilter) => void
@@ -49,30 +50,30 @@ export function createRobotPageStore(): RobotPageStore {
     actions: {
       openRoster: (draft) => {
         draft.view = 'roster'
-        draft.runId = undefined
+        draft.conversationId = undefined
       },
       selectRobot: (draft, robotId) => {
         draft.view = 'roster'
         draft.robotId = robotId
-        draft.runId = undefined
+        draft.conversationId = undefined
       },
       startCreate: (draft) => {
         draft.view = 'create'
         draft.robotId = undefined
-        draft.runId = undefined
+        draft.conversationId = undefined
       },
       configure: (draft, robotId) => {
         draft.view = 'config'
         draft.robotId = robotId
-        draft.runId = undefined
+        draft.conversationId = undefined
       },
-      openRun: (draft, runId) => {
-        draft.runId = runId
+      openConversation: (draft, conversationId) => {
+        draft.conversationId = conversationId
       },
       back: (draft) => {
         draft.view = 'roster'
         draft.robotId = undefined
-        draft.runId = undefined
+        draft.conversationId = undefined
       },
       search: (draft, query) => {
         draft.query = query

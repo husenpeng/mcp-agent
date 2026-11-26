@@ -75,6 +75,7 @@ const CATALOG: NonNullable<EditorProps['capabilities']> = {
   tools: [{ value: 'read', label: 'read' }, { value: 'bash', label: 'bash', description: 'Run a command' }],
   mcpServers: [{ value: 'github', label: 'github' }],
   workspaceRoots: [{ value: '/work/alpha', label: 'Alpha' }],
+  memoryAvailable: true,
 }
 
 const MODELS: NonNullable<EditorProps['models']> = {
@@ -323,6 +324,6 @@ describe('robot advanced pickers', () => {
     mount()
     advanced()
     expect(screen.queryByRole('button', { name: '选择 读取命名空间' })).toBeNull()
-    screen.getByText('本地记忆按 profile/工作区作用域保存，还没有命名空间概念；这些字段目前只保存，运行时不读取。')
+    screen.getByText('机器人拥有独立记忆命名空间；读取与写入都填写并选择关键词或混合召回后生效。记忆服务随 Muse bundle 挂载。')
   })
 })

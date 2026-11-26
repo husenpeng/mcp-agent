@@ -53,3 +53,4 @@ controller 从不组装或发送 provider 请求。
 - `robot.watch` 推送整份注册表帧；没有按记录的订阅、增量帧或分页，注册表很大时每帧都会整体传输。
 - run 的保留与历史裁剪属于 provider 的职责；controller 只返回 `ctx.robots.runs` 列出的内容。
 - robot 操作尚未声明 Remote 访问角色；需要这类控制的部署必须先在给出资源类型后再把命名空间暴露给不受信任的 Peer。
+- 打开会话需要 runtime 提供者；只挂载控制器而没有 `ctx.robotConversations` 的部署会返回 `robot/conflict`，而不是创建一条未组合的 Session。

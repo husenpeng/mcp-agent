@@ -58,6 +58,8 @@ kind: "package-bundle"
 - runtime 消费使命、工具限制、选中的技能、选中的 MCP 服务器、第一个工作区根与权限预设；记忆、沙箱、网络、数据等级、凭据与 agent-to-agent 字段会被存储但不被执行。
 - MCP 服务器由部署以 `@tomato/mcp-client` 条目挂载；robot 只能选择部署已配置的服务器，runtime 不会自行启动。
 - cron 与事件触发器可能启动计费的模型运行；因此该 bundle 为可选安装。
+- 机器人会话需要 agent preset registry；缺少时控制器报告组合失败，而不是打开 Session。
+- 机器人记忆需要 `@tomato/experimental-muse-bundle`；缺少时规格的记忆字段不生效。
 - `robot_create` 与 `robot_update` 收集四项基础字段与技能、插件、MCP 列表；触发器、工具、权限、预算、记忆与 Agent 间通信设置仍需在编辑器里调整。
 - 安装只校验声明的依赖并记录结果，不会安装插件包。缺失插件会连同名称一起报告，由「设置 → 插件」安装。
 - 会话创建会打开工作区会话而不是留在机器人页面；创建成功那行的「打开机器人」是回去的入口。

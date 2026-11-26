@@ -1,5 +1,5 @@
 ---
-description: "Tomato Rbot 页面：机器人与可聘用模板的卡片网格、三步创建向导、基础/高级规格编辑器、会话创建，以及独立于工作区对话的机器人对话界面。"
+description: "Tomato Rbot 页面：机器人与可聘用模板的卡片网格、三步创建向导、规格编辑器、机器人的会话栏，以及每个会话的标准 Chat 界面。"
 kind: "package-reference"
 ---
 # Robot UI
@@ -8,7 +8,7 @@ kind: "package-reference"
 
 ## 概述
 
-`@tomato/client-ui-robot` 是 Tomato Rbot 的浏览器插件。它注册 `robots` 主面板，在该面板打开时侧边栏行下嵌套机器人名册，默认展示机器人卡片网格与模板，并通过三步创建向导或带内置 `robot-creation` 技能的会话创建机器人。每次运行通过 `SessionProvider` 绑定到自己的 Session 并渲染成对话：运行栏旁是 Markdown 回答、折叠的工具动作，以及一个负责开始、纠正或继续运行的输入框。编辑器编辑四项基础字段与高级默认值。注册表调用都经 `ctx.robotRuns`，插件本身不持有传输状态。
+`@tomato/client-ui-robot` 是 Tomato Rbot 的浏览器插件。它注册 `robots` 主面板，在该面板打开时侧边栏行下不嵌套机器人名册，默认展示机器人卡片网格与模板，并通过三步创建向导或带内置 `robot-creation` 技能的会话创建机器人。选中机器人后，页面显示会话栏，并通过共享的嵌入式 Conversation 渲染选中的会话：标准 Chat 正文与输入器，因此模型切换、附件、队列、steer、命令与停止的行为与工作区对话完全一致。每个会话都是一条绑定机器人隐藏 preset 的普通 Session。注册表与会话调用都经 `ctx.robotRuns`，插件本身不持有传输状态。
 
 ## 目录
 
@@ -22,47 +22,50 @@ kind: "package-reference"
 <a id="use-this-package"></a>
 ## 使用本包
 
-在与 `@tomato/api-robot-controller` 及 `@tomato/experimental-robot` provider 一同装配的浏览器组合中挂载本插件。它需要 `slots`、`locale`、`layout`、`robotRuns`、`sessions`、`uiWorkspace`、`uiConversation`、`remote`、`remote.permissionPresets` 与 `remote.session`；`remote` 与其命名空间一并列出，因为编辑器要通过网关服务读取这些命名空间。
+在与 `@tomato/api-robot-controller`、`@tomato/client-ui-conversation` 及一个由 runtime 提供 `ctx.robotConversations` 的 `@tomato/experimental-robot` provider 一同装配的浏览器组合中挂载本插件。它需要 `slots`、`locale`、`layout`、`robotRuns`、`sessions`、`conversation`、`uiWorkspace`、`uiConversation`、`remote`、`remote.permissionPresets` 与 `remote.session`；`remote` 与其命名空间一并列出，因为编辑器要通过网关服务读取这些命名空间。
 
-创建是三步向导：每次运行要做什么、名称与一句话描述、成功标准与草稿预览。第一步给出部署领域的示例任务，并要求真实回答；名称不能为空且不能与既有 robot 重名；成功标准可以留空。预览会说明 robot 的工作目录（可通过文件夹选择器更改），以及其余高级项都使用通用默认值；最后一步就地发布规格并实例化，因此只有名称与任务目标必填。向导不会发布 [`emptyRobotSpec()`](../../experimental/robot/src/spec.ts) 里的占位名称或占位任务；未完成的草稿会退回需要回答的那一步，provider 拒绝时也停留在向导内并显示原因。
+创建是三步向导：每次运行要做什么、名称与一句话描述、成功标准与草稿预览。第一步给出部署领域的示例任务，并要求真实回答；名称不能为空且不能与既有 robot 重名；成功标准可以留空。预览会说明 robot 的工作目录（可通过文件夹选择器更改），以及其余高级项都使用通用默认值；最后一步就地发布规格并实例化。向导不会发布 [`emptyRobotSpec()`](../../experimental/robot/src/spec.ts) 里的占位名称或占位任务；未完成的草稿会退回需要回答的那一步，provider 拒绝时也停留在向导内并显示原因。
 
-编辑既有 robot 时打开规格编辑器：基础页重复同样四项字段，其余区块留在「高级配置」并使用默认值。两个标签页共用同一份草稿，若 provider 的 issue 落在基础路径之外，编辑器会自动切到高级页。高级列表字段是 `robot.capabilities` 与注册表提供的选择器，同时保留自由输入以填写本地没有来源的值。技能、插件、MCP 服务器与工作区根目录改为弹出层，而不是下拉菜单：技能列表显示每个技能的来源文件夹，插件列表列出当前活跃的部署插件，MCP 列表列出部署已配置的服务器，工作区根目录额外提供「浏览文件夹…」，在 browse 部署里复用 `uiWorkspace.listDirectory`，在 native 部署里复用 `uiWorkspace.pickDirectory`。其余列表字段——工具、凭据引用、调用方、数据等级、意图、对等机器人——保留内联菜单。规格未声明根目录的既有 robot 会以页面正在查看的工作区目录起步，因此保存后的 robot 总会写明一个可检查的工作目录；招聘没有根目录的模板时会传入同一个目录。来源为空时显示弹出层的空状态与自由输入，并说明该值的出处。模型字段的选项来自与输入框模型选择器相同的 `session/modelCatalog` 目录，因此包含在设置中配置的第三方 API provider；不选择任何路由时沿用部署默认模型，已保存的路由若其 provider 或模型已不在目录中，会以原始 id 保持可见，直到用户修改。
+编辑既有 robot 时打开规格编辑器：基础页重复同样四项字段，其余区块留在「高级配置」并使用默认值。两个标签页共用同一份草稿，若 provider 的 issue 落在基础路径之外，编辑器会自动切到高级页。高级列表字段是 `robot.capabilities` 与注册表提供的选择器，同时保留自由输入。技能、插件、MCP 服务器与工作区根目录改为弹出层。模型字段的选项来自与输入器模型选择器相同的 `session/modelCatalog` 目录。记忆字段控制机器人自己的命名空间：读取与写入都填写并选择可召回的召回模式后，五个记忆工具才会启用；未挂载 Muse bundle 的部署会在字段提示中说明服务不可用。
 
-只有访问快照允许 `session/create` 时才显示会话创建。它通过 `uiWorkspace.startSession` 发送一句简短的创建请求，让会话像用户自己提出需求一样开始；内置 `robot-creation` 技能随后一次只问一个问题，确认草稿后调用 `robot_create`。创建成功后，该工具调用在对话里渲染成独立的一行，显示 robot 名称与「打开机器人」按钮；点击会选中该 robot 并打开本面板。该行读取工具记录的展示元数据，重新打开历史会话也能保留这个入口。页面可从侧栏图标进入。
+只有访问快照允许 `session/create` 时才显示会话创建。它通过 `uiWorkspace.startSession` 发送一句简短的创建请求，让会话像用户自己提出需求一样开始；内置 `robot-creation` 技能随后一次只问一个问题，遵循内置 `grilling` 方法，确认草稿后调用 `robot_create`。创建成功后，该工具调用在对话里渲染成独立的一行，显示 robot 名称与「打开机器人」按钮；点击会选中该 robot 并打开本面板。页面可从侧栏图标进入。
 
-未选中 robot 时，页面显示卡片网格：搜索框匹配名称、描述和模板分类；「全部 / 运行中 / 空闲」筛选；用户的 robot 卡片显示状态、描述和运行次数；随后是已注册模板。选择「运行中」时隐藏模板。模板卡片上的加号按钮以当前语言调用 `hire` 并打开新 robot；聘用失败时，在网格下方显示错误信息。模板文案的语言回退规则与 Host 发布聘用时相同。卡片头像按 robot 首个可识别技能绘制角色图形——品牌、达人、素材，或某个平台的选品/数据洞察组合——其他 robot 回退到名称首字。
+未选中 robot 时，页面显示卡片网格：搜索框匹配名称、描述和模板分类；「全部 / 运行中 / 空闲」筛选；用户的 robot 卡片显示状态、描述与会话数；随后是已注册模板。模板卡片上的加号按钮以当前语言调用 `hire` 并打开新 robot；聘用失败时在网格下方显示错误。卡片头像按 robot 首个可识别技能绘制角色图形，其他 robot 回退到名称首字。
 
-运行区分左右两栏。左侧运行栏显示 robot 的头像、名称、运行中/空闲状态；声明了技能、插件或 MCP 服务器的规格还会显示「已安装/未安装」标签，工具栏在「编辑配置」旁提供「安装」与「删除」。安装会校验声明的依赖并记录结果；失败时在运行栏列出缺失项。删除需一次确认，随后删除机器人实例并返回卡片网格，规格与运行记录仍留在 Host。依赖未安装时输入框以安装提示阻止开始运行；下面是它的运行记录；每条记录带业务状态标签——包括暂停中的 `waiting`——以及已用时间或总用时，运行栏底部说明当前运行未结束时为什么不能开始下一次运行。右栏是这段对话：顶栏给出运行状态、开始时间、用时、步数与失败数，以及「打断」「结束运行」和技术详情开关；指令以用户消息呈现；连续的工具动作折叠成一个「过程」区块，运行进行中默认展开、结束之后保持折叠；回答由该 run Session 的 Chat 节点按 Markdown 渲染；结尾是结果行或失败信息。整个流程只有一个输入框：没有运行在进行时开始新的运行，运行进行中把纠正发进这次运行，暂停后同一个输入框改为继续，页面因此不再另设一个启动输入。对话经 `ctx.uiConversation.binding(sessionId).target('chat')` 读取该 Session 已注册的 Chat 快照；技术详情开关在过程行里展开工具名与原始参数，不需要第二个视图。页面只在 run 被选中期间以 `robotRun` 引用源保留该 Session，并在卸载时释放。如果该 Session 已从客户端会话目录中移除（Agent 结束，Host 收回该行），页面先拉取一次该目录再重试保留；仍然无法解析时，右栏照常显示运行状态、指令与结果，只在进展列表说明会话记录不可用，而不是让页面失败。
+运行区分左右两栏。左侧会话栏显示 robot 的头像、名称、运行中/空闲状态；声明了技能、插件或 MCP 服务器的规格还会显示「已安装/未安装」标签，工具栏在「编辑配置」旁提供「安装」与「删除」，身份下方是「新建会话」按钮。安装会校验声明的依赖并记录结果；失败时在会话栏列出缺失项。删除需一次确认，随后删除机器人实例并返回卡片网格，规格与会话仍留在 Host。会话栏按时间倒序列出机器人的会话 Session，数据来自 `robotConversation` summary projection（projection 缓存较冷时用 `agentPreset` 前缀兜底）；每行显示标题（blank 时为「新会话」）、运行状态与时间。选中机器人时先调用 `prepareConversation`；失败时用报告与重试替换会话区，因此 Host 无法挂载的组合不会让输入器变得可达。「新建会话」会复用已有的 blank 会话而不是堆积空行，否则调用 `openConversation` 并选中返回的 Session。
+
+右栏是标准对话：选中 Session 的 Chat 正文（Markdown 回答与工具卡片）以及标准输入器（模型、附件、队列、steer、命令与停止）。页面只在会话被选中期间以 `robotConversation` 引用源保留该 Session，并在卸载时释放；Client 无法解析的 Session 仍显示会话栏行并报告记录不可用，而不是让页面失败。只带 `robotRun` projection 的旧 run Session 没有 agent preset；它作为「历史运行」列出，以只读方式渲染，并设置输入器 block 说明需要新建会话才能继续。
 
 <a id="dev-note"></a>
 ## 开发备注
 
-页面选择 store 投影为 `useRobotPage`，其中包括卡片网格的搜索文本、筛选状态和 `create` 视图；store 实例同时提供 PropsStore 的 `actions`。创建向导把草稿与当前步骤保存在组件状态里，离开即丢弃草稿，不会发布任何内容。注册表数据是 `robotRuns` 快照，由整份 `robot.watch` 帧替换，名册与运行状态因此无需轮询即可收敛。工作区浏览器会排除摘要携带 `robotRun` 投影的 Session，该投影由 runtime 从 run 的日志记录写入。
+页面选择 store 投影为 `useRobotPage`，其中包括卡片网格的搜索文本、筛选状态、`create` 视图与选中的会话 Session；store 实例同时提供 PropsStore 的 `actions`。创建向导把草稿与当前步骤保存在组件状态里，离开即丢弃草稿。注册表数据是 `robotRuns` 快照，由整份 `robot.watch` 帧替换；会话来自 Session 目录，卡片网格的计数也从同一批行计算。工作区浏览器会排除摘要携带 `robotConversation` 投影的 Session，以及携带 `robotRun` 的旧 Session。
 
 <a id="model-experience"></a>
 ## 模型体验
 
-### 运行使命
+### 会话使命
 
 #### 模型看到什么
 
-页面本身不添加任何内容。robot run 的模型看到的是 `@tomato/experimental-robot-runtime` 由规格中的使命、成功标准、停止条件与输出验收组装的 `robot:mission` 系统提示区段。
+页面本身不添加任何内容。机器人会话的模型看到的是 `@tomato/robot-agent` 为机器人隐藏 agent preset 贡献的 `robot:mission` 系统提示区段，以及该 preset 应用的工具与技能过滤。
 
 #### Token 影响
 
-每个 run 一个提示区段，大小由编辑器写入的规格文本决定；页面自身不增加 token。
+每个会话 Agent 一个提示区段，大小由编辑器写入的规格文本决定；启用记忆会增加记忆工具 schema 与 `@tomato/experimental-tool-memory` 注入的快照。
 
 #### KV 缓存影响
 
-同一修订内该区段稳定。发布并重绑新修订会改变提示前缀，下一次 run 从新的缓存开始。
+同一 preset generation 内该区段稳定。发布并重绑新修订会注册新 generation，下一次冷启动的 Agent 从新的缓存开始；已 live 的 Agent 保持其挂载时的 generation。
 
+<a id="known-limitations-and-deferred-work"></a>
 ## 已知限制与延期工作
 
 <a id="known-limitations-and-deferred-work"></a>
 
-- 「过程」区块折叠 Chat 目标的节点，因此必须挂载 `@tomato/client-ui-chat`；时间线只读取它物化出的节点，不拥有这些定义。
-- 技术详情开关保存在浏览器存储而非 profile 的设置里，所以另一个浏览器或清空 profile 后会回到业务语言。
-- 运行详情还没有汇总 token 用量、花费与产出文件。
-- 记忆、沙箱、网络、数据等级、凭据与 agent-to-agent 字段会被持久化，但 runtime 尚未执行；编辑器中标注了哪些字段会在运行时生效。
-- 任务板、审批、A2A 传输与记忆视图尚未实现。
-- 会话创建会离开 robot 页面进入工作区会话；创建成功后那行工具卡的「打开机器人」是回去的入口。
+- 页面需要 agent preset registry 与 runtime 的 `ctx.robotConversations`；缺少任一的部署会报告组合失败，而不是打开一条普通 Session。Host 重启会清空仅存在于进程内的 preset，因此需要重新选中机器人再发送下一条消息。
+- 旧 run Session 只读，因为它没有可用于标准 resume 的 agent preset。
+- 机器人记忆需要 Muse bundle；没有它时规格的记忆字段不生效。
+- 用户放弃的 blank 会话会像其他 blank Session 一样留在 Session 目录中；页面会复用它，但不会删除它。
+- 会话栏暂不支持重命名或删除会话。
+- 卡片网格的状态点仍跟随机器人的 trigger-run 状态；正在运行的交互会话只在会话栏显示，不在卡片上显示。

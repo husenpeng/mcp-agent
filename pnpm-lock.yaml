@@ -12599,6 +12599,64 @@ importers:
         specifier: workspace:*
         version: link:../../session/session-projection
 
+  packages/experimental/robot-agent:
+    dependencies:
+      '@tomato/schemastery':
+        specifier: link:../../../vendor/schemastery
+        version: link:../../../vendor/schemastery
+    devDependencies:
+      '@tomato/agent':
+        specifier: workspace:*
+        version: link:../../core/agent
+      '@tomato/agent-loop':
+        specifier: workspace:*
+        version: link:../../core/agent-loop
+      '@tomato/agent-loop-testkit':
+        specifier: workspace:*
+        version: link:../../test-support/agent-loop-testkit
+      '@tomato/agent-preset-registry':
+        specifier: workspace:*
+        version: link:../../preset/agent-preset-registry
+      '@tomato/cordis':
+        specifier: workspace:~
+        version: link:../../../vendor/cordis
+      '@tomato/cordis-plugin-group':
+        specifier: workspace:*
+        version: link:../../../vendor/group
+      '@tomato/cordis-plugin-loader':
+        specifier: workspace:*
+        version: link:../../../vendor/loader
+      '@tomato/llm':
+        specifier: workspace:*
+        version: link:../../llm/llm
+      '@tomato/llm-mock-server':
+        specifier: workspace:*
+        version: link:../../test-support/llm-mock-server
+      '@tomato/scope':
+        specifier: workspace:*
+        version: link:../../core/scope
+      '@tomato/session':
+        specifier: workspace:*
+        version: link:../../core/session
+      '@tomato/session-persistence':
+        specifier: workspace:*
+        version: link:../../session/session-persistence
+      '@tomato/session-persistence-jsonl':
+        specifier: workspace:*
+        version: link:../../session/session-persistence-jsonl
+      '@tomato/session-projection':
+        specifier: workspace:*
+        version: link:../../session/session-projection
+      '@tomato/skill':
+        specifier: workspace:*
+        version: link:../../skill/skill
+      '@tomato/system-prompt':
+        specifier: workspace:*
+        version: link:../../core/system-prompt
+      '@tomato/tools':
+        specifier: workspace:*
+        version: link:../../core/tools
+
   packages/experimental/robot-app:
     dependencies:
       '@tomato/api-robot-controller':
@@ -12646,6 +12704,9 @@ importers:
       '@tomato/experimental-tool-robot':
         specifier: workspace:*
         version: link:../tool-robot
+      '@tomato/robot-agent':
+        specifier: workspace:*
+        version: link:../robot-agent
     devDependencies:
       '@tomato/cordis':
         specifier: workspace:~
@@ -12743,12 +12804,18 @@ importers:
       '@tomato/agent-preset-registry':
         specifier: workspace:*
         version: link:../../preset/agent-preset-registry
+      '@tomato/api-session-controller':
+        specifier: workspace:*
+        version: link:../../api/session-controller
       '@tomato/branded':
         specifier: workspace:*
         version: link:../../util/branded
       '@tomato/cordis':
         specifier: workspace:~
         version: link:../../../vendor/cordis
+      '@tomato/experimental-memory':
+        specifier: workspace:*
+        version: link:../memory
       '@tomato/experimental-robot':
         specifier: workspace:*
         version: link:../robot
@@ -12770,6 +12837,9 @@ importers:
       '@tomato/permission-presets':
         specifier: workspace:*
         version: link:../../interaction/permission-presets
+      '@tomato/robot-agent':
+        specifier: workspace:*
+        version: link:../robot-agent
       '@tomato/session':
         specifier: workspace:*
         version: link:../../core/session

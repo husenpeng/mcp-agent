@@ -42,7 +42,7 @@ Status: implemented
 - 暂停中的运行占着机器人唯一的执行槽和它的 Agent。有界等待避免被遗忘的暂停永久阻塞机器人，过期暂停以 `cancelled` 结束并附带说明性的 `error`。
 - Remote 命名空间上出现了 `robot.interrupt` 与 `robot.correct`；没有存活 Agent 的部署会拒绝两者，而不是假装投递成功。
 - 纠正等待中的运行会排队一个回合；纠正运行中的运行会 steer 当前回合，所以同一个动作对调用方呈现不同的落点。
-- 机器人页把每次运行当作任务呈现：两栏的运行列表与详情、由运行 Session 的 Chat 节点折叠出的业务语言进展列表，以及 `interrupt`、`correct`、`stop` 控件。详情通过 `ctx.uiConversation.binding(sessionId).target('chat')` 读取已注册的 Chat 目标，因此必须挂载 `@tomato/client-ui-chat`；技术详情开关保存在浏览器存储而非 profile 设置。
+- 暂停与纠正控件仍保留在 Remote 控制器（`interrupt`、`correct`）上，供自动化客户端使用。Web 机器人页现在列出会话并渲染标准 Chat 正文与输入器；其 run 专用详情与输入器已删除，因此暂停/继续的说明记录在升级指南中，而不是该页面。
 
 ## 测试
 
@@ -51,4 +51,4 @@ Status: implemented
 - `packages/api/robot-controller/tests/interrupt-correct.host.spec.ts` 覆盖暂停顺序、纠正落点与各拒绝路径。
 - `packages/api/session-controller/tests/session-cold.host.spec.ts` 覆盖无 `cwd` 的已存 Session。
 - `packages/experimental/tool-robot/tests/robot-tool.spec.ts` 覆盖继承的创建目录；`packages/api/robot-controller/tests/controller.host.spec.ts` 覆盖无根目录的招聘。
-- `packages/client/ui-robot/tests/run-detail.client.spec.tsx` 覆盖详情各状态、控件与步骤折叠；`packages/client/ui-robot/tests/page.client.spec.tsx` 覆盖运行列表与招聘目录。
+- `packages/client/ui-robot/tests/page.client.spec.tsx` 覆盖会话栏、旧运行只读 block 与招聘目录。

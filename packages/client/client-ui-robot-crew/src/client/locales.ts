@@ -162,8 +162,8 @@ export const zh = {
   'role.publish': '发布',
   'role.analyze': '分析',
 
-  'group.title': '工作团队',
-  'group.nav': '工作团队',
+  'group.title': 'Tomato Team',
+  'group.nav': 'Tomato Team',
   'group.manual': '手动创建',
   'group.auto': '通过对话创建',
   'group.template': '用开发模板建群',
@@ -369,8 +369,8 @@ export const en: typeof zh = {
   'role.publish': 'Publish',
   'role.analyze': 'Analyze',
 
-  'group.title': 'Work teams',
-  'group.nav': 'Work teams',
+  'group.title': 'Tomato Team',
+  'group.nav': 'Tomato Team',
   'group.manual': 'Create manually',
   'group.auto': 'Create from chat',
   'group.template': 'Create a development group',
