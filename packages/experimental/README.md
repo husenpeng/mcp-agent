@@ -62,6 +62,7 @@ Promotion requires a named product role, documented public behavior and limitati
 | [`hooks-codex`](hooks-codex/README.md) | Codex hook bridge | — |
 | [`webhook`](webhook/README.md) | Authenticated delivery dispatch and Workspace Session creation | `ctx.webhookRuntime` |
 | [`webhook-github`](webhook-github/README.md) | Signed GitHub webhook ingress | — |
+| [`wechat-ilink`](wechat-ilink/README.md) | WeChat iLink bot channel: QR binding, message polling, and one conversation Session per bound user | — |
 | [`session-title-all-prompts-llm`](session-title-all-prompts-llm/README.md) | Session titles from all human prompts | — |
 | [`tool-terminal`](tool-terminal/README.md) | Persistent terminal tools | — |
 | [`tool-ralph`](tool-ralph/README.md) | Bounded repeated delegated tasks | — |
@@ -101,6 +102,7 @@ Promotion requires a named product role, documented public behavior and limitati
 | [`experimental-robot-room-local`](experimental-robot-room-local/README.md) | Storage-backed Robot Room provider with a bounded wake scheduler and persistent member Sessions | `ctx.rooms` |
 | [`experimental-robot-room-remote`](experimental-robot-room-remote/README.md) | Mounts the generated room Remote contribution in an optional client assembly | — |
 | [`robot-runtime`](robot-runtime/README.md) | Executes queued robot runs through a composed Agent and records outcomes | — |
+| [`robot-agent`](robot-agent/README.md) | Composes one robot's mission prompt and tool and skill filters for every Agent that mounts its hidden preset | — |
 | [`robot-triggers`](robot-triggers/README.md) | Starts robot runs from cron schedules and robot event topics | — |
 | [`tool-worktree`](tool-worktree/README.md) | Optional bundle and model tool for creating and entering worktrees | `ctx.tools` |
 | [`webworker-packer`](webworker-packer/README.md) | Builds the gzip-compressed VFS image consumed by the browser worker preview | library and CLI — no ctx key |

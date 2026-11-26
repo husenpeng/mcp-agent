@@ -1403,7 +1403,7 @@ export interface InspectorOptions {
 
 - `inject`: `storageDomain`
 - `refs`: `Volatile` (`@tomato/cordis`)
-- `source`: [`packages/experimental/memory/src/index.ts:103`](../packages/experimental/memory/src/index.ts)
+- `source`: [`packages/experimental/memory/src/index.ts:126`](../packages/experimental/memory/src/index.ts)
 
 ```ts config-catalog
 /** Deployment limits for stored and recalled memory; Loader publishes each as a live reference. */
@@ -1442,6 +1442,10 @@ export interface Config {
   maxVersionsPerRecord?: number | Volatile<number>
   /** Days a summary episode is retained; observations use `episodeRetentionDays`. */
   summaryRetentionDays?: number | Volatile<number>
+  /** Value below which a candidate is pruned once it is older than `candidateGraceHours`. */
+  candidateMinValue?: number | Volatile<number>
+  /** Hours a candidate keeps its slot before a value below `candidateMinValue` may prune it. */
+  candidateGraceHours?: number | Volatile<number>
   /** Minimum milliseconds between medium change checks; `0` never re-reads another process's writes. */
   refreshIntervalMs?: number | Volatile<number>
   /** Milliseconds a write waits for another Host process's memory write lock. */
@@ -1663,7 +1667,7 @@ export interface Config {
 
 - `inject`: `agentDefaultModel` · `agents` · `robots` · `sessionProjections` · `sessions`
 - `refs`: `z` (`zod`)
-- `source`: [`packages/experimental/robot-runtime/src/index.ts:49`](../packages/experimental/robot-runtime/src/index.ts)
+- `source`: [`packages/experimental/robot-runtime/src/index.ts:54`](../packages/experimental/robot-runtime/src/index.ts)
 
 ```ts config-catalog
 /** Validated run-execution limits. */
@@ -1789,7 +1793,7 @@ export interface Config {
 
 - `inject`: `memory` · `tools` · `agents` · `commands` · `sessionProjections` · `llm`
 - `refs`: `Volatile` (`@tomato/cordis`)
-- `source`: [`packages/experimental/tool-memory/src/index.ts:168`](../packages/experimental/tool-memory/src/index.ts)
+- `source`: [`packages/experimental/tool-memory/src/index.ts:172`](../packages/experimental/tool-memory/src/index.ts)
 
 ```ts config-catalog
 /** Snapshot, write-justification, and query-expansion policy; each field is live-editable. */
@@ -1876,6 +1880,10 @@ export interface Config {
   maxSearchEpisodes?: number | Volatile<number | undefined>
   /** Maximum UTF-8 bytes of one `memory_get` result. */
   maxGetBytes?: number | Volatile<number | undefined>
+  /** Whether a finished turn announces the highest-value candidates for a decision. */
+  announceCandidates?: boolean | Volatile<boolean | undefined>
+  /** Lowest value score, 0 to 100, a candidate needs to be announced. */
+  announceMinValue?: number | Volatile<number | undefined>
 }
 ```
 <!-- END GENERATED config-catalog:@tomato/experimental-tool-memory -->
@@ -2507,12 +2515,6 @@ export interface Config {
    * and registers them the moment a settings section supplies profiles.
    */
   providers: Volatile<Record<string, PiAiProviderProfile>>
-  /**
-   * Optional allowlist of provider/model pairs this adapter may list and call.
-   * Omission leaves the adapter unrestricted; presence denies every unlisted
-   * model, so a configuration edit cannot add one outside the policy.
-   */
-  modelPolicy: ModelPolicyOptions
 }
 
 /** Configuration for one pi-ai provider route; the `providers` dict key IS the route. */
@@ -2619,21 +2621,6 @@ export interface PiAiProviderProfile {
   requestImageMaxBytes?: number
   /** Provider-owned model-request retry policy; omission uses normal mode with five retries. */
   retryPolicy?: RetryPolicyConfig
-}
-
-/** Mutable allowlist input the schema accepts. */
-export interface ModelPolicyOptions {
-  /** Whether the allowlist is in force; `false` leaves the adapter unrestricted. */
-  enabled: boolean
-  /** Models already present in the deployment's local model list. */
-  local: ModelPolicyRef[]
-  /** Models released inside the deployment's recent-release window. */
-  recent: ModelPolicyRef[]
-  /** ISO release dates keyed by `provider/model`. */
-  releaseDates: Record<string, string>
-  /** ISO date describing the recent window's lower bound. */
-  recentSince?: string
-  [key: string]: unknown
 }
 
 /** One configured model entry: an id plus the catalog fields it overrides. */
@@ -2774,21 +2761,17 @@ export interface PiAiCompatProfile {
   allowEmptySignature?: boolean
   /** Whether the endpoint accepts Anthropic strict tool schemas; `anthropic-messages`. */
   supportsStrictTools?: boolean
+  /**
+   * Whether the endpoint accepts the mid-conversation output-config beta headers
+   * pi-ai sends beside `output_config.effort`; `anthropic-messages`. The
+   * installed catalog sets it for later Claude ids, so a relay whose backend
+   * refuses that beta states `false` on the route or the model.
+   */
+  supportsMidConvoEffort?: boolean
 }
 
 /** One request modality a pi-ai model may accept. */
 export type PiAiModality = Model<Api>['input'][number]
-
-/** One provider/model pair a deployment's model policy permits. */
-export interface ModelPolicyRef {
-  /** Provider route the model belongs to. */
-  provider: string
-  /** Exact model id the route serves. */
-  model: string
-  /** ISO release date; required for a recent entry once `recentSince` is set. */
-  releasedAt?: string
-  [key: string]: unknown
-}
 
 /**
  * Selectable reasoning efforts for one model: each key is a level the model
@@ -3142,13 +3125,15 @@ export interface McpManagedServerEntry {
 
 - `inject`: `memory` · `llm` · `sessionQuery` · `storageDomain`
 - `refs`: `Volatile` (`@tomato/cordis`)
-- `source`: [`packages/experimental/memory-dream/src/index.ts:92`](../packages/experimental/memory-dream/src/index.ts)
+- `source`: [`packages/experimental/memory-dream/src/index.ts:98`](../packages/experimental/memory-dream/src/index.ts)
 
 ```ts config-catalog
 /** Settings the Memory Dream bundle passes to this plugin. */
 export interface Config {
-  /** Whether automatic dream runs are enabled. */
+  /** Whether automatic idle runs are enabled. */
   enabled?: boolean | Volatile<boolean | undefined>
+  /** Quiet time after the last turn ends before an automatic run starts. */
+  idleDelayMs?: number | Volatile<number | undefined>
   /** How aggressively to apply plans. */
   applyMode?: string | Volatile<string | undefined>
   /** Explicit provider; must be paired with `model`. */
@@ -3157,6 +3142,8 @@ export interface Config {
   model?: string | Volatile<string | undefined>
   /** Output-token cap per call. */
   maxTokens?: number | Volatile<number | undefined>
+  /** Maximum estimated input tokens one chunk may carry. */
+  maxTokensPerChunk?: number | Volatile<number | undefined>
   /** Deadline per call in milliseconds. */
   timeoutMs?: number | Volatile<number | undefined>
   /** Maximum targets per chunk. */
@@ -3169,6 +3156,12 @@ export interface Config {
   minIntervalHours?: number | Volatile<number | undefined>
   /** Minimum new episodes since last run to trigger. */
   minNewEpisodes?: number | Volatile<number | undefined>
+  /** Age in days after which a lone-evidence candidate becomes a worklist target. */
+  staleCandidateDays?: number | Volatile<number | undefined>
+  /** Repetitions across episodes before a fact becomes a promotion target. */
+  minRepeatedFactEvidence?: number | Volatile<number | undefined>
+  /** Pinned workspace records above which the pin list becomes a worklist target. */
+  pinnedBudget?: number | Volatile<number | undefined>
   /** Maximum characters a session summary chain can carry before backfill. */
   maxChainChars?: number | Volatile<number | undefined>
   /** Safety margin in tokens subtracted from the context window. */
@@ -3672,6 +3665,31 @@ export interface Config {
 }
 ```
 <!-- END GENERATED config-catalog:@tomato/repeat-tool-reminder -->
+
+<!-- BEGIN GENERATED config-catalog:@tomato/robot-agent -->
+<a id="tomatorobot-agent"></a>
+
+## `@tomato/robot-agent`
+
+- `inject`: `systemPrompt` · `tools`
+- `source`: [`packages/experimental/robot-agent/src/index.ts:23`](../packages/experimental/robot-agent/src/index.ts)
+
+```ts config-catalog
+/** One robot's resolved composition. */
+export interface Config {
+  /** Robot the preset belongs to; carried for diagnostics only. */
+  readonly robotId: string
+  /** `robot:mission` section text rendered from the bound specification revision. */
+  readonly promptText: string
+  /** Global tool names the Agent keeps; omitted or empty leaves every other tool visible. */
+  readonly allow?: readonly string[]
+  /** Global tool names the Agent must not use. */
+  readonly deny: readonly string[]
+  /** Skill names the Agent may load; empty leaves the deployment catalog unfiltered. */
+  readonly skills: readonly string[]
+}
+```
+<!-- END GENERATED config-catalog:@tomato/robot-agent -->
 
 <!-- BEGIN GENERATED config-catalog:@tomato/sandbox-local -->
 <a id="tomatosandbox-local"></a>
@@ -5571,22 +5589,34 @@ export interface Config {
 
 ## `@tomato/tool-work-team`
 
-- `inject`: `agents` · `crews` · `robots` · `tools`
-- `refs`: [`SandboxLevel`](../packages/experimental/robot/src/index.ts) · `Volatile` (`@tomato/cordis`)
-- `source`: [`packages/experimental/tool-work-team/src/index.ts:65`](../packages/experimental/tool-work-team/src/index.ts)
+- `inject`: `agents` · `rooms` · `robots` · `tools`
+- `refs`: `Volatile` (`@tomato/cordis`)
+- `source`: [`packages/experimental/tool-work-team/src/index.ts:39`](../packages/experimental/tool-work-team/src/index.ts)
 
 ```ts config-catalog
-/** Live-editable defaults applied to every robot this tool creates. */
+/** Live Loader references mirrored by the work-team settings plugins. */
 export interface Config {
-  /** Provider route new team robots use; live-editable in the work-team settings page. */
-  defaultProvider?: string | Volatile<string | undefined>
-  /** Model id new team robots use; live-editable in the work-team settings page. */
-  defaultModel?: string | Volatile<string | undefined>
-  /** Permission preset new team robots run under. */
-  permissionPreset?: string | Volatile<string | undefined>
-  /** Filesystem and command confinement new team robots run under. */
-  sandbox?: SandboxLevel | Volatile<SandboxLevel | undefined>
+  /** Provider route used by newly published agents. */
+  readonly defaultProvider?: string | Volatile<string | undefined>
+  /** Model id used by newly published agents. */
+  readonly defaultModel?: string | Volatile<string | undefined>
+  /** Permission preset applied to every new member. */
+  readonly permissionPreset?: PermissionPreset | Volatile<PermissionPreset | undefined>
+  /** Filesystem and command confinement applied to every new member. */
+  readonly sandbox?: SandboxLevel | Volatile<SandboxLevel | undefined>
+  /** Workspace directory for a newly created group. */
+  readonly directory?: string | Volatile<string | undefined>
+  /** Whether each member reviews its own delivery before reporting. */
+  readonly selfReview?: boolean | Volatile<boolean | undefined>
+  /** Whether the reviewer or supervisor accepts the completed request. */
+  readonly acceptance?: boolean | Volatile<boolean | undefined>
+  /** Maximum review rounds before the room asks the operator for help. */
+  readonly maxRounds?: number | Volatile<number | undefined>
 }
+
+type PermissionPreset = 'readonly' | 'workspace-write' | 'unrestricted'
+
+type SandboxLevel = 'none' | 'workspace' | 'full'
 ```
 <!-- END GENERATED config-catalog:@tomato/tool-work-team -->
 
@@ -5842,6 +5872,32 @@ export interface Config {
 }
 ```
 <!-- END GENERATED config-catalog:@tomato/webhook-github -->
+
+<!-- BEGIN GENERATED config-catalog:@tomato/wechat-ilink -->
+<a id="tomatowechat-ilink"></a>
+
+## `@tomato/wechat-ilink`
+
+- `source`: [`packages/experimental/wechat-ilink/src/index.ts:45`](../packages/experimental/wechat-ilink/src/index.ts)
+
+```ts config-catalog
+/** Required configuration. */
+export interface Config {
+  /** Directory holding the login state file; created on first save. */
+  readonly stateDir: string
+  /** Gateway origin; a confirmed login may report a different one, which is then stored. */
+  readonly baseUrl: string
+  /** Bound WeChat user the channel accepts; empty accepts the account that scanned the QR code. */
+  readonly allowUser: string
+  /** Maximum text a single reply message carries. */
+  readonly replyChunkChars: number
+  /** Pause before the next poll after a gateway failure. */
+  readonly retryDelayMs: number
+  /** Consecutive failures after which the loop stops and reports through the log. */
+  readonly maxConsecutiveFailures: number
+}
+```
+<!-- END GENERATED config-catalog:@tomato/wechat-ilink -->
 
 <!-- BEGIN GENERATED config-catalog:@tomato/workflow-ptc -->
 <a id="tomatoworkflow-ptc"></a>

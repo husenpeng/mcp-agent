@@ -323,6 +323,8 @@ flowchart LR
   svc_robots["ctx.robots<br/>Robot domain service"]
   pkg_experimental_robot_local["experimental-robot-local"]
   pkg_experimental_robot_triggers["experimental-robot-triggers"]
+  svc_robotConversations["ctx.robotConversations<br/>Robot conversation composition and Session opening"]
+  pkg_client_ui_robot["client-ui-robot"]
   svc_robotTemplates["ctx.robotTemplates<br/>Robot template registry"]
   pkg_experimental_robot_templates_marketing["experimental-robot-templates-marketing"]
   pkg_experimental_claude_code_mods["experimental-claude-code-mods"]
@@ -434,6 +436,7 @@ flowchart LR
   pkg_experimental_muse_insights --> svc_museInsights
   pkg_experimental_phone_use_macos --> svc_phoneDeviceRemote
   pkg_experimental_ptc_runtime_python --> svc_ptcRuntime
+  pkg_experimental_robot --> svc_robotConversations
   pkg_experimental_robot --> svc_robotTemplates
   pkg_experimental_robot --> svc_robots
   pkg_experimental_robot_crew --> svc_crews
@@ -441,6 +444,7 @@ flowchart LR
   pkg_experimental_robot_local --> svc_robots
   pkg_experimental_robot_room --> svc_rooms
   pkg_experimental_robot_room_local --> svc_rooms
+  pkg_experimental_robot_runtime --> svc_robotConversations
   pkg_experimental_speech_to_text --> svc_speechToText
   pkg_experimental_speech_to_text_sensevoice --> svc_speechToText
   pkg_experimental_superagent_runtime --> svc_superagent
@@ -634,6 +638,8 @@ flowchart LR
   svc_remoteAccess --> pkg_api_gateway
   svc_remoteAccess --> pkg_api_session_controller
   svc_remoteAccess --> pkg_api_workspace_controller
+  svc_robotConversations --> pkg_api_robot_controller
+  svc_robotConversations --> pkg_client_ui_robot
   svc_robotTemplates --> pkg_api_robot_controller
   svc_robotTemplates --> pkg_experimental_robot_templates_marketing
   svc_robots --> pkg_experimental_robot_runtime
@@ -856,6 +862,7 @@ flowchart LR
 | `ctx.superagent` | `service` | `experimental-superagent-runtime` | - | `experimental-superagent-local`, [`client-ui-superagent`](../packages/experimental/client-ui-superagent) | - | Runs the ticket-based team cycle and projects tickets to clients; the local provider stores tickets and the browser surface renders them. |
 | `ctx.agentTeams` | `core` | [`agent-team`](../packages/team/agent-team) | - | [`tool-agent-team`](../packages/team/tool-agent-team) | - | Owns the shared task DAG for a subagent tree; tool-agent-team contributes task controls. |
 | `ctx.robots` | `core` | [`experimental-robot`](../packages/experimental/robot) | [`experimental-robot-local`](../packages/experimental/robot-local) | [`experimental-robot-runtime`](../packages/experimental/robot-runtime), [`experimental-robot-triggers`](../packages/experimental/robot-triggers) | - | Owns versioned robot specifications, instantiation, and run control; the service definition declares the contract and an installed provider owns execution, persistence, and A2A transport. |
+| `ctx.robotConversations` | `core` | [`experimental-robot`](../packages/experimental/robot) | [`experimental-robot-runtime`](../packages/experimental/robot-runtime) | [`api-robot-controller`](../packages/api/robot-controller), [`client-ui-robot`](../packages/client/ui-robot) | - | Resolves and registers a robot hidden preset, opens one conversation Session bound to it, and is consumed by the Remote controller and the robot page; the preset child that contributes the mission and filters lives in robot-agent. |
 | `ctx.robotTemplates` | `core` | [`experimental-robot`](../packages/experimental/robot) | - | [`api-robot-controller`](../packages/api/robot-controller), [`experimental-robot-templates-marketing`](../packages/experimental/robot-templates-marketing) | - | Lists hireable robot templates that plugins register; a hire copies one into a user-owned specification through the robot domain service. |
 | `ctx.claudeCodeMods` | `core` | [`experimental-claude-code-mods`](../packages/experimental/claude-code-mods) | - | - | - | Loads mods that defineMod plugins add, raises their hook chains from harness extension points, and draws the band above the prompt over its Remote. |
 | `ctx.inspector` | `core` | `inspector` | - | - | - | Owns the Worker-hosted CDP target and the transport-independent Host and Client observation and Cordis-tree query API. |

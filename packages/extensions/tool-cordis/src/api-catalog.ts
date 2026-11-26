@@ -2294,25 +2294,6 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
         throws: ['RemoteError with `llm/model-discovery-rejected` when discovery refuses or fails.'],
       },
       {
-        signature: 'registerModelAdaptation( settingsNs: string, adapt: (request: LlmModelAdaptationRequest) => Promise<readonly LlmModelAdaptation[]>, ): () => void',
-        description: 'Offer to advise model-adaptation profile fields on behalf of the settings namespace this plugin owns. The namespace is the key for the same reason discovery uses it: a configuration surface holds it from the directory, and a provider being added has no route to name yet. Disposed with the fiber.',
-        parameters: [{ name: 'settingsNs', description: 'the namespace whose profiles this adaptation serves.' }, { name: 'adapt', description: 'computes the missing profile fields for one draft.' }],
-        returns: 'the disposer that withdraws the offer.',
-      },
-      {
-        signature: 'async adaptModels( settingsNs: string, request: LlmModelAdaptationRequest, ): Promise<LlmModelAdaptation[]>',
-        description: 'Advise the profile fields a provider draft is missing to serve its models with their families\' protocol parameters and reasoning levels. Like discovery, this reads and writes nothing stored: the request carries the draft, and the reply is advice a surface may adopt. Each model is advised at most once, in request order.',
-        parameters: [{ name: 'settingsNs', description: 'namespace whose registered adaptation serves this draft.' }, { name: 'request', description: 'the route facts and drafted rows to advise.' }],
-        returns: 'one advice entry per model that has something to declare; a model already complete yields no entry.',
-      },
-      {
-        signature: '@Remote(\'adaptModels\') async remoteAdaptModels( settingsNs: string, request: LlmModelAdaptationRequest, ): Promise<LlmModelAdaptation[]>',
-        description: 'Remote adapter for one draft model-adaptation request.',
-        parameters: [{ name: 'settingsNs', description: 'namespace whose registered adaptation serves this draft.' }, { name: 'request', description: 'the route facts and drafted rows to advise.' }],
-        returns: 'advice entries in request order.',
-        throws: ['RemoteError with `llm/model-adaptation-rejected` when adaptation refuses or fails.'],
-      },
-      {
         signature: 'providerRetryPolicy(provider: string): ResolvedRetryPolicy',
         description: 'Resolve the retry policy captured when one provider route was registered.',
         parameters: [{ name: 'provider', description: 'registered provider route to inspect.' }],
@@ -2457,10 +2438,22 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
     description: 'Host-wide memory service. Every operation names the owner or view it acts on, and records of other owners and other workspaces are invisible to it. Writes are serialized by the storage domain and durable before they resolve.',
     methods: [
       {
+        signature: 'registerNamespaceResolver(resolver: MemoryNamespaceResolver): () => void',
+        description: 'Register a Session namespace resolver. The first resolver that answers defines the Session\'s isolated memory identity; a resolver that returns `undefined` leaves the question to the next registration.',
+        parameters: [{ name: 'resolver', description: 'namespace decision for one Session subject.' }],
+        returns: 'exact disposer that removes this registration.',
+      },
+      {
         signature: 'async accessOf(session: Session): Promise<MemoryAccess>',
         description: 'Resolve which records a Session can use now.',
         parameters: [{ name: 'session', description: 'Session whose original project directory scopes workspace records.' }],
         returns: 'the current owner\'s view, `sign-in-required` after a confirmed sign-out, or `account-loading` before the gateway has verified who is signed in.',
+      },
+      {
+        signature: 'async accessOfHeader(header: SessionHeader): Promise<MemoryAccess>',
+        description: 'Resolve the view of a closed Session from its persisted header, without waking it. Namespace resolvers see the same header facts a live access does.',
+        parameters: [{ name: 'header', description: 'persisted creation header of the addressed Session.' }],
+        returns: 'the current owner\'s view, or the account state that blocks it.',
       },
       {
         signature: 'accessProfile(): MemoryAccess',
@@ -2489,7 +2482,7 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
       },
       {
         signature: 'async recall(request: RecallRequest): Promise<readonly MemoryRecord[]>',
-        description: 'Rank the view\'s active records against free text. A mounted embedding provider blends vector similarity into the lexical score for the strongest candidates; without one, or when the provider fails, ranking stays lexical.',
+        description: 'Rank the view\'s active records against free text. A mounted embedding provider blends vector similarity into the lexical score for the strongest candidates; without one, or when the provider fails, ranking stays lexical. Returned records count as used, which raises their value score.',
         parameters: [{ name: 'request', description: 'view, query text, optional alternative wordings, kind filter, and cancellation.' }],
         returns: 'at most `maxRecallResults` records, best match first.',
       },
@@ -2499,6 +2492,30 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
         parameters: [{ name: 'view', description: 'owner and optional workspace that bound the walk.' }, { name: 'id', description: 'starting record.' }, { name: 'depth', description: 'hops to follow, from 1 to {@link MAX_RELATION_DEPTH}; defaults to one.' }],
         returns: 'reached records in discovery order, at most `maxRecallResults`.',
         throws: ['TypeError when `depth` is not an integer in range.'],
+      },
+      {
+        signature: 'rankCandidates(view: MemoryView, limit: number): readonly MemoryRecord[]',
+        description: 'Rank the view\'s candidates by descending value, newest first on a tie, so a card can offer the most valuable pending statement first.',
+        parameters: [{ name: 'view', description: 'owner and optional workspace.' }, { name: 'limit', description: 'most records to return; a non-positive or non-integer value returns none.' }],
+        returns: 'at most `limit` candidates, best first.',
+      },
+      {
+        signature: 'override valueOf(view: MemoryView, id: MemoryIdType): number | undefined',
+        description: 'Read the value of one record the view sees. The overload also overrides `Object.prototype.valueOf` with no arguments, so a caller that coerces the service to a string still gets `toString` instead of this score lookup.',
+        parameters: [{ name: 'view', description: 'owner and optional workspace.' }, { name: 'id', description: 'current record version.' }],
+        returns: 'the score from 0 to 100, or `undefined` when the view sees no current record with that id.',
+      },
+      {
+        signature: 'override valueOf(): this',
+        description: 'Implicit conversion of the service itself.',
+        parameters: [],
+        returns: 'this service, leaving `toString` in charge of the coercion.',
+      },
+      {
+        signature: 'episodeValueOf(view: MemoryView, id: EpisodeIdType): number | undefined',
+        description: 'Read the value of one episode the view sees.',
+        parameters: [{ name: 'view', description: 'owner and optional project.' }, { name: 'id', description: 'stored episode.' }],
+        returns: 'the score from 0 to 100, or `undefined` when the episode is outside the view.',
       },
       {
         signature: 'duplicates(query: DuplicateQuery): readonly DuplicateMatch[]',
@@ -2562,6 +2579,12 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
         returns: 'the records created or reused, with the episodes each covers.',
       },
       {
+        signature: 'async markEpisodesPromoted(view: MemoryView, episodeIds: readonly string[], recordId: MemoryIdType): Promise<number>',
+        description: 'Mark episodes as consolidated into one record so later consolidation passes skip them. Only episodes the view owns and that belong to its project are marked; unknown or foreign ids are skipped, and an episode already marked with the same record is left untouched.',
+        parameters: [{ name: 'view', description: 'owner and project whose episodes may be marked.' }, { name: 'episodeIds', description: 'episode identities the caller consolidated.' }, { name: 'recordId', description: 'record the episodes consolidated into.' }],
+        returns: 'how many episodes this call newly marked.',
+      },
+      {
         signature: 'episode(view: MemoryView, id: EpisodeIdType): EpisodeRecord | undefined',
         description: 'Read one episode the view can see.',
         parameters: [{ name: 'view', description: 'owner and optional project.' }, { name: 'id', description: 'episode identity.' }],
@@ -2575,7 +2598,7 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
       },
       {
         signature: 'async searchEpisodes(request: EpisodeSearchRequest): Promise<readonly EpisodeRecord[]>',
-        description: 'Search the view\'s episodes by lexical text and, when a provider is mounted, vector similarity. The same pool and fallback rules as record search apply. `excludeSession` keeps the caller\'s own work out of the result, and `minScore` drops weak single-word matches from recency-ordered pools.',
+        description: 'Search the view\'s episodes by lexical text and, when a provider is mounted, vector similarity. The same pool and fallback rules as record search apply. `excludeSession` keeps the caller\'s own work out of the result, and `minScore` drops weak single-word matches from recency-ordered pools. Returned episodes count as used, which raises their value score.',
         parameters: [{ name: 'request', description: 'view, text, optional kinds, time bounds, session exclusion, match floor, limit, and cancellation.' }],
         returns: 'at most `limit` episodes, best match first.',
       },
@@ -2623,9 +2646,9 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
         returns: 'whether a run should start.',
       },
       {
-        signature: 'async run(session: Session, view: MemoryView): Promise<DreamOutcome>',
-        description: 'Run one dream consolidation cycle.',
-        parameters: [{ name: 'session', description: 'session that triggered this run (for logging).' }, { name: 'view', description: 'memory view to consolidate.' }],
+        signature: 'async run(session: Session, view: MemoryView, signal?: AbortSignal): Promise<DreamOutcome>',
+        description: 'Run one dream consolidation cycle. Manual runs may start at any time; an idle run passes the signal that a turn start aborts.',
+        parameters: [{ name: 'session', description: 'session that triggered this run (for logging).' }, { name: 'view', description: 'memory view to consolidate.' }, { name: 'signal', description: 'cancellation of the in-flight model call.' }],
         returns: 'the run outcome.',
       },
     ],
@@ -3329,6 +3352,20 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
         throws: ['RemoteError `robot/not-found` for an unknown robot, or `robot/conflict` while the robot cannot accept a run, including when its declared dependencies were never installed.'],
       },
       {
+        signature: '@Remote(\'prepareConversation\') async prepareConversation(request: RobotConversationRequest): Promise<RobotConversationPrepared>',
+        description: 'Prepare the composition a robot\'s conversations run, without creating one. The page calls this when a robot is selected, so a cold conversation\'s next message already has its hidden preset registered.',
+        parameters: [{ name: 'request', description: 'robot whose conversation composition to prepare.' }],
+        returns: 'the hidden preset every conversation of the robot mounts.',
+        throws: ['RemoteError `robot/not-found` for an unknown robot, `robot/conflict` while the robot is not installed or its declared dependencies, model, or permission preset are unavailable.'],
+      },
+      {
+        signature: '@Remote(\'openConversation\') async openConversation(request: RobotConversationRequest): Promise<RobotConversationOpened>',
+        description: 'Open one new conversation Session for a robot. The Session runs the robot\'s hidden preset, so every later message in it composes the robot\'s mission, tools, skills, and permission preset.',
+        parameters: [{ name: 'request', description: 'robot whose conversation to open.' }],
+        returns: 'the created Session.',
+        throws: ['RemoteError `robot/not-found` for an unknown robot, or `robot/conflict` when composition or creation fails.'],
+      },
+      {
         signature: '@Remote(\'cancel\') async cancel(request: RobotCancelRequest): Promise<void>',
         description: 'Cancel a run cooperatively.',
         parameters: [{ name: 'request', description: 'run to cancel.' }],
@@ -3360,6 +3397,27 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
         description: 'Stream whole registry frames: one on open, then one after each registry change. The stream has no natural end; the carrier closes it.',
         parameters: [{ name: 'signal', description: 'cancellation owned by the Remote stream carrier.' }],
         returns: 'the snapshot frames.',
+      },
+    ],
+  },
+  {
+    key: 'robotConversations',
+    summary: 'Abstract conversation seam: prepare the robot\'s Agent composition and open a new conversation Session.',
+    description: 'Abstract conversation seam: prepare the robot\'s Agent composition and open a new conversation Session. An executor provider implements it; the Remote controller delegates, so no API layer composes Agents or writes robot records.\n\nImplementations must honor these semantics:\n\n- prepare validates every declared dependency and the selected model route before it reports success; a rejection leaves no Session behind.\n- open creates one ordinary Session bound to the robot\'s hidden preset, records the conversation link, and applies the specification\'s permission preset before it returns.\n- a provider without the composition services reports the missing capability instead of silently opening a Session that cannot run as the robot.',
+    methods: [
+      {
+        signature: 'abstract prepare(robot: RobotId): Promise<RobotConversationPreparation>',
+        description: 'Resolve and validate the composition a robot\'s conversations run.',
+        parameters: [{ name: 'robot', description: 'robot identity.' }],
+        returns: 'the preset every conversation of this robot mounts.',
+        throws: ['when the deployment lacks a preset registry, a declared dependency, or the selected model or permission preset.'],
+      },
+      {
+        signature: 'abstract open(robot: RobotId): Promise<RobotConversationOpened>',
+        description: 'Open one new conversation Session for a robot.',
+        parameters: [{ name: 'robot', description: 'robot identity.' }],
+        returns: 'the created Session.',
+        throws: ['when preparation fails or the Session cannot be created.'],
       },
     ],
   },
@@ -7965,7 +8023,7 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   },
   {
     name: 'DreamOpResult',
-    declaration: 'export interface DreamOpResult {\n    readonly op: DreamPlanOp;\n    readonly status: \'applied\' | \'rejected\' | \'failed\';\n    readonly detail?: string | undefined;\n}',
+    declaration: 'export interface DreamOpResult {\n    readonly op: DreamPlanOp;\n    readonly status: \'applied\' | \'reported\' | \'rejected\' | \'failed\';\n    readonly detail?: string | undefined;\n}',
   },
   {
     name: 'DreamOutcome',
@@ -8820,18 +8878,6 @@ export const TYPE_API: readonly TypeApiEntry[] = [
     declaration: 'export interface LlmImageRequestPricing {\n    priceImages(images: readonly ImageBlock[]): readonly LlmImageRequestPrice[];\n}',
   },
   {
-    name: 'LlmModelAdaptation',
-    declaration: 'export interface LlmModelAdaptation {\n    id: string;\n    input?: readonly ModelModality[];\n    reasoningEfforts?: Readonly<Record<string, string | null>>;\n    compat?: Readonly<Record<string, JsonValue>>;\n}',
-  },
-  {
-    name: 'LlmModelAdaptationRequest',
-    declaration: 'export interface LlmModelAdaptationRequest {\n    provider?: string;\n    api?: string;\n    defaultInput?: readonly ModelModality[];\n    compat?: Readonly<Record<string, JsonValue>>;\n    models: readonly LlmModelAdaptationTarget[];\n}',
-  },
-  {
-    name: 'LlmModelAdaptationTarget',
-    declaration: 'export interface LlmModelAdaptationTarget {\n    id: string;\n    input?: readonly ModelModality[];\n    reasoningEfforts?: false | Readonly<Record<string, string | null>>;\n    compat?: Readonly<Record<string, JsonValue>>;\n}',
-  },
-  {
     name: 'LlmModelBadge',
     declaration: 'export interface LlmModelBadge {\n    text: LocalizedText;\n    tone: LlmModelBadgeTone;\n}',
   },
@@ -8881,7 +8927,7 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   },
   {
     name: 'LlmRuntime',
-    declaration: 'export class LlmRuntime extends TypertRemoteService {\n    constructor(ctx: Context);\n    registerAdapter(providers: string[], adapter: LlmAdapter): AdapterRegistrationHandle;\n    @Remote\n    listProviders(): LlmProviderInfo[];\n    registerConfigurableProviders(entries: readonly LlmConfigurableProvider[]): DirectoryRegistrationHandle;\n    @Remote\n    listConfigurableProviders(): LlmConfigurableProvider[];\n    registerModelDiscovery(settingsNs: string, discover: (request: LlmModelDiscoveryRequest, signal?: AbortSignal) => Promise<readonly LlmDiscoveredModel[]>): () => void;\n    async discoverModels(settingsNs: string, request: LlmModelDiscoveryRequest, signal?: AbortSignal): Promise<LlmDiscoveredModel[]>;\n    @Remote(\'discoverModels\')\n    async remoteDiscoverModels(settingsNs: string, request: LlmModelDiscoveryRequest, signal: AbortSignal): Promise<LlmDiscoveredModel[]>;\n    registerModelAdaptation(settingsNs: string, adapt: (request: LlmModelAdaptationRequest) => Promise<readonly LlmModelAdaptation[]>): () => void;\n    async adaptModels(settingsNs: string, request: LlmModelAdaptationRequest): Promise<LlmModelAdaptation[]>;\n    @Remote(\'adaptModels\')\n    async remoteAdaptModels(settingsNs: string, request: LlmModelAdaptationRequest): Promise<LlmModelAdaptation[]>;\n    providerRetryPolicy(provider: string): ResolvedRetryPolicy;\n    imageRequestPricing(provider: string, model: string): LlmImageRequestPricing | undefined;\n    imageRequestTarget(provider: string, model: string, ima /* …truncated — full shape in source */',
+    declaration: 'export class LlmRuntime extends TypertRemoteService {\n    constructor(ctx: Context);\n    registerAdapter(providers: string[], adapter: LlmAdapter): AdapterRegistrationHandle;\n    @Remote\n    listProviders(): LlmProviderInfo[];\n    registerConfigurableProviders(entries: readonly LlmConfigurableProvider[]): DirectoryRegistrationHandle;\n    @Remote\n    listConfigurableProviders(): LlmConfigurableProvider[];\n    registerModelDiscovery(settingsNs: string, discover: (request: LlmModelDiscoveryRequest, signal?: AbortSignal) => Promise<readonly LlmDiscoveredModel[]>): () => void;\n    async discoverModels(settingsNs: string, request: LlmModelDiscoveryRequest, signal?: AbortSignal): Promise<LlmDiscoveredModel[]>;\n    @Remote(\'discoverModels\')\n    async remoteDiscoverModels(settingsNs: string, request: LlmModelDiscoveryRequest, signal: AbortSignal): Promise<LlmDiscoveredModel[]>;\n    providerRetryPolicy(provider: string): ResolvedRetryPolicy;\n    imageRequestPricing(provider: string, model: string): LlmImageRequestPricing | undefined;\n    imageRequestTarget(provider: string, model: string, image: ImageAttachmentRef): ImageRequestTarget;\n    fileRequestText(ref: FileAttachmentRef): string;\n    async listModels(provider: string): Promise<LlmModelInfo[]>;\n    async resolveModelInfo(provider: string, model: string, signal?: AbortSignal): Promise<LlmResolvedModelInfo>;\n    async resolveCallConfig(config: LlmCallConfig, signal?: AbortSignal): Promise<LlmCallConfig>;\n    async prepareCall(conf /* …truncated — full shape in source */',
   },
   {
     name: 'LocalAtInput',
@@ -9100,6 +9146,18 @@ export const TYPE_API: readonly TypeApiEntry[] = [
     declaration: 'export type MemoryKind = \'preference\' | \'constraint\' | \'decision\' | \'fact\';',
   },
   {
+    name: 'MemoryNamespace',
+    declaration: 'export interface MemoryNamespace {\n    readonly namespace: string;\n    readonly includeProfile: boolean;\n}',
+  },
+  {
+    name: 'MemoryNamespaceResolver',
+    declaration: 'export type MemoryNamespaceResolver = (subject: MemoryNamespaceSubject) => MemoryNamespace | undefined;',
+  },
+  {
+    name: 'MemoryNamespaceSubject',
+    declaration: 'export interface MemoryNamespaceSubject {\n    readonly session?: Session;\n    readonly header: SessionHeader;\n}',
+  },
+  {
     name: 'MemoryOwner',
     declaration: 'export type MemoryOwner = Branded<\'MemoryOwner\'>;',
   },
@@ -9137,7 +9195,7 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   },
   {
     name: 'MemoryView',
-    declaration: 'export interface MemoryView {\n    readonly owner: MemoryOwner;\n    readonly workspace?: MemoryWorkspace;\n}',
+    declaration: 'export interface MemoryView {\n    readonly owner: MemoryOwner;\n    readonly workspace?: MemoryWorkspace;\n    readonly profile?: boolean;\n}',
   },
   {
     name: 'MemoryWorkspace',
@@ -9697,7 +9755,7 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   },
   {
     name: 'PresetDefinition',
-    declaration: 'export interface PresetDefinition {\n    readonly id: string;\n    readonly name?: string;\n    readonly description?: string;\n    readonly order?: number;\n    readonly plugins: readonly (Omit<EntryOptions, \'id\' | \'disabled\'> & {\n        id?: string;\n        disabled?: EntryOptions[\'disabled\'] | JsExpr;\n    })[];\n}',
+    declaration: 'export interface PresetDefinition {\n    readonly id: string;\n    readonly name?: string;\n    readonly description?: string;\n    readonly order?: number;\n    readonly hidden?: boolean;\n    readonly plugins: readonly (Omit<EntryOptions, \'id\' | \'disabled\'> & {\n        id?: string;\n        disabled?: EntryOptions[\'disabled\'] | JsExpr;\n    })[];\n}',
   },
   {
     name: 'PresetOption',
@@ -10165,11 +10223,23 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   },
   {
     name: 'RobotCapabilityCatalog',
-    declaration: 'export interface RobotCapabilityCatalog {\n    readonly skills: readonly RobotCapabilityOption[];\n    readonly plugins: readonly RobotCapabilityOption[];\n    readonly tools: readonly RobotCapabilityOption[];\n    readonly mcpServers: readonly RobotCapabilityOption[];\n    readonly workspaceRoots: readonly RobotCapabilityOption[];\n}',
+    declaration: 'export interface RobotCapabilityCatalog {\n    readonly skills: readonly RobotCapabilityOption[];\n    readonly plugins: readonly RobotCapabilityOption[];\n    readonly tools: readonly RobotCapabilityOption[];\n    readonly mcpServers: readonly RobotCapabilityOption[];\n    readonly workspaceRoots: readonly RobotCapabilityOption[];\n    readonly memoryAvailable: boolean;\n}',
   },
   {
     name: 'RobotCapabilityOption',
     declaration: 'export interface RobotCapabilityOption {\n    readonly value: string;\n    readonly label: string;\n    readonly description?: string;\n    readonly path?: string;\n}',
+  },
+  {
+    name: 'RobotConversationPreparation',
+    declaration: 'export interface RobotConversationPreparation {\n    readonly presetId: string;\n}',
+  },
+  {
+    name: 'RobotConversationPrepared',
+    declaration: 'export interface RobotConversationPrepared {\n    readonly presetId: string;\n}',
+  },
+  {
+    name: 'RobotConversationRequest',
+    declaration: 'export interface RobotConversationRequest {\n    readonly robotId: RobotId;\n}',
   },
   {
     name: 'RobotCorrectRequest',

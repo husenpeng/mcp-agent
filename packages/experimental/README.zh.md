@@ -62,6 +62,7 @@ kind: "package-group"
 | [`hooks-codex`](hooks-codex/README.zh.md) | Codex 钩子桥接 | — |
 | [`webhook`](webhook/README.zh.md) | 已认证投递分发与 Workspace Session 创建 | `ctx.webhookRuntime` |
 | [`webhook-github`](webhook-github/README.zh.md) | 带签名的 GitHub webhook 入口 | — |
+| [`wechat-ilink`](wechat-ilink/README.zh.md) | 微信 iLink 机器人通道：扫码绑定、消息轮询，每个被绑用户一个会话 | — |
 | [`session-title-all-prompts-llm`](session-title-all-prompts-llm/README.zh.md) | 根据所有人类提示生成会话标题 | — |
 | [`tool-terminal`](tool-terminal/README.zh.md) | 持久终端工具 | — |
 | [`tool-ralph`](tool-ralph/README.zh.md) | 有界重复委派任务 | — |
@@ -101,6 +102,7 @@ kind: "package-group"
 | [`experimental-robot-room-local`](experimental-robot-room-local/README.zh.md) | 持久化的 Robot Room provider，带有界唤醒调度与持久成员 Session | `ctx.rooms` |
 | [`experimental-robot-room-remote`](experimental-robot-room-remote/README.zh.md) | 在可选客户端装配中挂载生成的 room Remote 贡献 | — |
 | [`robot-runtime`](robot-runtime/README.zh.md) | 通过组合的 Agent 执行排队的机器人 run 并记录结果 | — |
+| [`robot-agent`](robot-agent/README.zh.md) | 为挂载机器人隐藏 preset 的每个 Agent 组装 mission prompt 以及工具与技能过滤 | — |
 | [`robot-triggers`](robot-triggers/README.zh.md) | 从 cron 调度与机器人事件主题启动机器人 run | — |
 | [`tool-worktree`](tool-worktree/README.zh.md) | 创建并进入工作树的可选 bundle 与模型工具 | `ctx.tools` |
 | [`webworker-packer`](webworker-packer/README.zh.md) | 构建浏览器 worker 预览所消费的 gzip 压缩虚拟文件系统（VFS）镜像 | 库与 CLI（命令行界面），不使用 ctx key |

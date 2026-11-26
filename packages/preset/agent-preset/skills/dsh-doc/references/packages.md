@@ -103,7 +103,7 @@ Every package below exports a Cordis plugin that a bundle patch can name in a Lo
 | `@tomato/client-ui-renderer` | no | Browser UI renderer: React slot bindings, ctx.uiRenderer, and the assembled application root |
 | `@tomato/client-ui-robot` | no | Tomato Rbot page: the robot roster in the sidebar, the guided creation flow, the robot specification editor, and a robot conversation surface separate from workspaces |
 | `@tomato/client-ui-robot-crew` | no | Tomato Rbot crew studio: a multi-agent workflow canvas, node inspector, loop-guard settings, and live flow ledger |
-| `@tomato/client-ui-robot-room` | no | Robot Room page: durable group chat, member configuration, monitor, approvals, and loop-guard recovery |
+| `@tomato/client-ui-robot-room` | no | Supervisor-led work-team group chat with independent agent members, Superagent tickets, execution details, and conversational configuration |
 | `@tomato/client-ui-schedule` | no | Host task management page and Session reminder catalog |
 | `@tomato/client-ui-secret-mask` | no | Web display masking for recognized credentials in sent user text |
 | `@tomato/client-ui-session` | no | Session Controller adapter for React and session-scoped slots |
@@ -266,6 +266,7 @@ Every package below exports a Cordis plugin that a bundle patch can name in a Lo
 | `@tomato/hooks-codex` | yes | Bridge plugin: run a Codex hooks.json hook config on the Tomato Harness interception seams |
 | `@tomato/memory-dream` | yes | Offline memory consolidation (dreaming): collect a session window, backfill missing summaries, integrate across sessions, and curate the injection layer over ctx.memory |
 | `@tomato/plugin-recommendations` | no | Official plugin suggestions with explicit user activation and persistent conversation decisions |
+| `@tomato/robot-agent` | yes | Agent-preset child plugin that composes a robot's mission prompt and tool and skill restrictions |
 | `@tomato/session-title-all-prompts-llm` | yes | All-user-messages LLM provider plugin for Tomato Harness session titles |
 | `@tomato/skill-badge` | no | Bundled tomato badge skill provider for Tomato Harness |
 | `@tomato/superagent-runtime` | yes | Runs a superagent team in one Host: takes bot or app requests, opens tickets, runs work, reviews it, and lets a person cancel or continue |
@@ -273,9 +274,10 @@ Every package below exports a Cordis plugin that a bundle patch can name in a Lo
 | `@tomato/tool-ralph` | yes | Model-facing fresh-agent Ralph loop over the workflow and subagent seams |
 | `@tomato/tool-session-query` | yes | Workspace-authorized model-facing session history search, trace, and event read tools |
 | `@tomato/tool-terminal` | yes | Six model-facing persistent PTY tools with owner isolation and generic background-job integration |
-| `@tomato/tool-work-team` | yes | Model-facing work_team_create tool that authors the robots a team needs and publishes them as one robot crew from a conversation |
+| `@tomato/tool-work-team` | yes | Model-facing work_team_create tool that creates and configures persistent supervisor-led agent group chats |
 | `@tomato/webhook` | no | Fire-and-forget webhook rule runtime that creates Workspace-backed Tomato Harness Sessions |
 | `@tomato/webhook-github` | yes | Signed GitHub HTTP webhook adapter for the Tomato Harness webhook runtime |
+| `@tomato/wechat-ilink` | yes | WeChat iLink bot channel that turns bound-account messages into Tomato Harness agent turns and sends the reply back |
 
 ## extensions
 

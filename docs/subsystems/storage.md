@@ -253,12 +253,29 @@ Host-wide memory service. Every operation names the owner or view it acts on, an
 
 ```ts cordis-catalog
 /**
+ * Register a Session namespace resolver. The first resolver that answers
+ * defines the Session's isolated memory identity; a resolver that returns
+ * `undefined` leaves the question to the next registration.
+ * @param resolver - namespace decision for one Session subject.
+ * @returns exact disposer that removes this registration.
+ */
+registerNamespaceResolver(resolver: MemoryNamespaceResolver): () => void
+
+/**
  * Resolve which records a Session can use now.
  * @param session - Session whose original project directory scopes workspace records.
  * @returns the current owner's view, `sign-in-required` after a confirmed sign-out, or `account-loading`
  *   before the gateway has verified who is signed in.
  */
 async accessOf(session: Session): Promise<MemoryAccess>
+
+/**
+ * Resolve the view of a closed Session from its persisted header, without
+ * waking it. Namespace resolvers see the same header facts a live access does.
+ * @param header - persisted creation header of the addressed Session.
+ * @returns the current owner's view, or the account state that blocks it.
+ */
+async accessOfHeader(header: SessionHeader): Promise<MemoryAccess>
 
 /**
  * Build the view a caller with no Session uses: the signed-in owner's profile
@@ -303,6 +320,7 @@ async refresh(): Promise<void>
  * Rank the view's active records against free text. A mounted embedding
  * provider blends vector similarity into the lexical score for the strongest
  * candidates; without one, or when the provider fails, ranking stays lexical.
+ * Returned records count as used, which raises their value score.
  * @param request - view, query text, optional alternative wordings, kind filter, and cancellation.
  * @returns at most `maxRecallResults` records, best match first.
  */
@@ -320,6 +338,39 @@ async recall(request: RecallRequest): Promise<readonly MemoryRecord[]>
  * @throws TypeError when `depth` is not an integer in range.
  */
 related(view: MemoryView, id: MemoryIdType, depth: number = 1): readonly RelatedMemory[]
+
+/**
+ * Rank the view's candidates by descending value, newest first on a tie, so a
+ * card can offer the most valuable pending statement first.
+ * @param view - owner and optional workspace.
+ * @param limit - most records to return; a non-positive or non-integer value returns none.
+ * @returns at most `limit` candidates, best first.
+ */
+rankCandidates(view: MemoryView, limit: number): readonly MemoryRecord[]
+
+/**
+ * Read the value of one record the view sees. The overload also overrides
+ * `Object.prototype.valueOf` with no arguments, so a caller that coerces the
+ * service to a string still gets `toString` instead of this score lookup.
+ * @param view - owner and optional workspace.
+ * @param id - current record version.
+ * @returns the score from 0 to 100, or `undefined` when the view sees no current record with that id.
+ */
+override valueOf(view: MemoryView, id: MemoryIdType): number | undefined
+
+/**
+ * Implicit conversion of the service itself.
+ * @returns this service, leaving `toString` in charge of the coercion.
+ */
+override valueOf(): this
+
+/**
+ * Read the value of one episode the view sees.
+ * @param view - owner and optional project.
+ * @param id - stored episode.
+ * @returns the score from 0 to 100, or `undefined` when the episode is outside the view.
+ */
+episodeValueOf(view: MemoryView, id: EpisodeIdType): number | undefined
 
 /**
  * Find active records of the same owner, scope, and kind whose value states
@@ -418,6 +469,18 @@ async rememberEpisode(request: RememberEpisodeRequest): Promise<EpisodeRecord>
 async promote(view: MemoryView): Promise<readonly PromotionOutcome[]>
 
 /**
+ * Mark episodes as consolidated into one record so later consolidation
+ * passes skip them. Only episodes the view owns and that belong to its
+ * project are marked; unknown or foreign ids are skipped, and an episode
+ * already marked with the same record is left untouched.
+ * @param view - owner and project whose episodes may be marked.
+ * @param episodeIds - episode identities the caller consolidated.
+ * @param recordId - record the episodes consolidated into.
+ * @returns how many episodes this call newly marked.
+ */
+async markEpisodesPromoted(view: MemoryView, episodeIds: readonly string[], recordId: MemoryIdType): Promise<number>
+
+/**
  * Read one episode the view can see.
  * @param view - owner and optional project.
  * @param id - episode identity.
@@ -437,6 +500,7 @@ listEpisodes(view: MemoryView): readonly EpisodeRecord[]
  * vector similarity. The same pool and fallback rules as record search apply.
  * `excludeSession` keeps the caller's own work out of the result, and
  * `minScore` drops weak single-word matches from recency-ordered pools.
+ * Returned episodes count as used, which raises their value score.
  * @param request - view, text, optional kinds, time bounds, session exclusion, match floor, limit, and cancellation.
  * @returns at most `limit` episodes, best match first.
  */
@@ -477,7 +541,7 @@ async forgetEpisode(view: MemoryView, id: EpisodeIdType): Promise<boolean>
 snapshot(view: MemoryView): readonly MemoryRecord[]
 ```
 
-Types: [PromotionOutcome](../../packages/experimental/memory/README.md) · [Session](session.md) · [SessionId](core.md)
+Types: [PromotionOutcome](../../packages/experimental/memory/README.md) · [Session](session.md) · [SessionHeader](persistence.md) · [SessionId](core.md)
 
 Source: [`packages/experimental/memory/src/index.ts`](../../packages/experimental/memory/src/index.ts)
 
@@ -501,12 +565,14 @@ getCursor(): DreamCursor
 isDue(view: MemoryView): boolean
 
 /**
- * Run one dream consolidation cycle.
+ * Run one dream consolidation cycle. Manual runs may start at any time; an
+ * idle run passes the signal that a turn start aborts.
  * @param session - session that triggered this run (for logging).
  * @param view - memory view to consolidate.
+ * @param signal - cancellation of the in-flight model call.
  * @returns the run outcome.
  */
-async run(session: Session, view: MemoryView): Promise<DreamOutcome>
+async run(session: Session, view: MemoryView, signal?: AbortSignal): Promise<DreamOutcome>
 ```
 
 Types: [Session](session.md)

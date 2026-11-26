@@ -325,6 +325,8 @@ flowchart LR
   svc_robots["ctx.robots<br/>Robot domain service"]
   pkg_experimental_robot_local["experimental-robot-local"]
   pkg_experimental_robot_triggers["experimental-robot-triggers"]
+  svc_robotConversations["ctx.robotConversations<br/>Robot conversation composition and Session opening"]
+  pkg_client_ui_robot["client-ui-robot"]
   svc_robotTemplates["ctx.robotTemplates<br/>Robot template registry"]
   pkg_experimental_robot_templates_marketing["experimental-robot-templates-marketing"]
   pkg_experimental_claude_code_mods["experimental-claude-code-mods"]
@@ -436,6 +438,7 @@ flowchart LR
   pkg_experimental_muse_insights --> svc_museInsights
   pkg_experimental_phone_use_macos --> svc_phoneDeviceRemote
   pkg_experimental_ptc_runtime_python --> svc_ptcRuntime
+  pkg_experimental_robot --> svc_robotConversations
   pkg_experimental_robot --> svc_robotTemplates
   pkg_experimental_robot --> svc_robots
   pkg_experimental_robot_crew --> svc_crews
@@ -443,6 +446,7 @@ flowchart LR
   pkg_experimental_robot_local --> svc_robots
   pkg_experimental_robot_room --> svc_rooms
   pkg_experimental_robot_room_local --> svc_rooms
+  pkg_experimental_robot_runtime --> svc_robotConversations
   pkg_experimental_speech_to_text --> svc_speechToText
   pkg_experimental_speech_to_text_sensevoice --> svc_speechToText
   pkg_experimental_superagent_runtime --> svc_superagent
@@ -636,6 +640,8 @@ flowchart LR
   svc_remoteAccess --> pkg_api_gateway
   svc_remoteAccess --> pkg_api_session_controller
   svc_remoteAccess --> pkg_api_workspace_controller
+  svc_robotConversations --> pkg_api_robot_controller
+  svc_robotConversations --> pkg_client_ui_robot
   svc_robotTemplates --> pkg_api_robot_controller
   svc_robotTemplates --> pkg_experimental_robot_templates_marketing
   svc_robots --> pkg_experimental_robot_runtime
@@ -858,6 +864,7 @@ flowchart LR
 | `ctx.superagent` | `service` | `experimental-superagent-runtime` | - | `experimental-superagent-local`, [`client-ui-superagent`](../packages/experimental/client-ui-superagent) | - | 运行基于 ticket 的团队周期并把 ticket 投射给客户端；本地提供方存储 ticket，浏览器界面负责渲染。 |
 | `ctx.agentTeams` | `core` | [`experimental-agent-team`](../packages/team/agent-team) | - | [`experimental-tool-agent-team`](../packages/team/tool-agent-team) | - | 负责隐式 Root roster、直接 peer inbox 投递、共享任务 DAG 与 continuable child 生命周期；tool-agent-team 提供模型控制工具。 |
 | `ctx.robots` | `core` | [`experimental-robot`](../packages/experimental/robot) | [`experimental-robot-local`](../packages/experimental/robot-local) | [`experimental-robot-runtime`](../packages/experimental/robot-runtime), [`experimental-robot-triggers`](../packages/experimental/robot-triggers) | - | 拥有有版本机器人规格、实例化与 run 控制；服务定义声明契约，已安装的提供者拥有执行、持久化与 A2A 传输。 |
+| `ctx.robotConversations` | `core` | [`experimental-robot`](../packages/experimental/robot) | [`experimental-robot-runtime`](../packages/experimental/robot-runtime) | [`api-robot-controller`](../packages/api/robot-controller), [`client-ui-robot`](../packages/client/ui-robot) | - | 解析并注册机器人隐藏 preset，创建绑定它的会话 Session；Remote 控制器与机器人页消费它，贡献 mission 与过滤的 preset 子插件位于 robot-agent。 |
 | `ctx.robotTemplates` | `core` | [`experimental-robot`](../packages/experimental/robot) | - | [`api-robot-controller`](../packages/api/robot-controller), [`experimental-robot-templates-marketing`](../packages/experimental/robot-templates-marketing) | - | 列出插件注册的可聘用机器人模板；聘用时通过机器人领域服务把模板复制为归用户所有的规格。 |
 | `ctx.claudeCodeMods` | `core` | [`experimental-claude-code-mods`](../packages/experimental/claude-code-mods) | - | - | - | 加载 defineMod 插件添加的模组，从 harness 扩展点触发其钩子链，并通过其 Remote 绘制提示框上方的横幅。 |
 | `ctx.inspector` | `core` | `inspector` | - | - | - | 负责 Worker 托管的 CDP target，以及独立于传输的 Host 和 Client observation 与 Cordis tree query API。 |

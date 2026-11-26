@@ -9,8 +9,8 @@
   en: 8ee041b7af9505f3
   zh: 02a768b7dbbc6425
 /tool-schema-catalog/tool-package-map:
-  en: f1032c8130816152
-  zh: 709fd00dd6f8bbd6
+  en: 6543abe5ca38c99a
+  zh: 58c9bae3c3c9d1bb
 /tool-schema-catalog/tomato-plugin-manager:
   en: c8e088f02e59c8b3
   zh: c8e088f02e59c8b3
@@ -260,9 +260,12 @@
 /tool-schema-catalog/tomato-tool-work-team:
   en: dfb2a9fd4bc947d0
   zh: dfb2a9fd4bc947d0
+/tool-schema-catalog/tomato-tool-work-team/work-team-agent-list:
+  en: 9343a9a31aac9a9e
+  zh: 82131ff980a12027
 /tool-schema-catalog/tomato-tool-work-team/work-team-create:
-  en: a73c0138976e86bb
-  zh: a73c0138976e86bb
+  en: 873d3a5c058d2967
+  zh: 5dad096044c73559
 /tool-schema-catalog/tomato-experimental-tool-memory:
   en: cf1f2ab6f0b5080c
   zh: cf1f2ab6f0b5080c
