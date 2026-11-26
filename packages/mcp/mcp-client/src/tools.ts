@@ -22,6 +22,7 @@ import type { ContentBlock } from '@tomato/llm'
 import type { ToolDefinition, ToolExecution, ToolExecutionResult } from '@tomato/tools'
 import { assertSupportedJsonSchema } from '@tomato/tools'
 import type { JsonSchemaNode } from '@tomato/tools'
+import { isJsonValue } from '@tomato/util-values'
 import type { JsonValue } from '@tomato/util-values'
 import { describeError, McpLocalError } from './diagnostic.ts'
 
@@ -207,6 +208,51 @@ interface PreparedProjection {
   content: ContentBlock[]
 }
 
+/** A lossless-JSON object map, the only form a JSON Schema node takes. */
+type JsonObject = { [key: string]: JsonValue }
+
+/**
+ * Whether an external value is a lossless-JSON object map.
+ * @param value - candidate from the MCP protocol.
+ * @returns whether the value is a JSON object map.
+ */
+function isJsonObject(value: unknown): value is JsonObject {
+  return typeof value === 'object' && value !== null && !Array.isArray(value) && isJsonValue(value)
+}
+
+/**
+ * Fold draft-07 tuple `items` into `anyOf`.
+ *
+ * OpenAI-compatible providers reject the tuple form (`items` as an array) and
+ * fail the whole request with `malformed_json`, so one MCP server's schema
+ * disables every route that lists the tool. MCP is the harness's only external
+ * JSON Schema source; harness-declared tools stay inside the enforced subset,
+ * which already refuses tuple `items`. The folded schema keeps each tuple
+ * position's constraints as an alternative but drops the positional pairing,
+ * which the OpenAI dialect cannot express.
+ * @param value - one schema node from the MCP protocol.
+ * @returns the same node with tuple `items` replaced by the equivalent `anyOf`.
+ */
+function foldTupleItems(value: JsonObject): JsonObject {
+  return Object.fromEntries(Object.entries(value).map(([key, child]) => [
+    key,
+    key === 'items' && Array.isArray(child)
+      ? { anyOf: child.map(item => foldTupleValue(item)) }
+      : foldTupleValue(child),
+  ]))
+}
+
+/**
+ * Fold tuple `items` anywhere inside one schema value.
+ * @param value - one node of a lossless-JSON schema.
+ * @returns the node with tuple `items` replaced.
+ */
+function foldTupleValue(value: JsonValue): JsonValue {
+  if (Array.isArray(value)) return value.map(item => foldTupleValue(item))
+  if (value === null || typeof value !== 'object') return value
+  return foldTupleItems(value)
+}
+
 /** Keep a supported advertised schema; unsupported MCP vocabulary falls back to JsonValue. */
 function supportedOutputSchema(candidate: unknown): JsonSchemaNode | undefined {
   if (candidate === undefined) return undefined
@@ -257,7 +303,7 @@ export function createMcpToolDefinition(
   return {
     name,
     description,
-    parameters: inputSchema,
+    parameters: isJsonObject(inputSchema) ? foldTupleItems(inputSchema) : inputSchema,
     output: createOutput(rawName, supportedOutputSchema(options.outputSchema)),
     execute: createExecutor(ctx, options, projections),
     projectContent(exec: Readonly<ToolExecution>, result: Readonly<ToolExecutionResult>) {
