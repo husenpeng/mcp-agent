@@ -1,12 +1,6 @@
-/**
- * Robot Room page, browser half: registers the `room` panel, its dictionaries,
- * and the face over `ctx.roomRuns` and the Rbot roster.
- * @module @tomato/client-ui-robot-room/client
- */
-
+/** Browser entry for the supervisor-led work-team group chat. */
 import type { Context as ClientContext } from '@tomato/cordis'
-import { brandString } from '@tomato/branded'
-import type { SessionId } from '@tomato/session/types'
+import { createSnapshotStore } from '@tomato/client-store'
 import type { MainPanelId } from '@tomato/client-ui-layout/client'
 import type { RobotRunsSnapshot, RobotRunsSource } from '@tomato/api-robot-controller/client'
 import type {} from '@tomato/api-robot-controller/client'
@@ -14,26 +8,22 @@ import type {} from '@tomato/api-robot-room-controller/client'
 import type {} from '@tomato/client-locale/client'
 import type {} from '@tomato/client-ui-layout/client'
 import type {} from '@tomato/client-ui-renderer/client'
+import type {} from '@tomato/client-ui-conversation/client'
 import type {} from '@tomato/client-ui-workspace/client'
-import { NS, en, zh } from './locales.ts'
-import { RoomPage } from './RoomPage.tsx'
+import type { SessionId } from '@tomato/session'
+import { WorkTeamPage } from './WorkTeamPage.tsx'
+import { WorkTeamSessionAction } from './WorkTeamSessionAction.tsx'
 import { RoomPanelIcon } from './RoomPanelIcon.tsx'
-import type { RoomInjected, RoomRobotCatalogSnapshot, RoomRobotCatalogSource, RoomRobotOption } from './types.ts'
+import { WORK_TEAM_NS, workTeamEn, workTeamZh } from './work-team-locales.ts'
+import type { RoomRobotCatalogSnapshot, RoomRobotOption, WorkTeamInjected } from './types.ts'
 
-/** Robot Room page key in the main keyed slot and the sidebar panel list. */
-const PANEL_ID = 'room' as MainPanelId
+/** Existing sidebar destination replaced by the production work-team page. */
+export const PANEL_ID = 'collab' as MainPanelId
 
-/** Tomato Rbot panel key; the place where robots are created. */
-const ROBOTS_PANEL_ID = 'robots' as MainPanelId
-
-/** Required services: room state, Rbot roster, layout, slots, and copy. */
+/** Required client services. */
 export const inject = ['roomRuns', 'robotRuns', 'locale', 'layout', 'slots', 'uiWorkspace']
 
-/**
- * Project the Rbot roster onto the member picker's options.
- * @param snapshot - Rbot roster snapshot.
- * @returns selectable published revisions.
- */
+/** Project published robot revisions onto member choices. */
 function robotOptions(snapshot: RobotRunsSnapshot): readonly RoomRobotOption[] {
   return snapshot.specs.map(revision => ({
     spec: revision.ref.spec,
@@ -43,12 +33,12 @@ function robotOptions(snapshot: RobotRunsSnapshot): readonly RoomRobotOption[] {
   }))
 }
 
-/** Derived Rbot catalog with a stable snapshot identity. */
-class RobotCatalog implements RoomRobotCatalogSource {
+/** Identity-stable robot catalog for the group creator. */
+class RobotCatalog {
   private last: RobotRunsSnapshot | undefined
   private snapshot: RoomRobotCatalogSnapshot = { options: [] }
 
-  /** @param source - the Rbot roster observable. */
+  /** @param source - published robot registry. */
   constructor(private readonly source: RobotRunsSource) {}
 
   getSnapshot(): RoomRobotCatalogSnapshot {
@@ -60,21 +50,26 @@ class RobotCatalog implements RoomRobotCatalogSource {
     return this.snapshot
   }
 
-  subscribe(listener: () => void): () => void {
-    return this.source.subscribe(listener)
-  }
+  subscribe(listener: () => void): () => void { return this.source.subscribe(listener) }
 }
 
 /**
- * Register dictionaries, the room page, and its panel icon.
- * @param ctx - client root Context.
+ * Register the work-team main page and its existing sidebar destination.
+ * @param ctx - client root context.
  */
 export function apply(ctx: ClientContext): void {
-  const t = ctx.locale.bind(NS)
-  ctx.effect(() => ctx.locale.register(NS, { zh, en }), 'ui-robot-room: dictionaries')
+  const t = ctx.locale.bind(WORK_TEAM_NS)
+  ctx.effect(() => ctx.locale.register(WORK_TEAM_NS, { zh: workTeamZh, en: workTeamEn }), 'ui-work-team: dictionaries')
   const robots = new RobotCatalog(ctx.robotRuns.state)
-
-  const face: RoomInjected = {
+  const sessionOrigin = createSnapshotStore<string | undefined>(undefined)
+  const teamRoom = createSnapshotStore<string | undefined>(undefined)
+  const createWithConversation = (prompt: string): void => {
+    ctx.uiWorkspace.startSession(undefined, {
+      prompt,
+      whenDraftExists: 'replace',
+    })
+  }
+  const face: WorkTeamInjected = {
     hooks: { rooms: ctx.roomRuns.state, robots },
     actions: {
       publish: request => ctx.roomRuns.publish(request),
@@ -87,24 +82,47 @@ export function apply(ctx: ClientContext): void {
       endEpisode: request => ctx.roomRuns.endEpisode(request),
       approve: request => ctx.roomRuns.approve(request),
     },
-    openRobots: () => { ctx.layout.selectPanel(ROBOTS_PANEL_ID) },
-    openSession: (sessionId) => { ctx.uiWorkspace.openSession(brandString<SessionId>(sessionId)) },
+    openRobots: () => { createWithConversation(t('create.chatPrompt')) },
+    openSession: (sessionId, roomId) => {
+      sessionOrigin.set(sessionId)
+      if (roomId !== undefined) teamRoom.set(roomId)
+      ctx.uiWorkspace.openSession(sessionId as SessionId)
+    },
+    initialRoomId: () => teamRoom.getSnapshot(),
     pickDirectory: () => ctx.uiWorkspace.pickDirectory(),
     capabilities: request => ctx.robotRuns.capabilities(request),
+    createWithConversation,
   }
 
   ctx.slots.inject('main', () => ctx.slots.register({
     name: 'main',
     key: PANEL_ID,
-    locale: NS,
+    locale: WORK_TEAM_NS,
     inject: () => face,
-  }, RoomPage))
+  }, WorkTeamPage))
+
+  ctx.slots.inject('conversation.session.header.actions', () => ctx.slots.register({
+    name: 'conversation.session.header.actions',
+    id: 'work-team-return',
+    order: -30,
+    locale: WORK_TEAM_NS,
+    inject: () => ({
+      hooks: { sessionOrigin },
+      returnToTeam: () => {
+        sessionOrigin.set(undefined)
+        ctx.layout.selectPanel(PANEL_ID)
+      },
+    }),
+  }, WorkTeamSessionAction))
 
   ctx.slots.inject('sidebar.panellist', () => ctx.slots.register({
     name: 'sidebar.panellist',
     id: PANEL_ID,
-    order: 43,
-    locale: NS,
+    order: 44,
+    locale: WORK_TEAM_NS,
     label: () => t('nav'),
   }, RoomPanelIcon))
 }
+
+/** Client plugin registration for the supervisor-led work-team page. */
+export default { inject, apply }

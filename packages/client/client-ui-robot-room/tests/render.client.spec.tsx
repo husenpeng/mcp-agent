@@ -76,7 +76,7 @@ const face: RoomInjected = {
   pickDirectory: async () => null,
   capabilities: async () => ({
     ok: true,
-    value: { skills: [], plugins: [], tools: [], mcpServers: [], workspaceRoots: [] },
+    value: { skills: [], plugins: [], tools: [], mcpServers: [], workspaceRoots: [], memoryAvailable: false },
   }),
   openSession: () => {},
 }

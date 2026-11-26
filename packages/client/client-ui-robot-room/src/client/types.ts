@@ -81,12 +81,20 @@ export interface RoomInjected {
   readonly actions: RoomActions
   /** Open the Tomato Rbot panel. */
   openRobots(): void
-  /** Open one member's full Session in the workspace. */
-  openSession(sessionId: string): void
+  /** Open one member's full Session, optionally retaining its source Room. */
+  openSession(sessionId: string, roomId?: string): void
   /** Open the Host's own directory chooser; rejects when the deployment has none. */
   pickDirectory(): Promise<string | null>
   /** Read the deployment's live capability catalog for narrowing fields. */
   capabilities(request: RobotCapabilitiesRequest): Promise<RemoteResult<RobotCapabilityCatalog>>
+}
+
+/** Face injected into the production work-team page. */
+export interface WorkTeamInjected extends RoomInjected {
+  /** Restore the source Room when returning from a member Session. */
+  initialRoomId(): string | undefined
+  /** Open the workspace chat that creates or configures a persistent team. */
+  createWithConversation(prompt: string): void
 }
 
 /** One member id list helper. */

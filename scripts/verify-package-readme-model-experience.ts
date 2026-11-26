@@ -242,7 +242,7 @@ const SENTENCE_MODEL_EXPERIENCE: Readonly<Record<string, SentenceContract>> = {
   'packages/experimental/badge-skill-bundle': { kind: 'indirect', reason: 'The profile layer delegates model-visible behavior to its selected capability.' },
   'packages/experimental/session-titles-bundle': { kind: 'indirect', reason: 'The profile layer delegates model-visible behavior to its selected capability.' },
   'packages/experimental/robot-crew-bundle': { kind: 'indirect', reason: 'The profile layer mounts the crew capability, which owns the member brief, the ledger, and the loop guard.' },
-  'packages/experimental/work-team-bundle': { kind: 'indirect', reason: 'The profile layer mounts the crew capability and the work-team tool, which own the member brief, the ledger, and the creation schema.' },
+  'packages/experimental/work-team-bundle': { kind: 'indirect', reason: 'The profile layer mounts the room capability and work-team tool, which own member prompts, Ticket records, and the creation schema.' },
   'packages/bundle/base': { kind: 'indirect', reason: 'The bundle is a patch-list carrier; each inserted row\'s package owns its model-facing behavior.' },
   'packages/bundle/headless': { kind: 'none', reason: 'The one-shot runner submits the task as an ordinary user message; prompts and tools belong to the composed base and headless bundles.' },
   'packages/llm/llm': { kind: 'none', reason: 'The adapter registry forwards already-assembled requests unchanged.' },

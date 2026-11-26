@@ -178,7 +178,13 @@ export default class LocalRooms extends Rooms {
         createdAt: current?.createdAt ?? at,
         updatedAt: at,
       })
-      await this.rooms.put(roomId, roomRowOf(room, current?.nextSeq ?? 1, current?.episodeNumber ?? 0, current?.activeEpisode))
+      const row = current ?? roomRowOf(room, 1, 0)
+      if (current !== undefined) {
+        current.spec = spec
+        current.revision = room.revision
+        current.updatedAt = at
+      }
+      await this.rooms.put(roomId, row)
       await this.revisions.put(`${roomId}@${revision}`, { room: roomId, revision, spec, savedAt: at })
       this.guards.delete(roomId)
       this.ctx.emit('room/changed', roomId)
@@ -624,7 +630,8 @@ export default class LocalRooms extends Rooms {
   }
 
   /**
-   * Ask the room's reviewer member to accept a finished request.
+   * Ask the room's reviewer member, or its supervisor when no reviewer exists,
+   * to accept a finished request.
    * @param row - room row.
    * @param work - the ticket whose thread finished.
    * @param maxRounds - acceptance rounds the room allows.
@@ -641,8 +648,9 @@ export default class LocalRooms extends Rooms {
     const complete = tickets.every(entry => latestAssignment(entry.ticket)?.report?.state === 'ready')
     if (!complete) return { kind: 'skipped' }
     const reviewer = row.spec.members.find(candidate => candidate.role === 'reviewer' && candidate.enabled)
+      ?? row.spec.members.find(candidate => candidate.id === row.spec.routing.coordinator && candidate.enabled)
     if (reviewer === undefined) {
-      await this.appendSystem(row, 'the request is ready; acceptance waits for a reviewer member')
+      await this.appendSystem(row, 'the request is ready; acceptance waits for an enabled reviewer or supervisor')
       return { kind: 'waiting' }
     }
     const current = this.workStore.ticket(work.ticket.id)?.ticket ?? work.ticket

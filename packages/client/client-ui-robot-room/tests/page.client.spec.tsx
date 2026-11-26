@@ -116,6 +116,7 @@ const face: RoomInjected = {
       tools: [{ value: 'read', label: 'read' }],
       mcpServers: [{ value: 'github', label: 'github' }],
       workspaceRoots: [],
+      memoryAvailable: false,
     },
   }),
 }
@@ -212,6 +213,7 @@ describe('RoomPage data flow', () => {
             tools: [{ value: 'read', label: 'read' }],
             mcpServers: [{ value: 'github', label: 'github' }],
             workspaceRoots: [],
+            memoryAvailable: false,
           },
         })}
         t={((key: string) => key)}

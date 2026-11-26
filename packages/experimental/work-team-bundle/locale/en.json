@@ -1,6 +1,6 @@
 {
   "meta": {
-    "title": "Work Team",
-    "description": "Robot-based work teams: describe a team's roles in chat to create its robots, run them as a crew, and configure their model route and confinement."
+    "title": "Tomato Team",
+    "description": "Supervisor-led work-team group chats: create one independent agent per member through conversation, dispatch work as Tickets, and configure model routes and permissions."
   }
 }

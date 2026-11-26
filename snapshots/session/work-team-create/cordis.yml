@@ -1,0 +1,9 @@
+# Live-recording patch for the authored work-team tool scenario. Replay uses
+# cordis.snapshot.yml; authored scenarios are never recorded from the live API.
+- insert:
+    - id: robot-local
+      name: '@tomato/experimental-robot-local'
+    - id: robot-room-local
+      name: '@tomato/experimental-robot-room-local'
+    - id: tool-work-team
+      name: '@tomato/tool-work-team'

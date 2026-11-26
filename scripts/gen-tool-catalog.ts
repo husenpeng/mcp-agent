@@ -75,7 +75,7 @@ import * as ToolMemory from '@tomato/experimental-tool-memory'
 import * as ToolRobot from '@tomato/experimental-tool-robot'
 import * as ToolWorkTeam from '@tomato/tool-work-team'
 import type Robots from '@tomato/experimental-robot'
-import { type Crews } from '@tomato/experimental-robot-crew'
+import type { Rooms } from '@tomato/experimental-robot-room'
 import type MemoryService from '@tomato/experimental-memory'
 import CommandRuntime from '@tomato/commands'
 import * as ToolJobs from '@tomato/tool-jobs'
@@ -601,19 +601,19 @@ const TOOL_PACKAGES: ToolPackage[] = [
     pkg: '@tomato/tool-work-team',
     dir: 'tool-work-team',
     source: 'packages/experimental/tool-work-team/src/index.ts',
-    requires: ['ctx.tools', 'ctx.agents', 'ctx.crews', 'ctx.robots'],
+    requires: ['ctx.tools', 'ctx.agents', 'ctx.rooms', 'ctx.robots'],
     writes: [
-      'published crew and robot specifications through ctx.crews and ctx.robots', 'tool/call', 'tool/result',
+      'published room and robot specifications through ctx.rooms and ctx.robots', 'tool/call', 'tool/result',
     ],
     async mount(ctx) {
       await ctx.plugin(AgentRegistry)
       // Schema harvest never publishes anything, so the two registries are declaration-only stubs.
       ctx.provide('robots', {} as Robots)
-      ctx.provide('crews', {} as Crews)
+      ctx.provide('rooms', {} as Rooms)
       await ctx.plugin(ToolWorkTeam)
     },
     note:
-      'One tool that publishes a crew from a conversation. Member ids are lowercase slugs and edges stay acyclic; with no edges the members are chained in order. Robot display names stay unique among published specifications by a numeric suffix on collision. The work-team settings page edits the live team defaults the created robots start from.',
+      'Creates or configures a supervisor-led room from a conversation, reusing suitable published agents or publishing explicitly configured new agents. Workers wake on mentions, unaddressed human tasks go to the supervisor, and a missing reviewer falls back to the supervisor for acceptance. Results include actual capabilities and a post-creation review brief.',
   },
   {
     pkg: '@tomato/experimental-tool-memory',

@@ -1,0 +1,8 @@
+version: 1
+scenario: work-team-create
+profile: headless
+composition: work-team-create
+recording: authored
+header:
+  class: work-team-create
+  pin: true

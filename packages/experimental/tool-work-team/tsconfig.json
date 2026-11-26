@@ -8,13 +8,38 @@
     "src"
   ],
   "references": [
-    { "path": "../../../vendor/cordis" },
-    { "path": "../../../vendor/schemastery" },
-    { "path": "../../core/agent" },
-    { "path": "../../llm/llm" },
-    { "path": "../../core/session" },
-    { "path": "../../core/tools" },
-    { "path": "../experimental-robot-crew" },
-    { "path": "../robot" }
+    {
+      "path": "../../../vendor/cordis"
+    },
+    {
+      "path": "../../../vendor/schemastery"
+    },
+    {
+      "path": "../../core/agent"
+    },
+    {
+      "path": "../../llm/llm"
+    },
+    {
+      "path": "../../core/session"
+    },
+    {
+      "path": "../../core/tools"
+    },
+    {
+      "path": "../robot"
+    },
+    {
+      "path": "../robot-local"
+    },
+    {
+      "path": "../experimental-robot-room"
+    },
+    {
+      "path": "../experimental-robot-room-local"
+    },
+    {
+      "path": "../../boot/app-boot"
+    }
   ]
 }

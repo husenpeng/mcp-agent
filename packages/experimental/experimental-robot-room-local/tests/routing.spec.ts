@@ -42,7 +42,7 @@ async function contextOf(pool: MemoryMediaPool, delivered: string[], hang = fals
     followup: (message: { content: readonly { type: string; text?: string }[] }) => {
       const text = message.content.map(block => block.text ?? '').join('')
       delivered.push(text)
-      const answer = text.includes('## Self-review') ? 'REVIEW: pass' : 'the answer'
+      const answer = text.includes('## Self-review') || text.includes('## Acceptance') ? 'REVIEW: pass' : 'the answer'
       ctx.emit('session/event', agent.session as never, {
         type: 'assistant/message',
         data: { message: { content: [{ type: 'text', text: answer }] } },
@@ -110,6 +110,7 @@ describe('room routing', () => {
         await ctx.rooms.post({ room: room.id, text, author: { id: 'alice', name: 'Alice' } })
       }
       await vi.waitFor(() => { expect(delivered.some(text => text.includes('MODEL SUMMARY'))).toBe(true) })
+      console.log('DELIVERED', JSON.stringify(delivered, null, 2))
       expect(delivered.filter(text => !text.includes('## Self-review')).at(-1)).toContain('MODEL SUMMARY')
     } finally {
       await ctx.fiber.dispose()

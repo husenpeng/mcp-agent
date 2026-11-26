@@ -3773,6 +3773,9 @@ importers:
       '@tomato/client-store':
         specifier: workspace:*
         version: link:../store
+      '@tomato/client-ui-conversation':
+        specifier: workspace:*
+        version: link:../ui-conversation
       '@tomato/client-ui-layout':
         specifier: workspace:*
         version: link:../ui-layout

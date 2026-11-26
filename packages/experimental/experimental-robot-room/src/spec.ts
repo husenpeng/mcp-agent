@@ -215,7 +215,7 @@ export function validateRoomSpec(spec: RoomSpec): RoomSpecIssue[] {
     if (!Number.isInteger(member.budget.dailyTokens) || member.budget.dailyTokens < 10_000) issue(`${path}.budget.dailyTokens`, 'must be at least 10000')
     if (member.budget.turnInputTokens > 1_000_000) issue(`${path}.budget.turnInputTokens`, 'must be at most 1000000')
     if (member.budget.turnOutputTokens > 128_000) issue(`${path}.budget.turnOutputTokens`, 'must be at most 128000')
-    if (member.budget.dailyTokens > 50_000_000) issue(`${path}.budget.dailyTokens`, 'must be at most 50000000')
+    if (member.budget.dailyTokens > 500_000_000) issue(`${path}.budget.dailyTokens`, 'must be at most 500000000')
     if (member.model !== undefined && (member.model.provider.trim() === '' || member.model.model.trim() === '')) {
       issue(`${path}.model`, 'provider and model must be non-empty when set')
     }

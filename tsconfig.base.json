@@ -1420,6 +1420,9 @@
       "@tomato/api-robot-room-controller": [
         "./packages/api/api-robot-room-controller/src"
       ],
+      "@tomato/api-robot-room-controller/client": [
+        "./packages/api/api-robot-room-controller/src/client/index.ts"
+      ],
       "@tomato/app-boot": [
         "./packages/boot/app-boot/src"
       ],
@@ -1455,6 +1458,9 @@
       ],
       "@tomato/client-ui-robot-room": [
         "./packages/client/client-ui-robot-room/src"
+      ],
+      "@tomato/client-ui-robot-room/client": [
+        "./packages/client/client-ui-robot-room/src/client/index.ts"
       ],
       "@tomato/cmdline": [
         "./packages/boot/cmdline/src"
@@ -1521,6 +1527,9 @@
       ],
       "@tomato/experimental-robot-room-remote": [
         "./packages/experimental/experimental-robot-room-remote/src"
+      ],
+      "@tomato/experimental-robot-room-remote/client": [
+        "./packages/experimental/experimental-robot-room-remote/src/client/index.ts"
       ],
       "@tomato/experimental-tool-robot-crew": [
         "./packages/experimental/experimental-tool-robot-crew/src"

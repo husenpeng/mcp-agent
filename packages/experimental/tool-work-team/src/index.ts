@@ -1,422 +1,657 @@
 /**
- * Model-facing `work_team_create` tool: author the robots a team needs and
- * publish them as one robot crew from a conversation. Unlike
- * `robot_crew_create`, which only binds already-published Rbots, this tool
- * creates each member's Rbot (mission, model route, confinement) and then
- * publishes the crew that wires them together, so describing a team's roles in
- * chat produces a complete, runnable work team.
+ * `work_team_create` — create or configure a persistent supervisor-led room.
+ * Each published member owns one Rbot specification and one room Session;
+ * execution, A2A, tickets, and review stay with the Robot Room / Superagent
+ * runtime. No graph or fixed handoff configuration is accepted.
  * @module @tomato/tool-work-team
  */
-
 import type { Context, Volatile } from '@tomato/cordis'
-import z from '@tomato/schemastery'
-import type { Agent } from '@tomato/agent'
-import { emptyRobotSpec } from '@tomato/experimental-robot'
-import type { RobotSpec, SandboxLevel } from '@tomato/experimental-robot'
-import { CrewSpecValidationError, emptyCrewSpec } from '@tomato/experimental-robot-crew'
-import type { CrewEdge, CrewNode, CrewSpec } from '@tomato/experimental-robot-crew'
+import Schema from '@tomato/schemastery'
 import { HarnessError } from '@tomato/llm'
-import type { ContentBlock } from '@tomato/llm'
-import type { SessionEvent, SessionSeq } from '@tomato/session'
 import { defineTool } from '@tomato/tools'
-import type { GenericCallView, ToolRunContext } from '@tomato/tools'
+import type { ToolRunContext } from '@tomato/tools'
+import { emptyRobotSpec } from '@tomato/experimental-robot'
+import type { RobotModel, RobotSpec, RobotSpecRef, RobotSpecRevision } from '@tomato/experimental-robot'
+import type {} from '@tomato/experimental-robot-local'
+import type {} from '@tomato/experimental-robot-room-local'
+import { emptyRoomSpec } from '@tomato/experimental-robot-room'
+import type { RoomId, RoomMemberSpec } from '@tomato/experimental-robot-room'
 
 /** Plugin name registered with the Loader. */
 export const name = 'tool-work-team'
 
-/** Host services this plugin consumes. */
-export const inject = ['agents', 'crews', 'robots', 'tools']
+type PermissionPreset = 'readonly' | 'workspace-write' | 'unrestricted'
+type SandboxLevel = 'none' | 'workspace' | 'full'
 
-/** Default provider route new team robots run on. */
-const DEFAULT_PROVIDER = 'blueai'
-
-/** Default model new team robots run on. */
-const DEFAULT_MODEL = 'DeepSeek-V4.1-Flash-1017'
-
-/** Default permission preset new team robots run under. */
-const DEFAULT_PERMISSION_PRESET = 'workspace-write'
-
-/** Default confinement new team robots run under. */
-const DEFAULT_SANDBOX: SandboxLevel = 'workspace'
-
-/** Turns one member takes in a run when the call names none. */
-const DEFAULT_TURNS = 1
-
-/** Tokens one member may spend in a run when the call names none. */
-const DEFAULT_TOKENS = 60_000
-
-/** Smallest team the tool authors; published crews enforce their own node ceiling. */
-const MIN_MEMBERS = 2
-
-const CREATE_DESCRIPTION = 'Create a complete work team of Tomato Rbot agents from a description of its roles. '
-  + 'Use it when the user describes what a team must do and which roles it needs. '
-  + 'It creates one Rbot per member (mission, model route, and confinement) and publishes the crew that wires them together. '
-  + 'Ask for the team goal and the roles first if they are unclear; edges pass results forward and every member shares the mission.'
-
-/** Plain configuration a deployment or a settings form writes. */
-interface ConfigInput {
+/** Plain Loader input before settings become live volatile references. */
+export interface ConfigInput {
   defaultProvider?: string
   defaultModel?: string
-  permissionPreset?: string
+  permissionPreset?: PermissionPreset
   sandbox?: SandboxLevel
+  directory?: string
+  selfReview?: boolean
+  acceptance?: boolean
+  maxRounds?: number
 }
 
-/** Live-editable defaults applied to every robot this tool creates. */
+/** Live Loader references mirrored by the work-team settings plugins. */
 export interface Config {
-  /** Provider route new team robots use; live-editable in the work-team settings page. */
-  defaultProvider?: string | Volatile<string | undefined>
-  /** Model id new team robots use; live-editable in the work-team settings page. */
-  defaultModel?: string | Volatile<string | undefined>
-  /** Permission preset new team robots run under. */
-  permissionPreset?: string | Volatile<string | undefined>
-  /** Filesystem and command confinement new team robots run under. */
-  sandbox?: SandboxLevel | Volatile<SandboxLevel | undefined>
+  /** Provider route used by newly published agents. */
+  readonly defaultProvider?: string | Volatile<string | undefined>
+  /** Model id used by newly published agents. */
+  readonly defaultModel?: string | Volatile<string | undefined>
+  /** Permission preset applied to every new member. */
+  readonly permissionPreset?: PermissionPreset | Volatile<PermissionPreset | undefined>
+  /** Filesystem and command confinement applied to every new member. */
+  readonly sandbox?: SandboxLevel | Volatile<SandboxLevel | undefined>
+  /** Workspace directory for a newly created group. */
+  readonly directory?: string | Volatile<string | undefined>
+  /** Whether each member reviews its own delivery before reporting. */
+  readonly selfReview?: boolean | Volatile<boolean | undefined>
+  /** Whether the reviewer or supervisor accepts the completed request. */
+  readonly acceptance?: boolean | Volatile<boolean | undefined>
+  /** Maximum review rounds before the room asks the operator for help. */
+  readonly maxRounds?: number | Volatile<number | undefined>
 }
 
-/** Schemastery config; every field is live-editable without a remount. */
-export const Config: z<ConfigInput, Config> = z.object({
-  defaultProvider: z.string().default(DEFAULT_PROVIDER).volatile(),
-  defaultModel: z.string().default(DEFAULT_MODEL).volatile(),
-  permissionPreset: z.string().default(DEFAULT_PERMISSION_PRESET).volatile(),
-  sandbox: z.union([z.const('none'), z.const('workspace'), z.const('full')]).default(DEFAULT_SANDBOX).volatile(),
+interface Settings {
+  readonly defaultProvider: string
+  readonly defaultModel: string
+  readonly permissionPreset: PermissionPreset
+  readonly sandbox: SandboxLevel
+  readonly directory: string
+  readonly selfReview: boolean
+  readonly acceptance: boolean
+  readonly maxRounds: number
+}
+
+/** Model-facing defaults; every field can change without remounting the tool. */
+export const Config: Schema<ConfigInput, Config> = Schema.object({
+  defaultProvider: Schema.string().min(1).default('deepseek').volatile(),
+  defaultModel: Schema.string().min(1).default('deepseek-v4-flash').volatile(),
+  permissionPreset: Schema.union(['readonly', 'workspace-write', 'unrestricted']).default('workspace-write').volatile(),
+  sandbox: Schema.union(['none', 'workspace', 'full']).default('workspace').volatile(),
+  directory: Schema.string().min(1).default('.').volatile(),
+  selfReview: Schema.boolean().default(true).volatile(),
+  acceptance: Schema.boolean().default(true).volatile(),
+  maxRounds: Schema.number().step(1).min(1).max(5).default(3).volatile(),
 })
 
-/** Read one field the Loader publishes as a live reference or a caller passes plain. */
+const DEFAULT_SETTINGS: Settings = {
+  defaultProvider: 'deepseek',
+  defaultModel: 'deepseek-v4-flash',
+  permissionPreset: 'workspace-write',
+  sandbox: 'workspace',
+  directory: '.',
+  selfReview: true,
+  acceptance: true,
+  maxRounds: 3,
+}
+
+function current(value: PermissionPreset | Volatile<PermissionPreset | undefined> | undefined): PermissionPreset | undefined
 function current(value: SandboxLevel | Volatile<SandboxLevel | undefined> | undefined): SandboxLevel | undefined
 function current(value: string | Volatile<string | undefined> | undefined): string | undefined
-function current(value: string | Volatile<string | undefined> | undefined): string | undefined {
+function current(value: boolean | Volatile<boolean | undefined> | undefined): boolean | undefined
+function current(value: number | Volatile<number | undefined> | undefined): number | undefined
+function current(
+  value: string | boolean | number | Volatile<string | boolean | number | undefined> | undefined,
+): string | boolean | number | undefined {
   return value === undefined || typeof value !== 'object' ? value : value.get()
 }
 
-/** One member as the tool accepts it. */
-interface MemberInput {
+/** Required Host services. */
+export const inject = ['agents', 'rooms', 'robots', 'tools']
+
+interface AgentInputValue {
   readonly id: string
   readonly label: string
-  readonly role: string
   readonly instruction: string
-  readonly kind?: 'worker' | 'reviewer' | 'observer'
+  readonly description?: string
   readonly provider?: string
   readonly model?: string
-  /** Turns this member may take in one run; defaults to one. */
-  readonly maxTurns?: number
-  /** Tokens this member may spend in one run; defaults to the crew node default. */
-  readonly budgetTokens?: number
+  /** Bind an existing published revision instead of publishing a new one. */
+  readonly reuse?: boolean
+  /** Explicit tool allowlist; required for a new agent, empty means no extra tools. */
+  readonly tools?: readonly string[]
+  readonly plugins?: readonly string[]
+  readonly skills?: readonly string[]
+  readonly mcpServers?: readonly string[]
+  readonly permissionPreset?: PermissionPreset
+  readonly sandbox?: SandboxLevel
+  /** Exact execution root for this agent; required for a new agent. */
+  readonly directory?: string
 }
 
-/** One edge as the tool accepts it. */
-interface EdgeInput {
-  readonly from: string
-  readonly to: string
-  readonly kind?: 'handoff' | 'delegate' | 'review'
+interface MemberInputValue extends AgentInputValue {
+  readonly kind?: 'worker' | 'reviewer' | 'observer'
 }
 
-/** Arguments the tool accepts. */
-interface CreateArgs {
-  readonly name: string
-  readonly mission: string
+interface ToolInputValue {
+  readonly teamId?: string
+  readonly name?: string
+  readonly mission?: string
   readonly description?: string
-  readonly successCriteria?: readonly string[]
-  readonly members: readonly MemberInput[]
-  readonly edges?: readonly EdgeInput[]
+  readonly directory?: string
+  readonly supervisor?: AgentInputValue
+  readonly members?: readonly MemberInputValue[]
 }
 
-/** One robot this tool created for the team. */
-export interface CreatedRobot {
-  readonly robotId: string
+interface CapabilityValue {
+  readonly tools: string[]
+  readonly deniedTools: string[]
+  readonly plugins: string[]
+  readonly skills: string[]
+  readonly mcpServers: string[]
+  readonly permissionPreset: string
+  readonly sandbox: string
+  readonly workspaceRoots: string[]
+}
+
+interface AgentCatalogEntry {
+  readonly id: string
+  readonly label: string
+  readonly revision: number
+  readonly mission: string
+  readonly successCriteria: string[]
+  readonly capability: CapabilityValue
+}
+
+interface AgentCatalogValue {
+  readonly agents: AgentCatalogEntry[]
+  readonly summary: string
+}
+
+interface WorkTeamAgentValue extends AgentCatalogEntry {
+  readonly role: string
+  readonly source: 'existing' | 'created'
+}
+
+interface WorkTeamSaveValue {
+  readonly teamId: string
+  readonly revision: number
   readonly name: string
-  readonly spec: string
+  readonly memberCount: number
+  readonly agents: WorkTeamAgentValue[]
+  readonly audit: {
+    readonly status: 'structural-checks-passed'
+    readonly directory: string
+    readonly checks: string[]
+    readonly reviewInstruction: string
+  }
+  readonly summary: string
+}
+
+interface RosterMember {
+  readonly id: string
+  readonly name: string
+  readonly role: RoomMemberSpec['role']
+  readonly robot: string
   readonly revision: number
 }
 
-/** Canonical value of one successful team creation. */
-export interface WorkTeamCreateValue {
-  readonly specId: string
-  readonly revision: number
+interface PreparedMember {
+  readonly id: string
   readonly name: string
-  readonly nodeCount: number
-  readonly robots: CreatedRobot[]
+  readonly role: RoomMemberSpec['role']
+  readonly source: 'existing' | 'created'
+  readonly spec: RobotSpec
+  readonly previous?: RobotSpecRevision
 }
 
-const OUTPUT_SCHEMA = {
-  type: 'object',
-  additionalProperties: false,
-  properties: {
-    specId: { type: 'string', required: true },
-    revision: { type: 'integer', required: true },
-    name: { type: 'string', required: true },
-    nodeCount: { type: 'integer', required: true },
-    robots: {
-      type: 'array',
-      required: true,
-      items: {
-        type: 'object',
-        additionalProperties: false,
-        properties: {
-          robotId: { type: 'string', required: true },
-          name: { type: 'string', required: true },
-          spec: { type: 'string', required: true },
-          revision: { type: 'integer', required: true },
-        },
-      },
+interface PublishedMember {
+  readonly roster: RosterMember
+  readonly source: 'existing' | 'created'
+  readonly spec: RobotSpec
+}
+
+function modelOf(settings: Settings, agent: AgentInputValue): RobotModel {
+  return {
+    provider: agent.provider ?? settings.defaultProvider,
+    model: agent.model ?? settings.defaultModel,
+  }
+}
+
+function dependencyList(values: readonly string[] | undefined): string[] {
+  return [...new Set((values ?? []).map(value => value.trim()).filter(value => value !== ''))]
+}
+
+function capabilityOf(spec: RobotSpec): CapabilityValue {
+  return {
+    tools: [...spec.capability.tools.allow],
+    deniedTools: [...spec.capability.tools.deny],
+    plugins: [...spec.capability.plugins],
+    skills: [...spec.capability.skills],
+    mcpServers: [...spec.capability.mcpServers],
+    permissionPreset: spec.capability.permissionPreset,
+    sandbox: spec.capability.sandbox,
+    workspaceRoots: [...spec.capability.workspaceRoots],
+  }
+}
+
+function catalogEntry(revision: RobotSpecRevision): AgentCatalogEntry {
+  return {
+    id: revision.ref.spec,
+    label: revision.spec.name,
+    revision: revision.ref.revision,
+    mission: revision.spec.goal.mission,
+    successCriteria: [...revision.spec.goal.successCriteria],
+    capability: capabilityOf(revision.spec),
+  }
+}
+
+/** Resolve by stable specification id first, then require one unambiguous display-name match. */
+function resolveRevision(revisions: readonly RobotSpecRevision[], agent: AgentInputValue): RobotSpecRevision | undefined {
+  const byId = revisions.find(revision => revision.ref.spec === agent.id)
+  if (byId !== undefined) return byId
+  const matches = revisions.filter(revision => revision.spec.name === agent.label || revision.spec.name === agent.id)
+  if (matches.length > 1) throw new Error(`agent "${agent.label}" is ambiguous; pass its published specification id`)
+  return matches[0]
+}
+
+/** Capability fields are optional only for reuse; new agents may not inherit them silently. */
+function requireCompleteConfiguration(agent: AgentInputValue): void {
+  const fields = ['tools', 'plugins', 'skills', 'mcpServers', 'permissionPreset', 'sandbox', 'directory'] as const
+  const missing = fields.filter(field => agent[field] === undefined || (field === 'directory' && agent.directory?.trim() === ''))
+  if (missing.length > 0) throw new Error(`new agent "${agent.label}" requires explicit ${missing.join(', ')}`)
+}
+
+/** Build the Rbot specification persisted for one newly configured room member. */
+function robotSpecFor(agent: AgentInputValue, model: RobotModel, settings: Settings): RobotSpec {
+  const mission = agent.description ?? agent.instruction
+  return {
+    ...emptyRobotSpec({
+      name: agent.label,
+      ...agent.description === undefined ? {} : { description: agent.description },
+      mission,
+      successCriteria: [agent.instruction],
+    }),
+    goal: {
+      ...emptyRobotSpec().goal,
+      mission,
+      successCriteria: [agent.instruction],
+      model,
     },
-  },
-} as const
-
-/**
- * Render one successful creation for the model and the generic card fallback.
- * @param _args - validated arguments, unused by this rendering.
- * @param value - the published team.
- * @returns one text block naming the team and its new robots.
- */
-function renderValue(_args: unknown, value: WorkTeamCreateValue): ContentBlock[] {
-  const robots = value.robots.map(robot => robot.name).join(', ')
-  return [{
-    type: 'text',
-    text: `Created work team "${value.name}" with ${value.nodeCount} agents (specification ${value.specId}, revision ${value.revision}). New robots: ${robots}.`,
-  }]
+    capability: {
+      ...emptyRobotSpec().capability,
+      tools: { allow: dependencyList(agent.tools), deny: [] },
+      mcpServers: dependencyList(agent.mcpServers),
+      plugins: dependencyList(agent.plugins),
+      skills: dependencyList(agent.skills),
+      sandbox: agent.sandbox ?? settings.sandbox,
+      permissionPreset: agent.permissionPreset ?? settings.permissionPreset,
+      workspaceRoots: [agent.directory ?? settings.directory],
+    },
+    io: {
+      ...emptyRobotSpec().io,
+      acceptance: ['Report the real result, evidence, and blockers to the supervisor in the group.'],
+    },
+    a2a: { intents: ['request', 'delegate'], peers: [] },
+  }
 }
 
-/** Pure pending card naming the team being created. */
-function presentCall(args: { readonly name?: string }): GenericCallView {
-  return { card: 'generic', title: 'Create work team', kind: 'other', ...args.name === undefined ? {} : { rawInput: args.name } }
+function slug(value: string): string {
+  const normalized = value.toLowerCase().replace(/[^a-z0-9]+/gu, '-').replace(/^-|-$/gu, '')
+  return normalized === '' ? 'agent' : normalized.slice(0, 28)
 }
 
-/** The calling agent plus the immutable event cut and open-turn start seq used for authority checks. */
-interface TeamToolExecution {
-  readonly agent: Agent
-  readonly events: readonly SessionEvent[]
-  readonly openTurnStartSeq: SessionSeq
+function prepareMember(
+  revisions: readonly RobotSpecRevision[],
+  agent: AgentInputValue,
+  role: RoomMemberSpec['role'],
+  id: string,
+  settings: Settings,
+): PreparedMember {
+  const existing = resolveRevision(revisions, agent)
+  if (agent.reuse === true) {
+    if (existing === undefined) throw new Error(`no published agent matches "${agent.id}"; create it with complete configuration`)
+    if (existing.spec.goal.mission.trim() === '' || existing.spec.capability.workspaceRoots.length === 0) {
+      throw new Error(`existing agent "${agent.label}" lacks a mission or execution directory; publish a complete revision instead`)
+    }
+    return { id, name: agent.label, role, source: 'existing', spec: existing.spec, previous: existing }
+  }
+  requireCompleteConfiguration(agent)
+  return {
+    id, name: agent.label, role, source: 'created',
+    spec: robotSpecFor(agent, modelOf(settings, agent), settings),
+    ...existing === undefined ? {} : { previous: existing },
+  }
 }
 
-/** Throw one structured tool-policy failure. */
-function reject(message: string, code = 'WORK_TEAM_AUTHORITY_REQUIRED'): never {
-  throw new HarnessError(message, code)
+/** Validate the complete roster before any publication, then reuse or publish each exact revision. */
+async function publishRoster(
+  ctx: Context,
+  supervisor: AgentInputValue,
+  members: readonly MemberInputValue[],
+  settings: Settings,
+): Promise<readonly PublishedMember[]> {
+  const all = [supervisor, ...members]
+  if (all.some(agent => agent.id.trim() === '' || agent.label.trim() === '' || agent.instruction.trim() === '')) {
+    throw new Error('every agent requires a non-empty id, label, and instruction')
+  }
+  const ids = all.map(agent => agent.id)
+  if (new Set(ids).size !== ids.length) throw new Error('agent ids must be unique')
+  const revisions = await ctx.robots.specs()
+  const entries: { agent: AgentInputValue; role: RoomMemberSpec['role']; id: string }[] = [
+    { agent: supervisor, role: 'coordinator', id: 'supervisor' },
+  ]
+  const used = new Set(['supervisor'])
+  for (const [index, member] of members.entries()) {
+    const base = slug(member.id)
+    let id = base
+    let suffix = index + 1
+    while (used.has(id)) { id = `${base}-${String(suffix)}`; suffix += 1 }
+    used.add(id)
+    entries.push({ agent: member, role: member.kind ?? 'worker', id })
+  }
+  const prepared = entries.map(entry => prepareMember(revisions, entry.agent, entry.role, entry.id, settings))
+  const published: PublishedMember[] = []
+  for (const member of prepared) {
+    const revision = member.source === 'existing'
+      ? member.previous
+      : await ctx.robots.publish(member.spec, member.previous?.ref)
+    if (revision === undefined) throw new Error(`existing agent "${member.name}" has no readable revision`)
+    published.push({
+      roster: {
+        id: member.id, name: member.name, role: member.role,
+        robot: revision.ref.spec, revision: revision.ref.revision,
+      },
+      source: member.source,
+      spec: revision.spec,
+    })
+  }
+  return published
 }
 
-/**
- * Resolve and authenticate the calling agent and its driver boundary.
- * @param ctx - Context carrying the live agent registry.
- * @param exec - Tool execution metadata supplied by the registry.
- * @returns the authenticated agent, immutable event cut, and open-turn boundary.
- */
-function teamToolExecution(ctx: Context, exec: ToolRunContext): TeamToolExecution {
+function readSettings(config: Config): Settings {
+  return {
+    defaultProvider: current(config.defaultProvider) ?? DEFAULT_SETTINGS.defaultProvider,
+    defaultModel: current(config.defaultModel) ?? DEFAULT_SETTINGS.defaultModel,
+    permissionPreset: current(config.permissionPreset) ?? DEFAULT_SETTINGS.permissionPreset,
+    sandbox: current(config.sandbox) ?? DEFAULT_SETTINGS.sandbox,
+    directory: current(config.directory) ?? DEFAULT_SETTINGS.directory,
+    selfReview: current(config.selfReview) ?? DEFAULT_SETTINGS.selfReview,
+    acceptance: current(config.acceptance) ?? DEFAULT_SETTINGS.acceptance,
+    maxRounds: current(config.maxRounds) ?? DEFAULT_SETTINGS.maxRounds,
+  }
+}
+
+/** Require an authenticated top-level human turn before publishing persistent agents. */
+function requireDirectHuman(ctx: Context, exec: ToolRunContext): void {
   const agent = exec.agent
-  if (agent === undefined) return reject('work-team creation requires a calling agent', 'WORK_TEAM_AGENT_REQUIRED')
-  if (ctx.agents.get(agent.id) !== agent || agent.status !== 'running'
-    || ctx.agents.currentInitiator() !== agent) {
-    return reject('work-team creation requires the exact live calling agent inside its active driver', 'WORK_TEAM_DRIVER_REQUIRED')
+  if (agent === undefined) throw new HarnessError('work-team creation requires a calling agent', 'WORK_TEAM_AGENT_REQUIRED')
+  if (ctx.agents.get(agent.id) !== agent || agent.status !== 'running' || ctx.agents.currentInitiator() !== agent) {
+    throw new HarnessError('work-team creation requires the exact live calling agent', 'WORK_TEAM_DRIVER_REQUIRED')
+  }
+  const boundary = ctx.agents.turnBoundaryOf(agent.session)
+  if (boundary.openTurnStartSeq === null || !ctx.agents.roots().includes(agent)) {
+    throw new HarnessError('work-team creation requires an open top-level human turn', 'WORK_TEAM_AUTHORITY_REQUIRED')
   }
   // oxlint-disable-next-line typescript/no-deprecated -- Existing Session history read; migration deferred.
   const events = agent.session.snapshotEvents()
-  const boundary = ctx.agents.turnBoundaryOf(agent.session)
-  if (boundary.openTurnStartSeq === null) {
-    reject('work-team creation requires an open model turn', 'WORK_TEAM_DRIVER_REQUIRED')
+  for (let seq = boundary.openTurnStartSeq + 1; seq < events.length; seq += 1) {
+    const event = events[seq]
+    if (event?.type === 'user/message' && event.data.source.kind === 'user') return
   }
-  return { agent, events, openTurnStartSeq: boundary.openTurnStartSeq }
+  throw new HarnessError('work-team creation requires a direct human turn', 'WORK_TEAM_AUTHORITY_REQUIRED')
 }
 
-/**
- * Require a human request accepted by a runtime root agent in the open turn, so
- * no unattended or delegated turn can create a team on its own.
- * @param ctx - Context carrying the live agent graph.
- * @param execution - Authenticated current tool execution.
- */
-function requireDirectHuman(ctx: Context, execution: TeamToolExecution): void {
-  if (!ctx.agents.roots().includes(execution.agent)) {
-    reject('work-team creation requires a direct human turn on a top-level agent')
-  }
-  for (let seq = execution.openTurnStartSeq + 1; seq < execution.events.length; seq += 1) {
-    const event = execution.events[seq]
-    if (event !== undefined && event.type === 'user/message' && event.data.source.kind === 'user') return
-  }
-  reject('work-team creation requires a direct human turn on a top-level agent')
-}
+const REVIEW_INSTRUCTION = 'Structural checks passed. Compare every agent mission, responsibility, tool, plugin, skill, permission, sandbox, and workspace with the team mission. If anything is missing or unsuitable, call work_team_create again with teamId and the complete corrected roster before declaring the team ready.'
 
-/**
- * Choose a robot display name that no published specification already uses.
- * @param taken - names already published.
- * @param label - the member's preferred display name.
- * @returns the label, or the label with a numeric suffix when it is taken.
- */
-function uniqueRobotName(taken: ReadonlySet<string>, label: string): string {
-  if (!taken.has(label)) return label
-  for (let suffix = 2; ; suffix += 1) {
-    const candidate = `${label} (${suffix})`
-    if (!taken.has(candidate)) return candidate
-  }
-}
-
-/**
- * Build the robot specification for one member, applying the live team defaults.
- * @param member - the member the model described.
- * @param name - a display name unique among published robots.
- * @param defaults - the live team default route and confinement.
- * @returns a complete specification ready to publish.
- */
-function robotSpecFor(
-  member: MemberInput,
-  name: string,
-  defaults: { provider: string; model: string; permissionPreset: string; sandbox: SandboxLevel },
-): RobotSpec {
-  const base = emptyRobotSpec({
-    name,
-    description: member.role,
-    mission: member.role,
-    successCriteria: [member.instruction],
-  })
+function workTeamAgentValue(member: PublishedMember): WorkTeamAgentValue {
   return {
-    ...base,
-    goal: {
-      ...base.goal,
-      model: { provider: member.provider ?? defaults.provider, model: member.model ?? defaults.model },
-    },
-    capability: {
-      ...base.capability,
-      permissionPreset: defaults.permissionPreset,
-      sandbox: defaults.sandbox,
-    },
+    id: member.roster.robot,
+    label: member.roster.name,
+    revision: member.roster.revision,
+    role: member.roster.role,
+    source: member.source,
+    mission: member.spec.goal.mission,
+    successCriteria: [...member.spec.goal.successCriteria],
+    capability: capabilityOf(member.spec),
   }
 }
 
-/**
- * Default handoffs when the model names none: a straight chain in member order.
- * @param members - the team's members in execution order.
- * @returns one handoff edge between each consecutive pair.
- */
-function chainEdges(members: readonly MemberInput[]): CrewEdge[] {
-  const edges: CrewEdge[] = []
-  for (let index = 0; index + 1 < members.length; index += 1) {
-    const from = members[index]
-    const to = members[index + 1]
-    if (from === undefined || to === undefined) continue
-    edges.push({ from: from.id, to: to.id, kind: 'handoff', when: 'always' })
+async function readRoster(ctx: Context, members: readonly RoomMemberSpec[]): Promise<readonly PublishedMember[]> {
+  const result: PublishedMember[] = []
+  for (const member of members) {
+    const revision = await ctx.robots.revision({ spec: member.robot.spec as RobotSpecRef['spec'], revision: member.robot.revision })
+    if (revision === undefined) throw new Error(`room member "${member.id}" has no readable robot revision`)
+    result.push({
+      roster: {
+        id: member.id, name: member.displayName ?? member.id, role: member.role,
+        robot: member.robot.spec, revision: member.robot.revision,
+      },
+      source: 'existing',
+      spec: revision.spec,
+    })
   }
-  return edges
+  return result
 }
 
-/**
- * Report a provider rejection with each field path so the model can correct exactly those fields.
- * @param error - rejection thrown by `publish`.
- * @returns the structured tool failure.
- */
-function invalidSpecification(error: CrewSpecValidationError): HarnessError {
-  const detail = error.issues.map(issue => `${issue.path === '' ? 'spec' : issue.path}: ${issue.message}`).join('; ')
-  return new HarnessError(`Invalid work-team specification: ${detail}`, 'WORK_TEAM_SPEC_INVALID')
-}
+const STRING_LIST_SCHEMA = { type: 'array', items: { type: 'string' } } as const
+const AGENT_CAPABILITY_INPUT_PROPERTIES = {
+  tools: { ...STRING_LIST_SCHEMA, description: 'Complete tool allowlist; required for a new agent. Use [] only when no tools are needed.' },
+  plugins: { ...STRING_LIST_SCHEMA, description: 'Complete plugin dependency list; required for a new agent, [] when none.' },
+  skills: { ...STRING_LIST_SCHEMA, description: 'Complete skill list; required for a new agent, [] when none.' },
+  mcpServers: { ...STRING_LIST_SCHEMA, description: 'Complete MCP server list; required for a new agent, [] when none.' },
+  permissionPreset: {
+    type: 'string', enum: ['readonly', 'workspace-write', 'unrestricted'],
+    description: 'Explicit execution permission; required for a new agent.',
+  },
+  sandbox: {
+    type: 'string', enum: ['none', 'workspace', 'full'],
+    description: 'Explicit filesystem and command confinement; required for a new agent.',
+  },
+  directory: { type: 'string', description: 'Exact agent execution directory; required for a new agent.' },
+} as const
+
+const CAPABILITY_OUTPUT_SCHEMA = {
+  type: 'object',
+  additionalProperties: false,
+  properties: {
+    tools: { ...STRING_LIST_SCHEMA, required: true },
+    deniedTools: { ...STRING_LIST_SCHEMA, required: true },
+    plugins: { ...STRING_LIST_SCHEMA, required: true },
+    skills: { ...STRING_LIST_SCHEMA, required: true },
+    mcpServers: { ...STRING_LIST_SCHEMA, required: true },
+    permissionPreset: { type: 'string', required: true },
+    sandbox: { type: 'string', required: true },
+    workspaceRoots: { ...STRING_LIST_SCHEMA, required: true },
+  },
+} as const
+
+const AGENT_BASE_OUTPUT_PROPERTIES = {
+  id: { type: 'string', required: true },
+  label: { type: 'string', required: true },
+  revision: { type: 'integer', required: true },
+  mission: { type: 'string', required: true },
+  successCriteria: { ...STRING_LIST_SCHEMA, required: true },
+  capability: { ...CAPABILITY_OUTPUT_SCHEMA, required: true },
+} as const
 
 /**
- * Register `work_team_create` in the mounting scope.
- * @param ctx - Context that resolved the agents, crews, robots, and tools services.
- * @param config - live team defaults the settings page edits.
+ * Install the conversation tool.
+ * @param ctx - Host root context.
+ * @param config - live team defaults edited in the work-team settings page.
  */
-export function apply(ctx: Context, config: Config): void {
-  ctx.tools.register(defineTool({
-    name: 'work_team_create',
-    description: CREATE_DESCRIPTION,
-    parameters: {
-      name: { type: 'string', required: true, description: 'Display name, unique among crews.' },
-      mission: { type: 'string', required: true, description: 'One-sentence purpose every member keeps in view.' },
-      description: { type: 'string', description: 'One-line summary shown in the team list.' },
-      successCriteria: {
-        type: 'array',
-        items: { type: 'string' },
-        description: 'Observable conditions that mean the whole team succeeded.',
-      },
-      members: {
-        type: 'array',
-        required: true,
-        description: 'At least two roles; one new Rbot is created for each.',
-        items: {
+export function apply(ctx: Context, config: Config = {}): void {
+  ctx.effect(() => {
+    const disposeCatalog = ctx.tools.register(defineTool({
+      name: 'work_team_agent_list',
+      description: 'List published agents with their exact revision, mission, success criteria, tools, plugins, skills, MCP servers, permissions, sandbox, and workspace roots. Call this before designing a work team and reuse suitable agents by setting reuse=true in work_team_create.',
+      parameters: {},
+      output: {
+        schema: {
           type: 'object',
           additionalProperties: false,
           properties: {
-            id: { type: 'string', required: true, description: 'Lowercase slug such as research; also the A2A address.' },
-            label: { type: 'string', required: true, description: 'Short display name; also the new Rbot name.' },
-            role: { type: 'string', required: true, description: 'One sentence naming the part this member plays; becomes the Rbot mission.' },
-            instruction: { type: 'string', required: true, description: 'Outcome this member must produce, stated observably.' },
-            kind: { type: 'string', enum: ['worker', 'reviewer', 'observer'], description: 'Reviewer checks outputs; observer reads only.' },
-            provider: { type: 'string', description: 'Override the team default provider route for this member.' },
-            model: { type: 'string', description: 'Override the team default model for this member.' },
-            maxTurns: { type: 'integer', description: 'Turns this member may take in one run, 1 to 8; defaults to one.' },
-            budgetTokens: { type: 'integer', description: 'Tokens this member may spend in one run; omitted uses the crew node default.' },
+            agents: {
+              type: 'array', required: true,
+              items: { type: 'object', additionalProperties: false, properties: AGENT_BASE_OUTPUT_PROPERTIES },
+            },
+            summary: { type: 'string', required: true },
+          },
+        },
+        render: (_args, value: AgentCatalogValue) => [{ type: 'text' as const, text: `${value.summary}\n\n${JSON.stringify(value.agents, null, 2)}` }],
+      },
+      execute: async (_input: Record<string, never>, exec): Promise<AgentCatalogValue> => {
+        requireDirectHuman(ctx, exec)
+        const agents = (await ctx.robots.specs()).map(catalogEntry)
+        return {
+          agents,
+          summary: `已找到 ${String(agents.length)} 个已发布智能体。请按团队目标、职责和能力匹配；合适者在 work_team_create 中设置 reuse=true，不合适或缺失者再创建。`,
+        }
+      },
+    }))
+    const disposeCreate = ctx.tools.register(defineTool({
+      name: 'work_team_create',
+      description: 'Create or configure a persistent work-team group chat. First confirm the team mission, acceptance criteria, team directory, and permission expectations, then call work_team_agent_list and prefer suitable published agents with reuse=true. For every new agent, explicitly collect its responsibility, tools, plugins, skills, MCP servers, permissionPreset, sandbox, and directory. After creation, review the returned actual configuration against the team mission; call again with teamId and the complete corrected roster until it fits. The supervisor assigns tickets through @ mentions, follows progress, and accepts results. Do not create workflow nodes, edges, fixed handoffs, or an execution canvas. To configure an existing team pass teamId; roster changes require the complete supervisor and members lists.',
+      parameters: {
+        teamId: { type: 'string', description: 'Existing room id to configure; omit to create a new group.' },
+        name: { type: 'string', description: 'Group name; required when creating.' },
+        mission: { type: 'string', description: 'Team goal and acceptance criteria; required when creating.' },
+        description: { type: 'string', description: 'Optional extra context; fold it into mission.' },
+        directory: { type: 'string', description: 'Explicit team workspace directory; required when creating.' },
+        supervisor: {
+          type: 'object',
+          additionalProperties: false,
+          description: 'Supervisor agent; required for a new group or roster replacement. Set reuse=true to bind an existing published agent without changing it.',
+          properties: {
+            id: { type: 'string', required: true, description: 'New agent id, or existing specification id when reuse=true.' },
+            label: { type: 'string', required: true },
+            instruction: { type: 'string', required: true, description: 'Specific responsibility and observable completion expectation for this role.' },
+            description: { type: 'string' },
+            provider: { type: 'string' },
+            model: { type: 'string' },
+            reuse: { type: 'boolean', description: 'True binds an existing published revision unchanged; false publishes the explicit new configuration.' },
+            ...AGENT_CAPABILITY_INPUT_PROPERTIES,
+          },
+        },
+        members: {
+          type: 'array',
+          description: 'Complete agent roster when replacing members; at least one for a new group.',
+          items: {
+            type: 'object',
+            additionalProperties: false,
+            properties: {
+              id: { type: 'string', required: true, description: 'New agent id, or existing specification id when reuse=true.' },
+              label: { type: 'string', required: true },
+              instruction: { type: 'string', required: true, description: 'Specific responsibility and observable completion expectation for this role.' },
+              description: { type: 'string' },
+              provider: { type: 'string' },
+              model: { type: 'string' },
+              kind: { type: 'string', enum: ['worker', 'reviewer', 'observer'] },
+              reuse: { type: 'boolean', description: 'True binds an existing published revision unchanged; false publishes the explicit new configuration.' },
+              ...AGENT_CAPABILITY_INPUT_PROPERTIES,
+            },
           },
         },
       },
-      edges: {
-        type: 'array',
-        description: 'Directed handoffs; the graph must stay acyclic. Omitted chains the members in order.',
-        items: {
+      output: {
+        schema: {
           type: 'object',
           additionalProperties: false,
           properties: {
-            from: { type: 'string', required: true, description: 'Source member id.' },
-            to: { type: 'string', required: true, description: 'Target member id.' },
-            kind: { type: 'string', enum: ['handoff', 'delegate', 'review'], description: 'What the edge carries.' },
+            teamId: { type: 'string', required: true },
+            revision: { type: 'integer', required: true },
+            name: { type: 'string', required: true },
+            memberCount: { type: 'integer', required: true },
+            agents: {
+              type: 'array',
+              required: true,
+              items: {
+                type: 'object',
+                additionalProperties: false,
+                properties: {
+                  ...AGENT_BASE_OUTPUT_PROPERTIES,
+                  role: { type: 'string', required: true },
+                  source: { type: 'string', enum: ['existing', 'created'], required: true },
+                },
+              },
+            },
+            audit: {
+              type: 'object', required: true, additionalProperties: false,
+              properties: {
+                status: { type: 'string', enum: ['structural-checks-passed'], required: true },
+                directory: { type: 'string', required: true },
+                checks: { ...STRING_LIST_SCHEMA, required: true },
+                reviewInstruction: { type: 'string', required: true },
+              },
+            },
+            summary: { type: 'string', required: true },
           },
         },
+        render: (_args, value: WorkTeamSaveValue) => [{
+          type: 'text' as const,
+          text: `${value.summary}\n\n${JSON.stringify({ teamId: value.teamId, revision: value.revision, agents: value.agents, audit: value.audit }, null, 2)}`,
+        }],
       },
-    },
-    output: { schema: OUTPUT_SCHEMA, render: renderValue },
-    presentCall: args => presentCall(args),
-    async execute(args, exec): Promise<WorkTeamCreateValue> {
-      requireDirectHuman(ctx, teamToolExecution(ctx, exec))
-      const input = args as CreateArgs
-      if (input.members.length < MIN_MEMBERS) {
-        throw new HarnessError('A work team needs at least two members.', 'WORK_TEAM_MEMBER_COUNT')
-      }
-      const defaults = {
-        provider: current(config.defaultProvider) ?? DEFAULT_PROVIDER,
-        model: current(config.defaultModel) ?? DEFAULT_MODEL,
-        permissionPreset: current(config.permissionPreset) ?? DEFAULT_PERMISSION_PRESET,
-        sandbox: current(config.sandbox) ?? DEFAULT_SANDBOX,
-      }
-      const published = await ctx.robots.specs()
-      const taken = new Set(published.map(revision => revision.spec.name))
-      const robots: CreatedRobot[] = []
-      const nodes: CrewNode[] = []
-      for (const member of input.members) {
-        const name = uniqueRobotName(taken, member.label.trim())
-        taken.add(name)
-        const spec = robotSpecFor(member, name, defaults)
-        const revision = await ctx.robots.publish(spec)
-        const robot = await ctx.robots.instantiate(revision.ref)
-        robots.push({ robotId: String(robot.id), name, spec: revision.ref.spec, revision: revision.ref.revision })
-        nodes.push({
-          id: member.id.trim(),
-          label: member.label.trim(),
-          role: member.role.trim(),
-          instruction: member.instruction.trim(),
-          kind: member.kind ?? 'worker',
-          maxTurns: member.maxTurns ?? DEFAULT_TURNS,
-          budgetTokens: member.budgetTokens ?? DEFAULT_TOKENS,
-          robot: { spec: revision.ref.spec, revision: revision.ref.revision },
+      execute: async (input: ToolInputValue, exec): Promise<WorkTeamSaveValue> => {
+        requireDirectHuman(ctx, exec)
+        const settings = readSettings(config)
+        const existing = input.teamId === undefined ? undefined : await ctx.rooms.room(input.teamId as RoomId)
+        if (input.teamId !== undefined && existing === undefined) throw new Error(`unknown work team: ${input.teamId}`)
+        if (existing === undefined && (
+          input.name === undefined || input.mission === undefined || input.directory === undefined
+          || input.supervisor === undefined || input.members === undefined || input.members.length === 0
+        )) {
+          throw new Error('creating a work team requires name, mission, directory, supervisor, and at least one member')
+        }
+        if (input.members !== undefined && input.supervisor === undefined) throw new Error('a roster replacement requires the supervisor')
+        if (input.supervisor !== undefined && (input.members === undefined || input.members.length === 0)) {
+          throw new Error('a roster replacement requires the supervisor and at least one member')
+        }
+        if (input.name !== undefined && input.name.trim() === '') throw new Error('work-team name must not be empty')
+        if (input.mission !== undefined && input.mission.trim() === '') throw new Error('work-team mission must not be empty')
+        if (input.directory !== undefined && input.directory.trim() === '') throw new Error('work-team directory must not be empty')
+        const base = existing?.spec
+        if (base !== undefined && input.directory === undefined && (base.workspaceRoot ?? '').trim() === '') {
+          throw new Error('this work team has no stored directory; pass directory before publishing its roster')
+        }
+        const published = input.supervisor === undefined
+          ? await readRoster(ctx, base?.members ?? [])
+          : await publishRoster(ctx, input.supervisor, input.members ?? [], settings)
+        const charter = input.description === undefined
+          ? input.mission ?? base?.charter ?? ''
+          : `${input.mission ?? base?.charter ?? ''}\n\n${input.description}`.trim()
+        const next = input.supervisor === undefined && base !== undefined
+          ? {
+            ...base,
+            name: input.name ?? base.name,
+            charter,
+            ...input.directory === undefined ? {} : { workspaceRoot: input.directory },
+          }
+          : emptyRoomSpec({
+            name: input.name ?? base?.name ?? '',
+            charter,
+            members: published.map(member => member.roster),
+            workspaceRoot: input.directory ?? base?.workspaceRoot ?? settings.directory,
+          })
+        const room = await ctx.rooms.publish(existing?.id, {
+          ...next,
+          review: {
+            selfReview: settings.selfReview,
+            acceptance: settings.acceptance,
+            maxRounds: settings.maxRounds,
+          },
         })
-      }
-      const edges: CrewEdge[] = input.edges === undefined || input.edges.length === 0
-        ? chainEdges(input.members)
-        : input.edges.map(edge => ({ from: edge.from.trim(), to: edge.to.trim(), kind: edge.kind ?? 'handoff', when: 'always' }))
-      const base = emptyCrewSpec({
-        name: input.name,
-        mission: input.mission,
-        ...input.description === undefined ? {} : { description: input.description },
-        nodes,
-        edges,
-      })
-      const spec: CrewSpec = { ...base, successCriteria: input.successCriteria ?? [] }
-      let revision
-      try {
-        revision = await ctx.crews.publish(spec)
-      } catch (error) {
-        if (error instanceof CrewSpecValidationError) throw invalidSpecification(error)
-        throw error
-      }
-      return {
-        specId: revision.ref.spec,
-        revision: revision.ref.revision,
-        name: revision.spec.name,
-        nodeCount: revision.spec.nodes.length,
-        robots,
-      }
-    },
-  }))
+        const reused = published.filter(member => member.source === 'existing').length
+        return {
+          teamId: room.id,
+          revision: room.revision,
+          name: room.spec.name,
+          memberCount: room.spec.members.length,
+          agents: published.map(workTeamAgentValue),
+          audit: {
+            status: 'structural-checks-passed',
+            directory: room.spec.workspaceRoot ?? '',
+            checks: ['team-directory', 'agent-responsibilities', 'agent-capabilities', 'agent-permissions', 'agent-workspaces'],
+            reviewInstruction: REVIEW_INSTRUCTION,
+          },
+          summary: `已${existing === undefined ? '创建' : '配置'}工作团队「${room.spec.name}」（${room.id}），共 ${String(room.spec.members.length)} 个智能体成员，复用 ${String(reused)} 个；结构检查已通过，请按团队目标审核实际职责与能力，不满足时用 teamId 和完整名单修正后再交付。`,
+        }
+      },
+    }))
+    return () => { disposeCreate(); disposeCatalog() }
+  })
 }
