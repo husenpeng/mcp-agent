@@ -1,0 +1,19 @@
+# Bilingual-pair consistency record for 2026-11-24-dream-promotion-idempotency.md (docs/i18n/README.md): per heading
+# section, a hash of its English and Chinese blocks outside code blocks and generated regions.
+# After editing either side, bring the other along and re-record with:
+#   pnpm run verify-translation-pairing --write .agents/notes/implemented/bug-fix/2026-11-24-dream-promotion-idempotency.md
+/agent-note-dream-promotion-idempotency-and-newer-evidence-overwrite:
+  en: eee1bbabf2b9a6d1
+  zh: f8602b3dd328fcf5
+/agent-note-dream-promotion-idempotency-and-newer-evidence-overwrite/problem:
+  en: 949c0cb3068d36af
+  zh: fd54a296af598ce4
+/agent-note-dream-promotion-idempotency-and-newer-evidence-overwrite/decision:
+  en: 6272fbfa0bf95d92
+  zh: eee1d546990cbdbb
+/agent-note-dream-promotion-idempotency-and-newer-evidence-overwrite/alternatives-considered:
+  en: 363286c58b80c7fd
+  zh: 78f759aedab7a50b
+/agent-note-dream-promotion-idempotency-and-newer-evidence-overwrite/consequences:
+  en: 5180da00cf6f59af
+  zh: 25496d2203df43a5

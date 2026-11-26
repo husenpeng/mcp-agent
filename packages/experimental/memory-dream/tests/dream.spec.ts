@@ -42,6 +42,10 @@ describe('parseDreamPlan', () => {
     expect(parseDreamPlan('I think everything looks fine.')).toBeUndefined()
   })
 
+  it('returns undefined for malformed JSON that starts like a plan', () => {
+    expect(parseDreamPlan('{"merges":}')).toBeUndefined()
+  })
+
   it('returns undefined for invalid schema', () => {
     expect(parseDreamPlan('{"merges": [{"keepId": 123}]}')).toBeUndefined()
   })
@@ -214,9 +218,10 @@ describe('isConsolidatableFact', () => {
     expect(isConsolidatableFact('exit 127')).toBe(false)
   })
 
-  it('keeps durable statements and repeated failures', () => {
+  it('keeps durable statements and drops failure reports', () => {
     expect(isConsolidatableFact('exit code means the lint step failed')).toBe(true)
-    expect(isConsolidatableFact('failed: cannot edit "a.ts": file changed since it was read')).toBe(true)
+    expect(isConsolidatableFact('failed: cannot edit "a.ts": file changed since it was read')).toBe(false)
+    expect(isConsolidatableFact('error: sandbox denied the write')).toBe(false)
     expect(isConsolidatableFact('pnpm run test')).toBe(true)
   })
 })
@@ -230,5 +235,96 @@ describe('keySimilarity', () => {
   it('separates unrelated attributes', () => {
     expect(keySimilarity('package-manager', 'image-input-mode')).toBe(0)
     expect(keySimilarity('', 'package-manager')).toBe(0)
+  })
+})
+
+describe('validatePlanOps rejections', () => {
+  /** Known ids of one chunk. */
+  const knownIds = new Set(['r1', 'r2', 'e1'])
+  /** One merge over the known ids. */
+  const merge = { kind: 'merge' as const, keepId: 'r1', dropIds: ['r2'], reason: 'same fact' }
+  /** One proposal over the known ids. */
+  const proposal = { kind: 'proposal' as const, targetId: 'r1', value: 'v', reason: 'r', evidence: ['e1'] }
+  /** One promotion over the known ids. */
+  const promotion = { kind: 'promote' as const, episodeIds: ['e1'], entity: 'build', key: 'ci', value: 'pnpm test', reason: 'r' }
+
+  it('keeps a merge whose ids are all known', () => {
+    const validated = validatePlanOps({
+      merges: [merge], proposals: [], promotions: [], pins: [], unpins: [], prunes: [], notes: [],
+    }, knownIds, 10)
+    expect(validated.merges).toHaveLength(1)
+  })
+
+  it('drops a merge whose keepId is unknown', () => {
+    const validated = validatePlanOps({
+      merges: [{ ...merge, keepId: 'missing' }], proposals: [], promotions: [], pins: [], unpins: [], prunes: [], notes: [],
+    }, knownIds, 10)
+    expect(validated.merges).toEqual([])
+  })
+
+  it('drops a proposal with unknown target or evidence', () => {
+    const validated = validatePlanOps({
+      merges: [],
+      proposals: [
+        { ...proposal, targetId: 'missing' },
+        { ...proposal, evidence: ['missing'] },
+      ],
+      promotions: [], pins: [], unpins: [], prunes: [], notes: [],
+    }, knownIds, 10)
+    expect(validated.proposals).toEqual([])
+  })
+
+  it('drops a promotion with an invalid identifier or an empty statement', () => {
+    const validated = validatePlanOps({
+      merges: [], proposals: [],
+      promotions: [
+        { ...promotion, key: 'x'.repeat(80) },
+        { ...promotion, value: '   ' },
+      ],
+      pins: [], unpins: [], prunes: [], notes: [],
+    }, knownIds, 10)
+    expect(validated.promotions).toEqual([])
+  })
+
+  it('stops every operation kind at the operation budget', () => {
+    const validated = validatePlanOps({
+      merges: [merge], proposals: [proposal], promotions: [promotion],
+      pins: ['r1'], unpins: ['r2'], prunes: ['e1'], notes: [],
+    }, knownIds, 0)
+    expect(validated).toEqual({
+      merges: [], proposals: [], promotions: [], pins: [], unpins: [], prunes: [], notes: [],
+    })
+  })
+
+  it('keeps only known pin, unpin, and prune ids', () => {
+    const validated = validatePlanOps({
+      merges: [], proposals: [], promotions: [],
+      pins: ['r1', 'missing'], unpins: ['r2', 'missing'], prunes: ['e1', 'missing'], notes: [],
+    }, knownIds, 10)
+    expect(validated.pins).toEqual(['r1'])
+    expect(validated.unpins).toEqual(['r2'])
+    expect(validated.prunes).toEqual(['e1'])
+  })
+})
+
+describe('estimateTokens CJK ranges', () => {
+  it('counts hiragana, katakana, CJK punctuation, and fullwidth forms', () => {
+    expect(estimateTokens('あ')).toBe(1)
+    expect(estimateTokens('カ')).toBe(1)
+    expect(estimateTokens('。')).toBe(1)
+    expect(estimateTokens('Ａ')).toBe(1)
+  })
+})
+
+describe('chunkWorklist union', () => {
+  it('does not split a target that repeats the same record id', () => {
+    const targets: DreamTarget[] = [
+      { id: 'a', reason: 'duplicate-cluster', recordIds: ['r1', 'r1'], episodeIds: [], summary: 'first' },
+      { id: 'b', reason: 'duplicate-cluster', recordIds: ['r1'], episodeIds: [], summary: 'second' },
+    ]
+
+    const chunks = chunkWorklist(targets, { maxTargetsPerChunk: 5, maxTokensPerChunk: 4000 })
+
+    expect(chunks).toHaveLength(1)
   })
 })

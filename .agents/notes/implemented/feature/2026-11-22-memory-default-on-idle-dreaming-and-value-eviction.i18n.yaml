@@ -1,0 +1,22 @@
+# Bilingual-pair consistency record for 2026-11-22-memory-default-on-idle-dreaming-and-value-eviction.md (docs/i18n/README.md): per heading
+# section, a hash of its English and Chinese blocks outside code blocks and generated regions.
+# After editing either side, bring the other along and re-record with:
+#   pnpm run verify-translation-pairing --write .agents/notes/implemented/feature/2026-11-22-memory-default-on-idle-dreaming-and-value-eviction.md
+/agent-note-on-by-default-memory-retrieval-idle-dreaming-and-value-based-eviction:
+  en: 68c7d804b26fd942
+  zh: f0ee8143ec3e248a
+/agent-note-on-by-default-memory-retrieval-idle-dreaming-and-value-based-eviction/problem:
+  en: 70c9bd54c4746fd1
+  zh: ea213a486b4e7ad8
+/agent-note-on-by-default-memory-retrieval-idle-dreaming-and-value-based-eviction/decision:
+  en: ec590e8ca5d62ba6
+  zh: 0a825840fee4da47
+/agent-note-on-by-default-memory-retrieval-idle-dreaming-and-value-based-eviction/alternatives-considered:
+  en: 47919356b893fc80
+  zh: 1cecde5ec6a06bb9
+/agent-note-on-by-default-memory-retrieval-idle-dreaming-and-value-based-eviction/consequences:
+  en: 9db7015448b5104b
+  zh: f63e87399df41ed6
+/agent-note-on-by-default-memory-retrieval-idle-dreaming-and-value-based-eviction/verification:
+  en: adab184e1d85eeba
+  zh: 199e2d23f16526eb

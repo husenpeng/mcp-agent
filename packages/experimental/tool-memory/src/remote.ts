@@ -11,9 +11,10 @@
 
 import type { Context } from '@tomato/cordis'
 import { TypertRemoteService, Remote } from '@tomato/typert-protocol'
-import type { MemoryScope, MemoryView } from '@tomato/experimental-memory'
+import type { MemoryAccess, MemoryScope, MemoryView } from '@tomato/experimental-memory'
 import { MemoryId } from '@tomato/experimental-memory'
 import { SessionId } from '@tomato/session'
+import type { SessionHeader } from '@tomato/session/types'
 import type { MemoryService } from '@tomato/experimental-memory'
 import type {
   MemoryConfirmationValue, MemoryDeletionValue, MemoryListValue, MemoryProposalValue, MemoryProposeRequest,
@@ -150,21 +151,27 @@ export class MemoryRemote extends TypertRemoteService {
    */
   private async resolve(sessionId: string): Promise<Resolved> {
     const live = this.ctx.sessions.get(SessionId(sessionId))
-    const cwd = live?.header.cwd ?? await this.persistedCwd(sessionId)
-    const access = cwd === undefined
-      ? this.memory.accessProfile()
-      : await this.memory.accessFor(cwd)
+    const access = live !== undefined
+      ? await this.memory.accessOf(live)
+      : await this.accessCold(sessionId)
+    if (access === undefined) return { code: 'session_not_found' }
     if (access.kind === 'account-loading') return { code: 'account_loading' }
     if (access.kind === 'sign-in-required') return { code: 'sign_in_required' }
     return { view: access.view }
   }
 
-  /** Read the project directory of a closed Session from the corpus. */
-  private async persistedCwd(sessionId: string): Promise<string | undefined> {
+  /** Resolve a closed Session's view from its persisted header, without waking it. */
+  private async accessCold(sessionId: string): Promise<MemoryAccess | undefined> {
+    const header = await this.persistedHeader(sessionId)
+    return header === undefined ? undefined : await this.memory.accessOfHeader(header)
+  }
+
+  /** Read the creation header of a closed Session from the corpus. */
+  private async persistedHeader(sessionId: string): Promise<SessionHeader | undefined> {
     const query = this.ctx.get('sessionQuery')
     if (query === undefined) return undefined
     const records = await query.listSessions()
-    return records.find(record => record.header.id === sessionId)?.header.cwd
+    return records.find(record => record.header.id === sessionId)?.header
   }
 
   /**
@@ -178,7 +185,12 @@ export class MemoryRemote extends TypertRemoteService {
    * @throws when a workspace entry has no project to belong to.
    */
   private scopeOf(entry: MemoryWireEntry, view: MemoryView): MemoryScope {
-    if (entry.scope === 'profile') return { kind: 'profile' }
+    if (entry.scope === 'profile') {
+      if (view.profile === false) {
+        throw new Error('this Session keeps an isolated memory namespace and cannot store profile memories')
+      }
+      return { kind: 'profile' }
+    }
     const workspace = view.workspace
     if (workspace === undefined) {
       throw new Error('this Session has no project directory, so it can store only profile memories')

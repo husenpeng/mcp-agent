@@ -288,6 +288,7 @@ describe('plugin exports', () => {
       lessonCapture: true, lessonGlobMinPaths: 200, lessonMaxPerSession: 5,
       observationCards: true, observationTools: ['edit', 'write', 'bash'], maxIndexCards: 5, maxIndexBytes: 1024,
       budgetHeader: true, maxSearchEpisodes: 5, maxGetBytes: 4096,
+      announceCandidates: true, announceMinValue: 25,
     })
     const test = await harness()
     await expect(memoryTools.apply(test.ctx, { maxSnapshotBytes: 100 })).rejects.toThrow('maxSnapshotBytes must be a safe integer of at least 256')
@@ -443,6 +444,15 @@ describe('memory_write', () => {
     const homeless = await live(test, { cwd: null })
     expect((await write(test, homeless.agent)).error?.info?.code).toBe('MEMORY_WORKSPACE_REQUIRED')
     expect((await call(test, 'memory_search', { query: '' })).error?.info?.code).toBe('MEMORY_AGENT_REQUIRED')
+    expect(test.ctx.memory.list(test.view)).toEqual([])
+  })
+
+  it('refuses a profile write from a session that keeps an isolated memory namespace', async () => {
+    const test = await harness()
+    const { agent } = await live(test)
+    test.ctx.memory.registerNamespaceResolver(() => ({ namespace: 'robot:a', includeProfile: false }))
+    const result = await write(test, agent, { scope: 'profile' })
+    expect(result.error?.info?.code).toBe('MEMORY_PROFILE_UNAVAILABLE')
     expect(test.ctx.memory.list(test.view)).toEqual([])
   })
 
@@ -1646,7 +1656,7 @@ describe('/memory', () => {
       entity: 'user', key: 'once', value: 'Reply briefly', status: 'candidate', pinned: false,
       source: { sessionId: session.id },
     })
-    session.append('turn/end', { reason: { kind: 'completed' } } as never)
+    session.append('turn/end', { turn: 1, reason: { kind: 'completed' } } as never)
     await new Promise(resolve => setTimeout(resolve, 20))
     expect(candidates()).toEqual([])
 
@@ -1659,7 +1669,7 @@ describe('/memory', () => {
       })
       void turn
     }
-    session.append('turn/end', { reason: { kind: 'completed' } } as never)
+    session.append('turn/end', { turn: 1, reason: { kind: 'completed' } } as never)
     await vi.waitFor(() => { expect(candidates()).toHaveLength(1) })
     expect(candidates()[0]?.candidates).toEqual([
       expect.objectContaining({ entity: 'user', key: 'twice', value: 'Reply at length', evidence: 2 }),
@@ -1676,13 +1686,14 @@ describe('/memory', () => {
       entity: 'proposal', key: 'replace-0123456789abcdef', value: 'Replies may be longer', status: 'candidate',
       pinned: false, source: { sessionId: session.id }, proposalFor: confirmed.id,
     })
-    session.append('turn/end', { reason: { kind: 'completed' } } as never)
+    session.append('turn/end', { turn: 1, reason: { kind: 'completed' } } as never)
     await vi.waitFor(() => { expect(candidates()).toHaveLength(2) })
     expect(candidates()[1]?.candidates).toContainEqual(
       expect.objectContaining({ entity: 'proposal', evidence: 1, proposalFor: confirmed.id }),
     )
 
-    // The announcement is bounded: no more than five candidates, each one statement.
+    // The announcement is bounded: no more than three candidates, each one statement,
+    // and a statement already asked about is not asked again.
     for (let index = 0; index < 6; index += 1) {
       for (const _ of [0, 1]) {
         await test.ctx.memory.remember({
@@ -1692,22 +1703,75 @@ describe('/memory', () => {
         })
       }
     }
-    session.append('turn/end', { reason: { kind: 'completed' } } as never)
+    session.append('turn/end', { turn: 1, reason: { kind: 'completed' } } as never)
     await vi.waitFor(() => { expect(candidates()).toHaveLength(3) })
     const bounded = candidates()[2]?.candidates ?? []
-    expect(bounded).toHaveLength(5)
+    expect(bounded).toHaveLength(3)
     expect(bounded.every(candidate => candidate.value.length <= 200)).toBe(true)
+    session.append('turn/end', { turn: 1, reason: { kind: 'completed' } } as never)
+    await new Promise(resolve => setTimeout(resolve, 40))
+    expect(candidates()).toHaveLength(3)
 
     // A memory service that fails at announcement time logs it and leaves the turn alone.
     const broken = await harness()
     const brokenRun = await live(broken)
     const warn = vi.spyOn(broken.ctx.logger, 'warn')
     vi.spyOn(broken.ctx.memory, 'accessOf').mockRejectedValue(new Error('store down'))
-    brokenRun.session.append('turn/end', { reason: { kind: 'completed' } } as never)
+    brokenRun.session.append('turn/end', { turn: 1, reason: { kind: 'completed' } } as never)
     await vi.waitFor(() => {
       expect(warn).toHaveBeenCalledWith(expect.stringContaining('announcing candidates failed: Error: store down'))
     })
     void agent
+  })
+
+  it('announces under turn zero when a hand-built turn end carries no turn number', async () => {
+    const test = await harness()
+    const { session } = await live(test)
+    for (let index = 0; index < 2; index += 1) {
+      await test.ctx.memory.remember({
+        owner: LOCAL_MEMORY_OWNER, scope: { kind: 'workspace', path: test.workspace }, kind: 'preference',
+        entity: 'user', key: 'unlabelled', value: 'Reply briefly', status: 'candidate', pinned: false,
+        source: { sessionId: session.id },
+      })
+    }
+    session.append('turn/end', { reason: { kind: 'completed' } } as never)
+    await vi.waitFor(() => {
+      const record = session.snapshotEvents().map(pluginRecordOf)
+        .find(candidate => candidate?.type === 'plugin:tool-memory/candidates')
+      expect(record?.data).toEqual(expect.objectContaining({ turn: 0 }))
+    })
+  })
+
+  it('announces nothing when the turn-end announcement is switched off', async () => {
+    const test = await harness({ announceCandidates: false })
+    const { session } = await live(test)
+    for (let index = 0; index < 2; index += 1) {
+      await test.ctx.memory.remember({
+        owner: LOCAL_MEMORY_OWNER, scope: { kind: 'workspace', path: test.workspace }, kind: 'preference',
+        entity: 'user', key: 'muted', value: 'Reply briefly', status: 'candidate', pinned: false,
+        source: { sessionId: session.id },
+      })
+    }
+    session.append('turn/end', { turn: 1, reason: { kind: 'completed' } } as never)
+    await new Promise(resolve => setTimeout(resolve, 40))
+    expect(session.snapshotEvents().map(pluginRecordOf)
+      .filter(record => record?.type === 'plugin:tool-memory/candidates')).toEqual([])
+  })
+
+  it('keeps a candidate below the value threshold out of the announcement', async () => {
+    const test = await harness({ announceMinValue: 60 })
+    const { session } = await live(test)
+    for (let index = 0; index < 2; index += 1) {
+      await test.ctx.memory.remember({
+        owner: LOCAL_MEMORY_OWNER, scope: { kind: 'workspace', path: test.workspace }, kind: 'preference',
+        entity: 'user', key: 'cheap', value: 'Reply briefly', status: 'candidate', pinned: false,
+        source: { sessionId: session.id },
+      })
+    }
+    session.append('turn/end', { turn: 1, reason: { kind: 'completed' } } as never)
+    await new Promise(resolve => setTimeout(resolve, 40))
+    expect(session.snapshotEvents().map(pluginRecordOf)
+      .filter(record => record?.type === 'plugin:tool-memory/candidates')).toEqual([])
   })
 
   it('dismisses a candidate until another write states it again', async () => {
@@ -2870,7 +2934,7 @@ describe('glob lessons', () => {
     await postExecute(test.ctx, agent, 'call-0', false, {})
     await postExecute(test.ctx, agent, 'call-1', true)
     await postExecute(test.ctx, agent, 'call-2', false)
-    session.append('turn/end', { reason: { kind: 'completed' } } as never)
+    session.append('turn/end', { turn: 1, reason: { kind: 'completed' } } as never)
     await vi.waitFor(() => {
       expect(test.ctx.memory.listEpisodes(test.view).some(episode => episode.type === 'lesson')).toBe(true)
     })
@@ -2880,7 +2944,7 @@ describe('glob lessons', () => {
     const alone = await harness({ lessonCapture: true })
     const lone = await live(alone)
     await postExecute(alone.ctx, lone.agent, 'call-x', true, { file_path: 'src/b.ts' })
-    lone.session.append('turn/end', { reason: { kind: 'completed' } } as never)
+    lone.session.append('turn/end', { turn: 1, reason: { kind: 'completed' } } as never)
     await new Promise(resolve => setTimeout(resolve, 30))
     expect(alone.ctx.memory.listEpisodes(alone.view).some(episode => episode.type === 'lesson')).toBe(false)
 
@@ -2891,7 +2955,7 @@ describe('glob lessons', () => {
     await postExecute(broken.ctx, brokenRun.agent, 'call-b1', true, { file_path: 'src/c.ts' })
     await postExecute(broken.ctx, brokenRun.agent, 'call-b2', false, { file_path: 'src/c.ts' })
     vi.spyOn(broken.ctx.memory, 'rememberEpisode').mockRejectedValueOnce(new Error('store down'))
-    brokenRun.session.append('turn/end', { reason: { kind: 'completed' } } as never)
+    brokenRun.session.append('turn/end', { turn: 1, reason: { kind: 'completed' } } as never)
     await vi.waitFor(() => {
       expect(warn).toHaveBeenCalledWith('experimental-tool-memory: recording a retry lesson failed: store down')
     })

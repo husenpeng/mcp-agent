@@ -15,15 +15,34 @@ import { DREAM_SYSTEM } from './prompt.ts'
 import { parseDreamPlan, validatePlanOps } from './plan.ts'
 import type { DreamPlan } from './types.ts'
 
-/** Result of one dream model call. */
-export interface DreamCallResult {
-  readonly status: 'planned' | 'empty' | 'failed'
-  readonly plan?: DreamPlan | undefined
-  readonly reason?: string | undefined
-  /** Raw reply text, bounded, so an empty plan stays explainable. */
-  readonly reply?: string | undefined
-  readonly usage?: { readonly inputTokens: number; readonly outputTokens: number } | undefined
+/** Token accounting of one dream call. */
+export interface DreamCallUsage {
+  readonly inputTokens: number
+  readonly outputTokens: number
 }
+
+/** Result of one dream model call. A reply that produced no plan still carries its text. */
+export type DreamCallResult =
+  | {
+    readonly status: 'planned'
+    readonly plan: DreamPlan
+    /** Raw reply text, bounded, so the applied plan stays explainable. */
+    readonly reply: string
+    readonly usage?: DreamCallUsage | undefined
+  }
+  | {
+    readonly status: 'empty'
+    /** Raw reply text, bounded, so an empty plan stays explainable. */
+    readonly reply: string
+    readonly reason?: string | undefined
+    readonly plan?: DreamPlan | undefined
+    readonly usage?: DreamCallUsage | undefined
+  }
+  | {
+    readonly status: 'failed'
+    readonly reason?: string | undefined
+    readonly usage?: DreamCallUsage | undefined
+  }
 
 /** Options for one dream call. */
 export interface DreamCallOptions {
@@ -47,7 +66,7 @@ export async function dreamCall(ctx: Context, options: DreamCallOptions): Promis
   const { provider, model, maxTokens, timeoutMs, input, knownIds, maxPlanOps, signal } = options
 
   let reply: string
-  let usage: { inputTokens: number; outputTokens: number } | undefined
+  let usage: DreamCallUsage | undefined
   try {
     using callDeadline = deadline(signal, timeoutMs, 'MEMORY_DREAM_TIMEOUT')
     const call = await ctx.llm.prepareCall({ provider, model, maxTokens, temperature: 0 }, callDeadline.signal)
@@ -75,11 +94,15 @@ export async function dreamCall(ctx: Context, options: DreamCallOptions): Promis
     const rawUsage = assembler.usage
     if (rawUsage !== undefined) {
       usage = {
+        /* v8 ignore start -- the stream assembler always reports a cached-input count */
         inputTokens: rawUsage.inputTokens + (rawUsage.cacheReadTokens ?? 0),
+        /* v8 ignore stop */
         outputTokens: rawUsage.outputTokens,
       }
     }
   } catch (error: unknown) {
+    // An interruption of the caller's own signal belongs to that caller; a call
+    // deadline expiring is one failed dream call and stays a reported outcome.
     signal.throwIfAborted()
     return { status: 'failed', reason: error instanceof Error ? error.message : String(error) }
   }

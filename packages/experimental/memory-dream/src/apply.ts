@@ -14,6 +14,11 @@ export type ApplyMode = 'report' | 'candidates' | 'full'
 
 /**
  * Apply the validated plan to the memory store.
+ * Promotions are idempotent: a current record under the same identity that
+ * already states the value only receives the source-episode marks, newer
+ * conflicting evidence supersedes that record, and older conflicting evidence
+ * is archived onto it without a write. Every applied promotion marks its
+ * source episodes so the worklist stops resurfacing the same fact.
  * @param ctx - context carrying `ctx.memory`.
  * @param view - memory view to operate on.
  * @param plan - validated plan.
@@ -32,22 +37,22 @@ export async function applyPlan(
 
   if (mode === 'report') {
     for (const merge of plan.merges) {
-      results.push({ op: { ...merge }, status: 'applied', detail: `[report] would merge ${merge.dropIds.length} records into ${merge.keepId}` })
+      results.push({ op: { ...merge }, status: 'reported', detail: `[report] would merge ${merge.dropIds.length} records into ${merge.keepId}` })
     }
     for (const proposal of plan.proposals) {
-      results.push({ op: { ...proposal }, status: 'applied', detail: `[report] would propose replacing ${proposal.targetId}` })
+      results.push({ op: { ...proposal }, status: 'reported', detail: `[report] would propose replacing ${proposal.targetId}` })
     }
     for (const promotion of plan.promotions) {
-      results.push({ op: { ...promotion }, status: 'applied', detail: `[report] would promote ${promotion.episodeIds.length} episodes into a candidate record` })
+      results.push({ op: { ...promotion }, status: 'reported', detail: `[report] would promote ${promotion.episodeIds.length} episodes into a candidate record` })
     }
     for (const id of plan.pins) {
-      results.push({ op: { kind: 'pin', ids: [id] }, status: 'applied', detail: `[report] would pin ${id}` })
+      results.push({ op: { kind: 'pin', ids: [id] }, status: 'reported', detail: `[report] would pin ${id}` })
     }
     for (const id of plan.unpins) {
-      results.push({ op: { kind: 'unpin', ids: [id] }, status: 'applied', detail: `[report] would unpin ${id}` })
+      results.push({ op: { kind: 'unpin', ids: [id] }, status: 'reported', detail: `[report] would unpin ${id}` })
     }
     for (const id of plan.prunes) {
-      results.push({ op: { kind: 'prune', ids: [id] }, status: 'applied', detail: `[report] would prune candidate ${id}` })
+      results.push({ op: { kind: 'prune', ids: [id] }, status: 'reported', detail: `[report] would prune candidate ${id}` })
     }
     return results
   }
@@ -90,7 +95,28 @@ export async function applyPlan(
       const entity = normalizeIdentifier(promotion.entity)
       const key = normalizeIdentifier(promotion.key)
       const value = normalizeStatement(promotion.value)
-      const duplicate = ctx.memory.duplicates({ owner: view.owner, scope: workspaceScope, kind: 'constraint', entity, key, value })
+      // The store's write identity is (owner, scope, entity, key); a current
+      // record under that identity decides whether this promotion is a repeat,
+      // a newer contradiction, or stale evidence.
+      const existing = ctx.memory.list(view).find(record => record.scope.kind === 'workspace'
+        && record.scope.workspaceId === workspaceScope.workspaceId
+        && record.entity === entity && record.key === key)
+      if (existing !== undefined && normalizeStatement(existing.value) === value) {
+        const marked = await ctx.memory.markEpisodesPromoted(view, promotion.episodeIds, existing.id)
+        results.push({ op: { ...promotion }, status: 'applied', detail: `already stated by ${existing.id}; linked ${String(marked)} source episodes` })
+        continue
+      }
+      if (existing !== undefined) {
+        const episodes = ctx.memory.listEpisodes(view)
+        const newestEvidence = Math.max(...promotion.episodeIds.map(id => episodes.find(episode => episode.id === id)?.createdAt ?? 0))
+        if (newestEvidence <= existing.updatedAt) {
+          const marked = await ctx.memory.markEpisodesPromoted(view, promotion.episodeIds, existing.id)
+          results.push({ op: { ...promotion }, status: 'rejected', detail: `newer record ${existing.id} already states otherwise; linked ${String(marked)} stale episodes` })
+          continue
+        }
+      }
+      const kind = existing?.kind ?? 'constraint'
+      const duplicate = ctx.memory.duplicates({ owner: view.owner, scope: workspaceScope, kind, entity, key, value })
       if (duplicate.length > 0) {
         results.push({ op: { ...promotion }, status: 'rejected', detail: 'a stored record already states this' })
         continue
@@ -98,7 +124,7 @@ export async function applyPlan(
       const saved = await ctx.memory.remember({
         owner: view.owner,
         scope: workspaceScope,
-        kind: 'constraint',
+        kind,
         entity,
         key,
         value,
@@ -106,7 +132,14 @@ export async function applyPlan(
         pinned: false,
         source: { sessionId: sessionId as MemoryRecord['source']['sessionId'], episodeId: EpisodeId(String(promotion.episodeIds[0])) },
       })
-      results.push({ op: { ...promotion }, status: 'applied', detail: `stored candidate ${saved.id}` })
+      const marked = await ctx.memory.markEpisodesPromoted(view, promotion.episodeIds, saved.id)
+      results.push({
+        op: { ...promotion },
+        status: 'applied',
+        detail: existing !== undefined
+          ? `superseded ${existing.id} with newer evidence; stored candidate ${saved.id}`
+          : `stored candidate ${saved.id}; linked ${String(marked)} source episodes`,
+      })
     } catch (error: unknown) {
       results.push({ op: { ...promotion }, status: 'failed', detail: String(error) })
     }
@@ -138,8 +171,10 @@ export async function applyPlan(
         results.push({ op: { kind: 'prune', ids: [id] }, status: 'rejected', detail: 'not a candidate' })
         continue
       }
+      /* v8 ignore start -- `forget` returns false only when the record vanished after the list read */
       const deleted = await ctx.memory.forget(view, MemoryId(id))
       results.push({ op: { kind: 'prune', ids: [id] }, status: deleted ? 'applied' : 'rejected' })
+      /* v8 ignore stop */
     } catch (error: unknown) {
       results.push({ op: { kind: 'prune', ids: [id] }, status: 'failed', detail: String(error) })
     }

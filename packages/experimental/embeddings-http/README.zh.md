@@ -25,7 +25,7 @@ kind: "package-reference"
 <a id="use-this-package"></a>
 ## 使用本包
 
-把它作为 Host 行挂载。Muse 配置包把它与记忆一起提供，默认禁用并指向本机 Ollama；启用该行后，它会把配置提供给 Plugins 的**向量提供方**页面。该页编辑端点、模型与向量长度，通过凭据服务保存不回显的 API 密钥，开关语义检索，并从 Host 发送一次测试嵌入请求。回环端点不需要 key 时无需其他服务；远程端点应通过 `apiKeyEnv` 命名其 key。
+把它作为 Host 行挂载。Muse 配置包把它与记忆一起提供，默认启用并指向本机 Ollama；端点不可达时连续失败达到阈值即暂停，记忆检索回退到词法匹配；启用该行后，它会把配置提供给 Plugins 的**向量提供方**页面。该页编辑端点、模型与向量长度，通过凭据服务保存不回显的 API 密钥，开关语义检索，并从 Host 发送一次测试嵌入请求。回环端点不需要 key 时无需其他服务；远程端点应通过 `apiKeyEnv` 命名其 key。
 
 ```yaml
 - name: '@tomato/experimental-embeddings-http'

@@ -111,8 +111,8 @@ export const inject = ['memory', 'tools', 'agents', 'commands', 'sessionProjecti
 /** Plugin record announcing the candidates that now need a decision. */
 export const PLUGIN_RECORD_CANDIDATES = 'plugin:tool-memory/candidates'
 
-/** Most candidates one announcement carries. */
-export const MAX_ANNOUNCED_CANDIDATES = 5
+/** Most candidates one announcement carries; the turn-tail card asks about these. */
+export const MAX_ANNOUNCED_CANDIDATES = 3
 
 /** Most characters of one announced statement. */
 export const MAX_ANNOUNCED_CHARS = 200
@@ -129,13 +129,17 @@ export interface AnnouncedCandidate {
   readonly value: string
   /** Times an independent write stated it. */
   readonly evidence: number
+  /** Value score the memory service ranks candidates by, from 0 to 100. */
+  readonly score: number
   /** Record whose confirmation would replace this statement, for a contradicted capture. */
   readonly proposalFor?: string
 }
 
 /** What one announcement carried. */
 export interface CandidateAnnouncement {
-  /** Candidates waiting for a person, most relevant first. */
+  /** Turn whose end produced this announcement. */
+  readonly turn: number
+  /** Candidates waiting for a person, highest value first. */
   readonly candidates: readonly AnnouncedCandidate[]
 }
 
@@ -248,6 +252,10 @@ export interface Config {
   maxSearchEpisodes?: number | Volatile<number | undefined>
   /** Maximum UTF-8 bytes of one `memory_get` result. */
   maxGetBytes?: number | Volatile<number | undefined>
+  /** Whether a finished turn announces the highest-value candidates for a decision. */
+  announceCandidates?: boolean | Volatile<boolean | undefined>
+  /** Lowest value score, 0 to 100, a candidate needs to be announced. */
+  announceMinValue?: number | Volatile<number | undefined>
 }
 
 /** Raw Loader input before each volatile field becomes its live reference. */
@@ -292,6 +300,8 @@ interface ConfigInput {
   budgetHeader?: boolean
   maxSearchEpisodes?: number
   maxGetBytes?: number
+  announceCandidates?: boolean
+  announceMinValue?: number
 }
 
 /** Read one field Loader publishes as a live reference or a direct caller passes plain. */
@@ -345,6 +355,8 @@ export const Config: z<ConfigInput, Config> = z.object({
   budgetHeader: z.boolean().default(true).volatile(),
   maxSearchEpisodes: z.number().step(1).min(0).max(50).default(5).volatile(),
   maxGetBytes: z.number().step(1).min(256).max(65_536).default(4096).volatile(),
+  announceCandidates: z.boolean().default(true).volatile(),
+  announceMinValue: z.number().step(1).min(0).max(100).default(25).volatile(),
 })
 
 /**
@@ -1270,6 +1282,9 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
     async execute(args, exec) {
       const { agent, view } = await caller(exec)
       requireRoot(agent)
+      if (args.scope === 'profile' && view.profile === false) {
+        reject('this session keeps an isolated memory namespace and cannot write profile memories', 'MEMORY_PROFILE_UNAVAILABLE')
+      }
       const scope: MemoryScope | undefined = args.scope === 'profile'
         ? { kind: 'profile' }
         : view.workspace === undefined ? undefined : { kind: 'workspace', workspaceId: view.workspace.id, path: view.workspace.path }
@@ -1637,7 +1652,7 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
             ...outcome.reason !== undefined ? [`Reason: ${outcome.reason}`] : [],
             `Chunks: ${outcome.chunksProcessed}/${outcome.chunksTotal}, targets: ${outcome.targetsCovered} covered, ${outcome.targetsPending} pending`,
             ...outcome.notes.length === 0 ? [] : ['Notes:', ...outcome.notes.map((note: string) => `  - ${note}`)],
-            `Operations: ${outcome.opResults.length} (${outcome.opResults.filter((r: { status: string }) => r.status === 'applied').length} applied, ${outcome.opResults.filter((r: { status: string }) => r.status === 'rejected').length} rejected, ${outcome.opResults.filter((r: { status: string }) => r.status === 'failed').length} failed)`,
+            `Operations: ${outcome.opResults.length} (${outcome.opResults.filter((r: { status: string }) => r.status === 'applied').length} applied, ${outcome.opResults.filter((r: { status: string }) => r.status === 'reported').length} reported, ${outcome.opResults.filter((r: { status: string }) => r.status === 'rejected').length} rejected, ${outcome.opResults.filter((r: { status: string }) => r.status === 'failed').length} failed)`,
             `Tokens: ${outcome.inputTokens} in, ${outcome.outputTokens} out`,
             `Route: ${outcome.modelRoute.provider}/${outcome.modelRoute.model}`,
           ].join('\n'),
@@ -1829,6 +1844,12 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
    */
   const retryBuffers = new Map<string, { tool: string; target: string; failed: boolean; failure?: string }[]>()
 
+  /**
+   * When this process last asked about candidates. Only statements changed
+   * since then are asked about again, so a backlog is not repeated every turn.
+   */
+  let announcedAt = 0
+
   /** Stable identity of what a call aimed at, for pairing a retry with its failure. */
   function callTarget(args: unknown): string {
     if (typeof args === 'object' && args !== null) {
@@ -1858,29 +1879,42 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
     if (event.type !== 'turn/end') return
     void startRetryLessons(session)
     startPromotion(session)
-    void announceDueCandidates(session)
+    void announceDueCandidates(session, event.data.turn)
   })
 
   /**
-   * Log the candidates that now need a person's decision, so a client can show
-   * them without asking a model or scanning every record itself. The record
-   * carries identities and one-line statements only; nothing here reaches a
-   * model request.
+   * Log the high-value candidates a person has not settled yet, so the client
+   * can ask about them without a model or a scan of every record. Selection is
+   * by value score rather than by age: a long backlog of low-value candidates
+   * never crowds out a statement that needs a decision. Only statements changed
+   * since the previous announcement are asked about again.
    * @param session - Session whose turn just ended.
+   * @param turn - number of that finished turn.
    */
-  async function announceDueCandidates(session: Session): Promise<void> {
+  async function announceDueCandidates(session: Session, turn: number): Promise<void> {
     try {
+      if (current(config.announceCandidates) === false) return
+      const minValue = current(config.announceMinValue) ?? 25
       const access = await ctx.memory.accessOf(session)
       if (access.kind !== 'available') return
-      const due = ctx.memory.list(access.view).filter(record => record.status === 'candidate' && isDue(record))
-      if (due.length === 0) return
+      const announcedTurn = Number.isSafeInteger(turn) && turn > 0 ? turn : 0
+      const chosen = ctx.memory.rankCandidates(access.view, MAX_ANNOUNCED_CANDIDATES * 10)
+        .filter(record => record.updatedAt > announcedAt
+          && (record.dismissedEvidence === undefined || (record.evidence ?? 1) > record.dismissedEvidence))
+        .map(record => ({ record, score: Math.round(ctx.memory.valueOf(access.view, record.id) ?? 0) }))
+        .filter(({ record, score }) => record.proposalFor !== undefined || score >= minValue)
+        .slice(0, MAX_ANNOUNCED_CANDIDATES)
+      if (chosen.length === 0) return
+      announcedAt = Date.now()
       appendPluginRecord(session, PLUGIN_RECORD_CANDIDATES, {
-        candidates: due.slice(0, MAX_ANNOUNCED_CANDIDATES).map(record => ({
+        turn: announcedTurn,
+        candidates: chosen.map(({ record, score }) => ({
           id: record.id,
           entity: record.entity,
           key: record.key,
           value: record.value.slice(0, MAX_ANNOUNCED_CHARS),
           evidence: record.evidence ?? 1,
+          score,
           ...record.proposalFor === undefined ? {} : { proposalFor: record.proposalFor },
         })),
       })

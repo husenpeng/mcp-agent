@@ -53,7 +53,8 @@ export interface DreamPlan {
 /** Result of applying one plan operation. */
 export interface DreamOpResult {
   readonly op: DreamPlanOp
-  readonly status: 'applied' | 'rejected' | 'failed'
+  /** `reported` means the run was a dry run: nothing in the store changed. */
+  readonly status: 'applied' | 'reported' | 'rejected' | 'failed'
   readonly detail?: string | undefined
 }
 
@@ -63,7 +64,9 @@ export interface DreamOutcome {
   readonly reason?: string | undefined
   readonly chunksProcessed: number
   readonly chunksTotal: number
+  /** Targets carried by the chunks this run processed; a connected component can pack several targets into one chunk. */
   readonly targetsCovered: number
+  /** Targets the cursor position this run leaves still faces. */
   readonly targetsPending: number
   readonly opResults: readonly DreamOpResult[]
   /** Conclusions the model wrote for the person reading the run report. */

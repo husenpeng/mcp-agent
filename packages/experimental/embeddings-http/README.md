@@ -25,7 +25,7 @@ Turns `ctx.embeddings` into one batched `POST <baseUrl>/embeddings` client for a
 <a id="use-this-package"></a>
 ## Use this package
 
-Mount it as a Host row. It needs no other service for a loopback endpoint without a key; a remote endpoint should name its key through `apiKeyEnv`. The Muse bundle ships this row beside memory, disabled by default with a local Ollama endpoint; enabling the row serves its configuration to the **Embedding provider** page in Plugins. That page edits the endpoint, model and vector length, stores a write-only API key through the credential service, switches semantic search on or off, and sends one test embedding from the Host.
+Mount it as a Host row. It needs no other service for a loopback endpoint without a key; a remote endpoint should name its key through `apiKeyEnv`. The Muse bundle ships this row beside memory, enabled with a local Ollama endpoint; an unreachable endpoint pauses after its failure threshold and memory search falls back to lexical matching; enabling the row serves its configuration to the **Embedding provider** page in Plugins. That page edits the endpoint, model and vector length, stores a write-only API key through the credential service, switches semantic search on or off, and sends one test embedding from the Host.
 
 ```yaml
 - name: '@tomato/experimental-embeddings-http'

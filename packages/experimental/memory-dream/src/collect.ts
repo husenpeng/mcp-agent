@@ -70,7 +70,9 @@ export function assembleSummaryChains(
     if (episode.kind !== 'summary') continue
     if (!sessionIds.has(episode.source.sessionId)) continue
     const chain = chains.get(episode.source.sessionId)
+    /* v8 ignore start -- chains are keyed by every session the caller passed */
     if (chain === undefined) continue
+    /* v8 ignore stop */
     const entry = {
       id: episode.id,
       title: episode.title,

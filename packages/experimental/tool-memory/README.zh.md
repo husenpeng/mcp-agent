@@ -79,6 +79,8 @@ kind: "package-reference"
 | `budgetHeader` | `true` | 快照是否以已用字节数开头 |
 | `maxSearchEpisodes` | `5` | `memory_search` 在记录之外返回的情节数 |
 | `maxGetBytes` | `4096` | 一次 `memory_get` 结果的 UTF-8 字节数 |
+| `announceCandidates` | `true` | 结束的回合是否点名价值最高的候选，供对话内确认卡追问 |
+| `announceMinValue` | `25` | 一条候选进入追问所需的最低价值分（0–100） |
 
 生成的[配置目录](../../../docs/config-catalog.zh.md#tomatoexperimental-tool-memory)是所有可接受字段的完整来源。
 
@@ -116,7 +118,7 @@ kind: "package-reference"
 | `/memory pin <id>` / `/memory unpin <id>` | 修改一条生效的工作区记录是否进入新轮次；画像记忆总会进入 |
 | `/memory forget <id>` | 删除一条记录 |
 
-每个结束的回合之后，插件还会写入 `plugin:tool-memory/candidates`，最多点名五条待决定的候选及其身份、陈述、证据计数，以及提案将要替换的记录；这条记录是客户端无需模型即可渲染的数据。
+每个结束的回合之后，插件还会写入 `plugin:tool-memory/candidates`，按记忆服务的价值评分点名最多三条待决定的候选，携带回合号，以及每条的身份、陈述、证据计数、价值分与提案将要替换的记录；这条记录是客户端无需模型即可渲染的数据，对话内的记忆确认卡据此逐条询问是否要记住。按评分选择而不是按时间，因此长期积压的低价值候选不会挤掉真正需要决定的陈述。
 
 命令不经过模型轮次运行，只作用于当前所有者的画像和会话自己的工作区。
 

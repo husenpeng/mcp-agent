@@ -13,12 +13,14 @@
 import { createHash, randomUUID } from 'node:crypto'
 import { appendFile, mkdir, readdir, realpath, unlink } from 'node:fs/promises'
 import { join } from 'node:path'
+import { brandString } from '@tomato/branded'
 import z from '@tomato/schemastery'
 import { Service } from '@tomato/cordis'
 import type { Context, Volatile } from '@tomato/cordis'
 import type {} from '@tomato/gateway'
 import type {} from '@tomato/settings'
 import type { Session, SessionId } from '@tomato/session'
+import type { SessionHeader } from '@tomato/session/types'
 import type { Domain, KvTable } from '@tomato/storage-domain'
 import type {} from '@tomato/experimental-embeddings'
 import { PROVISIONAL_PREFIX, resolveMemoryWorkspace, scopeProjectId } from './project.ts'
@@ -31,6 +33,7 @@ import {
 } from './retrieval.ts'
 import { boundStatement, normalizeIdentifier, normalizeStatement } from './normalize.ts'
 import { WriteLockTimeoutError, withWriteLock } from './write-lock.ts'
+import { MIN_ACTIVE_EVICTION_VALUE, RELATED_COUNT_CAP, episodeValue, recordValue } from './value.ts'
 import {
   EPISODE_BOUNDS, EpisodeId, LOCAL_MEMORY_OWNER, MAX_EPISODE_TYPE_LENGTH, MemoryId, VectorId, accountMemoryOwner,
   episodeDomain, isMemoryIdentifier, memoryDomain, vectorDomain,
@@ -42,6 +45,9 @@ import type {
   MemoryAccess,
   MemoryId as MemoryIdType,
   MemoryKind,
+  MemoryNamespace,
+  MemoryNamespaceResolver,
+  MemoryNamespaceSubject,
   MemoryOwner,
   MemoryWorkspace,
   ProjectId as ProjectIdType,
@@ -87,6 +93,23 @@ export {
 } from './retrieval.ts'
 export type { ScoredEpisode, ScoredMemory } from './retrieval.ts'
 export { boundStatement, normalizeIdentifier, normalizeStatement } from './normalize.ts'
+export {
+  DEFAULT_EPISODE_TYPE_WEIGHT,
+  EPISODE_TYPE_WEIGHTS,
+  EPISODE_VALUE_WEIGHTS,
+  EVIDENCE_CAP,
+  FACT_COUNT_CAP,
+  MIN_ACTIVE_EVICTION_VALUE,
+  RECORD_KIND_WEIGHTS,
+  RECORD_VALUE_WEIGHTS,
+  RELATED_COUNT_CAP,
+  USAGE_HIT_CAP,
+  USAGE_RECENT_DAYS,
+  episodeValue,
+  isDerivedKey,
+  recordValue,
+} from './value.ts'
+export type { EpisodeValueInput, RecordValueInput } from './value.ts'
 export { WriteLockTimeoutError, withWriteLock } from './write-lock.ts'
 export type { WriteLockOptions } from './write-lock.ts'
 
@@ -135,6 +158,10 @@ export interface Config {
   maxVersionsPerRecord?: number | Volatile<number>
   /** Days a summary episode is retained; observations use `episodeRetentionDays`. */
   summaryRetentionDays?: number | Volatile<number>
+  /** Value below which a candidate is pruned once it is older than `candidateGraceHours`. */
+  candidateMinValue?: number | Volatile<number>
+  /** Hours a candidate keeps its slot before a value below `candidateMinValue` may prune it. */
+  candidateGraceHours?: number | Volatile<number>
   /** Minimum milliseconds between medium change checks; `0` never re-reads another process's writes. */
   refreshIntervalMs?: number | Volatile<number>
   /** Milliseconds a write waits for another Host process's memory write lock. */
@@ -191,6 +218,10 @@ export interface MemoryLimits {
   readonly maxVersionsPerRecord: number
   /** Days a summary episode is retained; observations use `episodeRetentionDays`. */
   readonly summaryRetentionDays: number
+  /** Value below which a candidate is pruned once it is older than `candidateGraceHours`. */
+  readonly candidateMinValue: number
+  /** Hours a candidate keeps its slot before a value below `candidateMinValue` may prune it. */
+  readonly candidateGraceHours: number
   /** Minimum milliseconds between medium change checks; `0` never re-reads another process's writes. */
   readonly refreshIntervalMs: number
   /** Milliseconds a write waits for another Host process's memory write lock. */
@@ -272,6 +303,14 @@ export interface DuplicateMatch {
   readonly record: MemoryRecord
   /** Shared-word containment of the two values, from {@link DUPLICATE_COVERAGE} to 1. */
   readonly coverage: number
+}
+
+/** How often one stored object reached a search result in this Host run. */
+interface UsageCounter {
+  /** Times a search returned the object. */
+  readonly hits: number
+  /** Epoch milliseconds of the last such search; `0` before the first. */
+  readonly lastUsedAt: number
 }
 
 /** Stored counts and capacity of one view, for human inspection. */
@@ -356,7 +395,9 @@ function sameScope(left: MemoryScope, right: MemoryScope): boolean {
 /** Whether a view sees a record. */
 function visibleIn(view: MemoryView, record: MemoryRecord): boolean {
   return record.owner === view.owner
-    && (record.scope.kind === 'profile' || scopeProjectId(record.scope) === view.workspace?.id)
+    && (record.scope.kind === 'profile'
+      ? view.profile !== false
+      : scopeProjectId(record.scope) === view.workspace?.id)
 }
 
 /**
@@ -434,11 +475,13 @@ export function resolveMemoryLimits(config: Config): MemoryLimits {
     versionRetentionDays: current(config.versionRetentionDays) ?? 90,
     maxVersionsPerRecord: current(config.maxVersionsPerRecord) ?? 10,
     summaryRetentionDays: current(config.summaryRetentionDays) ?? 365,
+    candidateMinValue: current(config.candidateMinValue) ?? 20,
+    candidateGraceHours: current(config.candidateGraceHours) ?? 72,
     refreshIntervalMs: current(config.refreshIntervalMs) ?? 1000,
     writeLockTimeoutMs: current(config.writeLockTimeoutMs) ?? 2000,
     writeLockStaleMs: current(config.writeLockStaleMs) ?? 30_000,
   }
-  for (const field of ['maxRecallResults', 'maxPinnedRecords', 'maxValueBytes', 'maxRecordsPerWorkspace', 'maxProfileRecords', 'maxSemanticCandidates', 'maxEpisodesPerWorkspace', 'maxEpisodeChars', 'episodeRetentionDays', 'maxVersionsPerRecord', 'summaryRetentionDays', 'writeLockTimeoutMs', 'writeLockStaleMs'] as const) {
+  for (const field of ['maxRecallResults', 'maxPinnedRecords', 'maxValueBytes', 'maxRecordsPerWorkspace', 'maxProfileRecords', 'maxSemanticCandidates', 'maxEpisodesPerWorkspace', 'maxEpisodeChars', 'episodeRetentionDays', 'maxVersionsPerRecord', 'summaryRetentionDays', 'candidateGraceHours', 'writeLockTimeoutMs', 'writeLockStaleMs'] as const) {
     const value = limits[field]
     if (!Number.isSafeInteger(value) || value < 1) {
       throw new TypeError(`experimental-memory: ${field} must be a positive safe integer`)
@@ -455,6 +498,9 @@ export function resolveMemoryLimits(config: Config): MemoryLimits {
     if (!Number.isFinite(value) || value < 0 || value > 1) {
       throw new TypeError(`experimental-memory: ${field} must be a number from 0 to 1`)
     }
+  }
+  if (!Number.isFinite(limits.candidateMinValue) || limits.candidateMinValue < 0 || limits.candidateMinValue > 100) {
+    throw new TypeError('experimental-memory: candidateMinValue must be a number from 0 to 100')
   }
   return limits
 }
@@ -485,6 +531,8 @@ export class MemoryService extends Service {
     versionRetentionDays: z.number().step(1).min(0).max(3650).default(90).volatile(),
     maxVersionsPerRecord: z.number().step(1).min(1).max(1000).default(10).volatile(),
     summaryRetentionDays: z.number().step(1).min(1).max(36_500).default(365).volatile(),
+    candidateMinValue: z.number().min(0).max(100).default(20).volatile(),
+    candidateGraceHours: z.number().step(1).min(1).max(720).default(72).volatile(),
     refreshIntervalMs: z.number().step(1).min(0).max(3_600_000).default(1000).volatile(),
     writeLockTimeoutMs: z.number().step(1).min(1).max(600_000).default(2000).volatile(),
     writeLockStaleMs: z.number().step(1).min(1000).max(3_600_000).default(30_000).volatile(),
@@ -515,6 +563,10 @@ export class MemoryService extends Service {
   private embedBatchSize = 32
   private embedRetryMs = 5_000
   private readonly workspaces = new WeakMap<Session, Promise<string | undefined>>()
+  /** Namespace resolvers in registration order; the first defined answer wins. */
+  private readonly namespaceResolvers: MemoryNamespaceResolver[] = []
+  /** Search usage of this Host run, keyed by record or episode id; it never persists. */
+  private readonly usage = new Map<string, UsageCounter>()
 
   /**
    * @param ctx - Host context owning the storage domain.
@@ -996,17 +1048,79 @@ export class MemoryService extends Service {
   }
 
   /**
+   * Register a Session namespace resolver. The first resolver that answers
+   * defines the Session's isolated memory identity; a resolver that returns
+   * `undefined` leaves the question to the next registration.
+   * @param resolver - namespace decision for one Session subject.
+   * @returns exact disposer that removes this registration.
+   */
+  registerNamespaceResolver(resolver: MemoryNamespaceResolver): () => void {
+    this.namespaceResolvers.push(resolver)
+    let active = true
+    return () => {
+      if (!active) return
+      active = false
+      const index = this.namespaceResolvers.indexOf(resolver)
+      if (index >= 0) this.namespaceResolvers.splice(index, 1)
+    }
+  }
+
+  /** The first namespace a registered resolver assigns to one Session subject. */
+  private namespaceOf(subject: MemoryNamespaceSubject): MemoryNamespace | undefined {
+    for (const resolver of this.namespaceResolvers) {
+      const namespace = resolver(subject)
+      if (namespace !== undefined) return namespace
+    }
+    return undefined
+  }
+
+  /**
    * Resolve which records a Session can use now.
    * @param session - Session whose original project directory scopes workspace records.
    * @returns the current owner's view, `sign-in-required` after a confirmed sign-out, or `account-loading`
    *   before the gateway has verified who is signed in.
    */
   async accessOf(session: Session): Promise<MemoryAccess> {
-    const path = await this.workspaceOf(session)
+    return await this.accessSubject({ session, header: session.header })
+  }
+
+  /**
+   * Resolve the view of a closed Session from its persisted header, without
+   * waking it. Namespace resolvers see the same header facts a live access does.
+   * @param header - persisted creation header of the addressed Session.
+   * @returns the current owner's view, or the account state that blocks it.
+   */
+  async accessOfHeader(header: SessionHeader): Promise<MemoryAccess> {
+    return await this.accessSubject({ header })
+  }
+
+  private async accessSubject(subject: MemoryNamespaceSubject): Promise<MemoryAccess> {
     const resolved = this.owner()
     if (resolved.kind !== 'available') return unavailableAccess(resolved)
     const { owner } = resolved
-    return { kind: 'available', view: path === undefined ? { owner } : { owner, workspace: await this.workspaceFor(path) } }
+    const namespace = this.namespaceOf(subject)
+    const path = subject.session === undefined
+      ? await this.canonicalPath(subject.header.cwd)
+      : await this.workspaceOf(subject.session)
+    if (namespace !== undefined) {
+      const base = { owner, ...(namespace.includeProfile ? {} : { profile: false }) } satisfies MemoryView
+      return {
+        kind: 'available',
+        view: path === undefined
+          ? base
+          : { ...base, workspace: { id: brandString<ProjectIdType>(namespace.namespace), path } },
+      }
+    }
+    return {
+      kind: 'available',
+      view: path === undefined ? { owner } : { owner, workspace: await this.workspaceFor(path) },
+    }
+  }
+
+  /** Canonical directory of one persisted header, or undefined when it is absent or unavailable. */
+  private async canonicalPath(path: string | undefined): Promise<string | undefined> {
+    if (path === undefined) return undefined
+    return await realpath(path).then(value => value, () => undefined)
   }
 
   /**
@@ -1306,6 +1420,10 @@ export class MemoryService extends Service {
       throw new MemoryError(`a memory value is limited to ${this.limits.maxValueBytes} UTF-8 bytes`, 'value-too-large')
     }
     const scope = await this.scopeWithIdentity(request.scope)
+    const now = Date.now()
+    // A candidate nobody confirmed inside its grace window is stale evidence, not a
+    // slot worth keeping; pruning it here frees room for the write that follows.
+    await this.pruneLowValueCandidates(request.owner, scope, now, entity, key)
     const records = this.all().filter(record => record.owner === request.owner && sameScope(record.scope, scope) && isCurrent(record))
     const previous = records.find(record => record.entity === entity && record.key === key)
     // A person stating the same candidate again strengthens it instead of adding a second copy:
@@ -1321,17 +1439,19 @@ export class MemoryService extends Service {
       return bumped
     }
     if (previous === undefined) {
-      if (scope.kind === 'profile' && records.length >= this.limits.maxProfileRecords) {
-        throw new MemoryError(`the profile already stores ${this.limits.maxProfileRecords} memories; delete unused ones first`, 'profile-full')
-      }
-      if (scope.kind === 'workspace' && records.length >= this.limits.maxRecordsPerWorkspace) {
-        throw new MemoryError(
-          `this workspace already stores ${this.limits.maxRecordsPerWorkspace} memories; delete unused ones first`,
-          'workspace-full',
-        )
+      const limit = scope.kind === 'profile' ? this.limits.maxProfileRecords : this.limits.maxRecordsPerWorkspace
+      if (records.length >= limit) {
+        const freed = await this.evictLowestValueRecord(request.owner, scope, records, now)
+        if (!freed) {
+          throw new MemoryError(
+            scope.kind === 'profile'
+              ? `the profile already stores ${limit} memories; delete unused ones first`
+              : `this workspace already stores ${limit} memories; delete unused ones first`,
+            scope.kind === 'profile' ? 'profile-full' : 'workspace-full',
+          )
+        }
       }
     }
-    const now = Date.now()
     const record: MemoryRecord = {
       id: MemoryId(`memory-${randomUUID()}`),
       owner: request.owner,
@@ -1451,10 +1571,22 @@ export class MemoryService extends Service {
    * Rank the view's active records against free text. A mounted embedding
    * provider blends vector similarity into the lexical score for the strongest
    * candidates; without one, or when the provider fails, ranking stays lexical.
+   * Returned records count as used, which raises their value score.
    * @param request - view, query text, optional alternative wordings, kind filter, and cancellation.
    * @returns at most `maxRecallResults` records, best match first.
    */
   async recall(request: RecallRequest): Promise<readonly MemoryRecord[]> {
+    const records = await this.rankRecall(request)
+    this.noteUsage(records.map(record => record.id))
+    return records
+  }
+
+  /**
+   * Rank the view's active records against free text without recording usage.
+   * @param request - view, query text, optional alternative wordings, kind filter, and cancellation.
+   * @returns at most `maxRecallResults` records, best match first.
+   */
+  private async rankRecall(request: RecallRequest): Promise<readonly MemoryRecord[]> {
     await this.refresh()
     const candidates = await this.recallCandidates(request.view, request.text, request.alternatives, request.kind)
     const ranked = scoreMemories(candidates, request.text, request.alternatives)
@@ -1565,6 +1697,120 @@ export class MemoryService extends Service {
   }
 
   /**
+   * Structural neighbours of one record inside the view, which is the
+   * relatedness term {@link recordValue} scores. Only active records are
+   * reachable, exactly as in {@link related}, so a candidate counts zero.
+   * @param view - owner and optional workspace that bound the count.
+   * @param record - active record to count neighbours of.
+   * @returns the neighbour count, capped at {@link RELATED_COUNT_CAP}.
+   */
+  private relatedCount(view: MemoryView, record: MemoryRecord): number {
+    return Math.min(this.related(view, record.id, 1).length, RELATED_COUNT_CAP)
+  }
+
+  /** Usage signals of one stored object in this Host run. */
+  private usageOf(id: string): UsageCounter {
+    return this.usage.get(id) ?? { hits: 0, lastUsedAt: 0 }
+  }
+
+  /**
+   * Count the objects one search returned as used, so the next value score
+   * favors what this person actually reaches for.
+   * @param ids - identities of the returned records or episodes.
+   */
+  private noteUsage(ids: readonly string[]): void {
+    if (ids.length === 0) return
+    const now = Date.now()
+    for (const id of ids) {
+      const previous = this.usageOf(id)
+      this.usage.set(id, { hits: previous.hits + 1, lastUsedAt: now })
+    }
+  }
+
+  /**
+   * Score one record of the view against this run's usage signals.
+   * @param view - owner and optional workspace the record is scored in.
+   * @param record - the stored version.
+   * @param now - computation time, shared with every record of one ranking.
+   * @returns the record's value from 0 to 100.
+   */
+  private scoreRecord(view: MemoryView, record: MemoryRecord, now: number): number {
+    const usage = this.usageOf(record.id)
+    return recordValue({
+      record,
+      relatedCount: record.status === 'active' ? this.relatedCount(view, record) : 0,
+      hits: usage.hits,
+      lastUsedAt: usage.lastUsedAt,
+      now,
+    })
+  }
+
+  /** Score one episode against this run's usage signals. */
+  private scoreEpisode(episode: EpisodeRecord, now: number): number {
+    const usage = this.usageOf(episode.id)
+    return episodeValue({ episode, hits: usage.hits, lastUsedAt: usage.lastUsedAt, now })
+  }
+
+  /** The view one owner and scope resolve to, for scoring a write's own neighbours. */
+  private viewOfScope(owner: MemoryOwner, scope: MemoryScope): MemoryView {
+    if (scope.kind === 'profile') return { owner }
+    return { owner, workspace: { id: scopeProjectId(scope), path: scope.path ?? '' } }
+  }
+
+  /**
+   * Rank the view's candidates by descending value, newest first on a tie, so a
+   * card can offer the most valuable pending statement first.
+   * @param view - owner and optional workspace.
+   * @param limit - most records to return; a non-positive or non-integer value returns none.
+   * @returns at most `limit` candidates, best first.
+   */
+  rankCandidates(view: MemoryView, limit: number): readonly MemoryRecord[] {
+    if (!Number.isSafeInteger(limit) || limit <= 0) return []
+    const now = Date.now()
+    return this.all()
+      .filter(record => visibleIn(view, record) && isCurrent(record) && record.status === 'candidate')
+      .map(record => ({ record, value: this.scoreRecord(view, record, now) }))
+      .sort((left, right) => right.value - left.value
+        || right.record.updatedAt - left.record.updatedAt
+        || left.record.id.localeCompare(right.record.id))
+      .slice(0, limit)
+      .map(entry => entry.record)
+  }
+
+  /**
+   * Read the value of one record the view sees. The overload also overrides
+   * `Object.prototype.valueOf` with no arguments, so a caller that coerces the
+   * service to a string still gets `toString` instead of this score lookup.
+   * @param view - owner and optional workspace.
+   * @param id - current record version.
+   * @returns the score from 0 to 100, or `undefined` when the view sees no current record with that id.
+   */
+  override valueOf(view: MemoryView, id: MemoryIdType): number | undefined
+  /**
+   * Implicit conversion of the service itself.
+   * @returns this service, leaving `toString` in charge of the coercion.
+   */
+  override valueOf(): this
+  override valueOf(view?: MemoryView, id?: MemoryIdType): number | undefined | this {
+    if (view === undefined || id === undefined) return this
+    const record = this.visible(view, id)
+    if (record === undefined || !isCurrent(record)) return undefined
+    return this.scoreRecord(view, record, Date.now())
+  }
+
+  /**
+   * Read the value of one episode the view sees.
+   * @param view - owner and optional project.
+   * @param id - stored episode.
+   * @returns the score from 0 to 100, or `undefined` when the episode is outside the view.
+   */
+  episodeValueOf(view: MemoryView, id: EpisodeIdType): number | undefined {
+    const episode = this.episode(view, id)
+    if (episode === undefined) return undefined
+    return this.scoreEpisode(episode, Date.now())
+  }
+
+  /**
    * Find active records of the same owner, scope, and kind whose value states
    * nearly the same thing as a pending write: the two values share at least
    * {@link DUPLICATE_COVERAGE} of the larger value's word set, and each holds
@@ -1650,6 +1896,7 @@ export class MemoryService extends Service {
     for (const record of versions) {
       await this.records.delete(record.id)
       this.unindexRecord(record.id)
+      this.usage.delete(record.id)
       await this.dropVector('fact', record.id)
     }
     return true
@@ -1801,11 +2048,11 @@ export class MemoryService extends Service {
       this.indexEpisode(updated)
       return updated
     }
-    // A full project makes room by dropping its oldest observation card: those are
-    // the derived, cheap layer, while summaries carry what the project learned.
+    // A full project makes room by dropping its lowest-value card: the derived,
+    // cheap layer loses to a summary that carries what the project learned.
     const stored = this.allEpisodes().filter(record => record.owner === request.owner && scopeProjectId(record.scope) === projectId)
     if (stored.length >= this.limits.maxEpisodesPerWorkspace) {
-      const evicted = await this.evictOldestObservation(stored, request.kind)
+      const evicted = await this.evictLowestValueEpisode(stored, request.kind)
       if (!evicted) {
         throw new MemoryError(`this project already stores ${this.limits.maxEpisodesPerWorkspace} episodes; delete unused ones first`, 'episodes-full')
       }
@@ -1906,25 +2153,129 @@ export class MemoryService extends Service {
   }
 
   /**
-   * Free one episode slot by dropping the oldest observation card, so a summary
-   * never loses to the derived layer. An observation write itself must not evict
-   * an observation: a card-in flow keeps its own bound instead of churning.
+   * Mark episodes as consolidated into one record so later consolidation
+   * passes skip them. Only episodes the view owns and that belong to its
+   * project are marked; unknown or foreign ids are skipped, and an episode
+   * already marked with the same record is left untouched.
+   * @param view - owner and project whose episodes may be marked.
+   * @param episodeIds - episode identities the caller consolidated.
+   * @param recordId - record the episodes consolidated into.
+   * @returns how many episodes this call newly marked.
+   */
+  async markEpisodesPromoted(view: MemoryView, episodeIds: readonly string[], recordId: MemoryIdType): Promise<number> {
+    const workspace = view.workspace
+    if (workspace === undefined) return 0
+    let marked = 0
+    for (const id of episodeIds) {
+      const episode = this.episodes.get(EpisodeId(id))
+      if (episode === undefined) continue
+      if (episode.owner !== view.owner || scopeProjectId(episode.scope) !== workspace.id) continue
+      if (episode.promotedTo === recordId) continue
+      await this.episodes.update(episode.id, record => ({ ...record, promotedTo: recordId }))
+      marked += 1
+    }
+    return marked
+  }
+
+  /**
+   * Free one episode slot by dropping the lowest-value episode, so the project
+   * keeps what a later Session would actually use. Observations go before
+   * summaries: a card is the derived layer, while a summary carries what the
+   * project learned. An observation write itself must not evict an observation,
+   * so a card-in flow keeps its own bound instead of churning.
    * @param stored - current episodes of that project.
    * @param incoming - kind of the episode asking for a slot.
    * @returns whether a slot was freed.
    */
-  private async evictOldestObservation(
+  private async evictLowestValueEpisode(
     stored: readonly EpisodeRecord[],
     incoming: EpisodeRecord['kind'],
   ): Promise<boolean> {
     if (incoming !== 'summary') return false
-    const victim = stored
-      .filter(record => record.kind === 'observation')
-      .sort((left, right) => left.createdAt - right.createdAt)[0]
+    const now = Date.now()
+    const ranked = stored
+      .map((record, index) => ({ record, index, value: this.scoreEpisode(record, now) }))
+      .sort((left, right) => left.value - right.value
+        || left.record.createdAt - right.record.createdAt
+        || left.index - right.index)
+    const victim = ranked.find(entry => entry.record.kind === 'observation') ?? ranked[0]
+    /* v8 ignore next -- a full project stores at least one episode */
     if (victim === undefined) return false
-    await this.dropVector('episode', victim.id)
-    await this.episodes.delete(victim.id)
-    this.unindexEpisode(victim.id)
+    if (!(await this.archive('episode', victim.record))) return false
+    await this.episodes.delete(victim.record.id)
+    this.unindexEpisode(victim.record.id)
+    this.usage.delete(victim.record.id)
+    await this.dropVector('episode', victim.record.id)
+    return true
+  }
+
+  /**
+   * Drop the candidates of one owner and scope whose value fell below
+   * `candidateMinValue` and whose grace window has passed. A record a person
+   * pinned is never pruned, and an archived object that cannot be written keeps
+   * its slot for a later retry.
+   * @param owner - record owner.
+   * @param scope - profile or workspace the write targets.
+   * @param now - current epoch milliseconds.
+   * @param entity - normalized subject of the pending write, whose own identity is kept.
+   * @param key - normalized attribute of the pending write, whose own identity is kept.
+   */
+  private async pruneLowValueCandidates(
+    owner: MemoryOwner,
+    scope: MemoryScope,
+    now: number,
+    entity: string,
+    key: string,
+  ): Promise<void> {
+    const grace = this.limits.candidateGraceHours * 3_600_000
+    const floor = this.limits.candidateMinValue
+    const view = this.viewOfScope(owner, scope)
+    for (const record of this.all()) {
+      if (record.owner !== owner || !sameScope(record.scope, scope) || !isCurrent(record)) continue
+      if (record.entity === entity && record.key === key) continue
+      if (record.status !== 'candidate' || record.pinned) continue
+      if (now - record.updatedAt < grace) continue
+      if (this.scoreRecord(view, record, now) >= floor) continue
+      if (!(await this.archive('record', record))) continue
+      await this.records.delete(record.id)
+      this.unindexRecord(record.id)
+      this.usage.delete(record.id)
+      await this.dropVector('fact', record.id)
+    }
+  }
+
+  /**
+   * Free one record slot by dropping the lowest-value record of one owner and
+   * scope: an unpinned candidate first, then an unpinned active record whose
+   * value is below {@link MIN_ACTIVE_EVICTION_VALUE}. A pinned record is never a
+   * victim, and a record whose archive write fails keeps its slot.
+   * @param owner - record owner.
+   * @param scope - profile or workspace that is full.
+   * @param stored - current records of that owner and scope.
+   * @param now - current epoch milliseconds.
+   * @returns whether a slot was freed.
+   */
+  private async evictLowestValueRecord(
+    owner: MemoryOwner,
+    scope: MemoryScope,
+    stored: readonly MemoryRecord[],
+    now: number,
+  ): Promise<boolean> {
+    const view = this.viewOfScope(owner, scope)
+    const ranked = stored
+      .map((record, index) => ({ record, index, value: this.scoreRecord(view, record, now) }))
+      .sort((left, right) => left.value - right.value
+        || left.record.updatedAt - right.record.updatedAt
+        || left.index - right.index)
+    const victim = ranked.find(entry => !entry.record.pinned && entry.record.status === 'candidate')
+      ?? ranked.find(entry => !entry.record.pinned && entry.record.status === 'active'
+        && entry.value < MIN_ACTIVE_EVICTION_VALUE)
+    if (victim === undefined) return false
+    if (!(await this.archive('record', victim.record))) return false
+    await this.records.delete(victim.record.id)
+    this.unindexRecord(victim.record.id)
+    this.usage.delete(victim.record.id)
+    await this.dropVector('fact', victim.record.id)
     return true
   }
 
@@ -1996,6 +2347,7 @@ export class MemoryService extends Service {
       if (!(await this.archive('episode', record))) continue
       await this.episodes.delete(record.id)
       this.unindexEpisode(record.id)
+      this.usage.delete(record.id)
       await this.dropVector('episode', record.id)
     }
   }
@@ -2026,6 +2378,7 @@ export class MemoryService extends Service {
       if (!excess.has(record.id) && (cutoff === undefined || record.createdAt >= cutoff)) continue
       if (!(await this.archive('record', record))) continue
       await this.records.delete(record.id)
+      this.usage.delete(record.id)
     }
   }
 
@@ -2053,10 +2406,22 @@ export class MemoryService extends Service {
    * vector similarity. The same pool and fallback rules as record search apply.
    * `excludeSession` keeps the caller's own work out of the result, and
    * `minScore` drops weak single-word matches from recency-ordered pools.
+   * Returned episodes count as used, which raises their value score.
    * @param request - view, text, optional kinds, time bounds, session exclusion, match floor, limit, and cancellation.
    * @returns at most `limit` episodes, best match first.
    */
   async searchEpisodes(request: EpisodeSearchRequest): Promise<readonly EpisodeRecord[]> {
+    const episodes = await this.rankEpisodes(request)
+    this.noteUsage(episodes.map(episode => episode.id))
+    return episodes
+  }
+
+  /**
+   * Rank the view's episodes against free text without recording usage.
+   * @param request - view, text, optional kinds, time bounds, session exclusion, match floor, limit, and cancellation.
+   * @returns at most `limit` episodes, best match first.
+   */
+  private async rankEpisodes(request: EpisodeSearchRequest): Promise<readonly EpisodeRecord[]> {
     await this.refresh()
     const candidates = (await this.episodeCandidates(request))
       .filter(record => request.excludeSession === undefined || record.source.sessionId !== request.excludeSession)
@@ -2181,6 +2546,7 @@ export class MemoryService extends Service {
     if (this.episode(view, id) === undefined) return false
     await this.episodes.delete(id)
     this.unindexEpisode(id)
+    this.usage.delete(id)
     await this.dropVector('episode', id)
     return true
   }

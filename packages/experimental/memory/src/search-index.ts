@@ -489,9 +489,10 @@ export class MemoryIndex {
    */
   nearestRecordIds(view: MemoryView, query: Float32Array, limit: number, model: string): string[] {
     const workspaceId = view.workspace?.id ?? null
+    const profile = view.profile !== false
     const scope = workspaceId === null
-      ? "r.scope_kind = 'profile'"
-      : "(r.scope_kind = 'profile' OR r.workspace_id = ?)"
+      ? profile ? "r.scope_kind = 'profile'" : '0'
+      : profile ? "(r.scope_kind = 'profile' OR r.workspace_id = ?)" : 'r.workspace_id = ?'
     const params: string[] = [model, view.owner]
     if (workspaceId !== null) params.push(workspaceId)
     /* v8 ignore start -- the native accelerator needs the packaged sqlite-vec binary; tests cover the fallback. */
@@ -554,9 +555,10 @@ export class MemoryIndex {
    */
   searchRecordIds(search: RecordIndexSearch): string[] {
     const workspaceId = search.view.workspace?.id ?? null
+    const profile = search.view.profile !== false
     const scope = workspaceId === null
-      ? "r.scope_kind = 'profile'"
-      : "(r.scope_kind = 'profile' OR r.workspace_id = ?)"
+      ? profile ? "r.scope_kind = 'profile'" : '0'
+      : profile ? "(r.scope_kind = 'profile' OR r.workspace_id = ?)" : 'r.workspace_id = ?'
     const scopeParams: string[] = workspaceId === null ? [] : [workspaceId]
     const kind = search.kind ?? null
     const tokens = queryTokens(search.text, search.alternatives)

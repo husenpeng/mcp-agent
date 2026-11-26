@@ -59,6 +59,8 @@ kind: "package-reference"
 | `versionRetentionDays` | `90` | 被取代版本保留天数；`0` 保留全部版本 |
 | `maxVersionsPerRecord` | `10` | 每个身份保留的被取代版本数；当前版本不计入 |
 | `summaryRetentionDays` | `365` | 总结情节保留天数；观察情节使用 `episodeRetentionDays` |
+| `candidateMinValue` | `20` | 候选值低于该值且存活时间超过 `candidateGraceHours` 时可被剪除 |
+| `candidateGraceHours` | `72` | 候选在值低于 `candidateMinValue` 被剪除前保留名额的小时数 |
 | `vecExtensionPath` | 已安装的平台包 | sqlite-vec 扩展路径（不含平台后缀）；未设置时加载随包的平台二进制，缺失则用进程内精确余弦 |
 | `coldArchivePath` | 未设置 | 接收被修剪记录的月度 JSONL 目录；未设置时直接删除 |
 | `coldArchiveRetentionMonths` | `6` | 保留的月度冷归档文件数 |
@@ -77,7 +79,7 @@ kind: "package-reference"
 
 ### 所有者与范围
 
-`accessOf(session)` 回答一个会话现在能使用哪些记录。没有 `ctx.tomatoAccount`（没有网关，或网关未配置 auth_service）时，所有记录都属于本地所有者 `local`。有它时，所有者是已登录账号的 `account:<id>`，每次调用时读取，因此登录或切换账号从下一次操作起生效。确认退出登录后返回 `sign-in-required`，网关尚未验证账号状态时返回 `account-loading`；两种状态下消费方都不能读也不能写，且只有 `sign-in-required` 可以撤回快照。得到的视图包含该所有者的画像记录；会话有项目目录时，还包含该所有者在这个工作区的记录。`accessFor(path)` 是同一视图的目录版本：没有 Session 的运行（例如 crew run）按它的工作目录解析视图，目录不可用则退回仅有画像记录。本地所有者写入的记录不会出现在账号下，反之亦然。
+`accessOf(session)` 回答一个会话现在能使用哪些记录。没有 `ctx.tomatoAccount`（没有网关，或网关未配置 auth_service）时，所有记录都属于本地所有者 `local`。有它时，所有者是已登录账号的 `account:<id>`，每次调用时读取，因此登录或切换账号从下一次操作起生效。确认退出登录后返回 `sign-in-required`，网关尚未验证账号状态时返回 `account-loading`；两种状态下消费方都不能读也不能写，且只有 `sign-in-required` 可以撤回快照。得到的视图包含该所有者的画像记录；会话有项目目录时，还包含该所有者在这个工作区的记录。`accessFor(path)` 是同一视图的目录版本：没有 Session 的运行（例如 crew run）按它的工作目录解析视图，目录不可用则退回仅有画像记录。本地所有者写入的记录不会出现在账号下，反之亦然。 提供者可以通过 `registerNamespaceResolver` 隔离一个会话的记录：第一个给出答案的 resolver 返回命名空间 identity，以及 profile records 是否仍可见。`accessOf(session)` 与 `accessOfHeader(header)` 随后把该 identity 当作 workspace id，而不是解析会话目录，因此不同命名空间的记录不会相遇；`includeProfile: false` 会让该所有者的 profile records 从视图、注入快照、搜索与评分中隐藏。`accessOfHeader` 从不唤醒会话，只按持久化 header 解析封闭会话，因此手机读取机器人会话时看到同一命名空间。
 
 ### 记录与生命周期
 
@@ -85,9 +87,15 @@ kind: "package-reference"
 
 项目身份在挂载 `ctx.workspaceRegistry` 时取注册表的 `WorkspaceId`，否则取由规范化目录派生的确定性 `pw:<digest>`；linked Git worktree 采用其 `.git` 文件经 `commondir` 指明的仓库的临时身份，因此按工单各自 checkout 的工作读写同一份项目历史，而常规 checkout、其下级目录和 submodule 仍各自独立。记忆域是版本 4，声明 `compatibleVersions: [1, 2, 3]`；情节域是版本 2，声明 `compatibleVersions: [1]`。激活时把 v2 之前的纯路径 scope 映射到解析出的身份，把 v3 之前的记录映射到版本起点，注册表稍后挂载时再把临时身份重映射为它的 id。可见性按身份比较，`path` 只作展示快照。既没有身份也没有路径的 scope 以 `invalid-scope` 拒绝。
 
+### 价值评分与容量
+
+`recordValue()` 与 `episodeValue()` 由对象自身的字段加上本次 Host 运行的使用信号，把一条存储对象评成 0 到 100 分，因此同样的输入总得到同一个数。记录的分数来自：生效 40、置顶 25、画像范围 10、类别权重（constraint 12、decision 9、preference 8、fact 5）、每条陈述 3 分至多五条、带原话 8、每个结构邻居 2 分至多五个、衰减的新近度（12 分，每天 −0.4）、每次使用 3 分至多五次、14 天内用过再加 6、带待定提案 5，键名指向派生身份而不是属性时 −15。情节的分数来自：总结 40 或观察 15、每条事实 4 分至多五条、有叙述 6、已提升 8、类型权重（lesson 与 discovery 10、file-change 8、summary 6、command 与未知类型 4、failure 2）、衰减的新近度（12 分，每天 −0.133）、每次使用 3 分至多五次。两者都夹在 0–100。`valueOf(view, id)` 与 `episodeValueOf(view, id)` 读取单条分数，`rankCandidates(view, limit)` 按分数从高到低、再按更新时间从新到旧排出一个视图的候选，`recall()` 或 `searchEpisodes()` 返回的每个 id 都记为一次使用。
+
+容量按这些分数腾位。工作区或画像在写入达到上限时，淘汰该所有者与范围内价值最低的记录而不是直接拒绝：先淘汰未置顶的候选，再淘汰价值已低于 40 的未置顶生效记录，置顶记录从不淘汰。冷归档写入失败时记录留在热存储；没有任何可淘汰对象时，写入仍以 `workspace-full` 或 `profile-full` 拒绝。每次写入还会剪除该所有者与范围内价值低于 `candidateMinValue`、且最后更新时间早于 `candidateGraceHours` 的候选。项目达到 `maxEpisodesPerWorkspace` 时同样腾位：先淘汰价值最低的观察情节，只有项目已无观察情节时才淘汰总结情节；冷归档写不下被淘汰对象时该写入以 `episodes-full` 拒绝。按保留天数的剪除仍是每个情节的绝对上界。
+
 ### 项目历史
 
-压缩后的工具调用以情节形式存放在 `tomato_memory_episodes` 域中，与显式记录分开。一条情节携带所有者、项目目录、类别（`observation` 或 `summary`）、类型、标题、副标题、叙述、事实、概念、读取与修改的文件、工具、内容指纹，以及来源 Session 与工具调用。`rememberEpisode()` 只追加；同一所有者、同一项目中重复的指纹只更新该记录的时间戳，因此重试的调用不会重复追加。`searchEpisodes()` 按词法覆盖率排序，挂载提供方时按相同 `semanticWeight`、`maxSemanticCandidates` 与 `semanticFloor` 限制混入向量相似度；它可按类别、时间与 `excludeSession` 过滤，并丢弃低于可选 `minScore` 的匹配，因此注入的索引不会重复当前会话自己的刚完成工作，也不会被单个词的巧合带偏。`episodeTimeline()` 以某个锚点为中心返回窗口。`history()` 选取最新的总结以及与会话首条消息最相关的情节，受 `historySummaries` 与 `historyEpisodes` 限制，并接受相同的 `excludeSession` 与 `minScore` 选项。`promote()` 把不同会话中首条事实词集重合达到 `DUPLICATE_COVERAGE` 的观察情节分组，为每组写入一条候选工作区记录（或复用已经陈述该事实、或已占用派生 `project/<concept>-<digest>` 键的记录），并给每个被分组的情节写入 `promotedTo`。被三个不同会话重复的同一条教训会成为一条 `pitfall` constraint 候选，其值注明重复次数；重复只决定主题，不决定权威，规则仍要等人确认后才进入会话。失败观察和只有退出码的事实永远不会提升：失败调用的首条事实是错误信息，不是关于项目的陈述。`rememberEpisode()` 会丢弃生效工作区记录已经陈述的事实，同一条陈述不会同时进入两条轨。早于 `episodeRetentionDays` 的观察情节与早于 `summaryRetentionDays` 的总结情节，在写入后续情节时被剪除，并走同一套冷归档。`forgetEpisode()` 删除一条。没有项目目录的会话没有情节。`rememberEpisode()` 在尺寸检查前用同样的规则归一化情节类型与每个文本字段，并按存储上限裁剪每个字段与列表，因此存下的情节是规范文本且满足情节 schema；空标题会以 `empty-value` 拒绝，超长类型以 `invalid-identifier` 拒绝。
+压缩后的工具调用以情节形式存放在 `tomato_memory_episodes` 域中，与显式记录分开。一条情节携带所有者、项目目录、类别（`observation` 或 `summary`）、类型、标题、副标题、叙述、事实、概念、读取与修改的文件、工具、内容指纹，以及来源 Session 与工具调用。`rememberEpisode()` 只追加；同一所有者、同一项目中重复的指纹只更新该记录的时间戳，因此重试的调用不会重复追加。`searchEpisodes()` 按词法覆盖率排序，挂载提供方时按相同 `semanticWeight`、`maxSemanticCandidates` 与 `semanticFloor` 限制混入向量相似度；它可按类别、时间与 `excludeSession` 过滤，并丢弃低于可选 `minScore` 的匹配，因此注入的索引不会重复当前会话自己的刚完成工作，也不会被单个词的巧合带偏。`episodeTimeline()` 以某个锚点为中心返回窗口。`history()` 选取最新的总结以及与会话首条消息最相关的情节，受 `historySummaries` 与 `historyEpisodes` 限制，并接受相同的 `excludeSession` 与 `minScore` 选项。`promote()` 把不同会话中首条事实词集重合达到 `DUPLICATE_COVERAGE` 的观察情节分组，为每组写入一条候选工作区记录（或复用已经陈述该事实、或已占用派生 `project/<concept>-<digest>` 键的记录），并给每个被分组的情节写入 `promotedTo`。`markEpisodesPromoted(view, episodeIds, recordId)` 把视图自己的情节标记为已整合进某条记录——dreaming 这类整合消费方用它让已提升的事实不再反复出现——跳过未知或外来的 id，返回本次新标记的数量。被三个不同会话重复的同一条教训会成为一条 `pitfall` constraint 候选，其值注明重复次数；重复只决定主题，不决定权威，规则仍要等人确认后才进入会话。失败观察和只有退出码的事实永远不会提升：失败调用的首条事实是错误信息，不是关于项目的陈述。`rememberEpisode()` 会丢弃生效工作区记录已经陈述的事实，同一条陈述不会同时进入两条轨。早于 `episodeRetentionDays` 的观察情节与早于 `summaryRetentionDays` 的总结情节，在写入后续情节时被剪除，并走同一套冷归档。`forgetEpisode()` 删除一条。没有项目目录的会话没有情节。`rememberEpisode()` 在尺寸检查前用同样的规则归一化情节类型与每个文本字段，并按存储上限裁剪每个字段与列表，因此存下的情节是规范文本且满足情节 schema；空标题会以 `empty-value` 拒绝，超长类型以 `invalid-identifier` 拒绝。
 
 ### 本地向量缓存
 
@@ -99,7 +107,7 @@ kind: "package-reference"
 
 ### 失败
 
-`remember()` 以 `MemoryError` 拒绝，代码为 `invalid-identifier`、`invalid-scope`、`empty-value`、`value-too-large`、`workspace-full` 或 `profile-full`。当存储域不符合其 schema，或某个存储键与记录 id 不一致时，激活会被拒绝。没有头部目录、或其目录已不存在的会话只能看到画像记录。
+`remember()` 以 `MemoryError` 拒绝，代码为 `invalid-identifier`、`invalid-scope`、`empty-value`、`value-too-large`、`workspace-full` 或 `profile-full`；两个容量代码表示该范围内没有可淘汰的记录。当存储域不符合其 schema，或某个存储键与记录 id 不一致时，激活会被拒绝。没有头部目录、或其目录已不存在的会话只能看到画像记录。
 
 -----
 
@@ -159,6 +167,8 @@ kind: "package-reference"
 - **词法重复提示** — `duplicates()` 只比较词集合；换了说法的改写不会被报告，而报告从不阻止或改变写入。
 - **跨进程读取滞后一个检查间隔** — 另一个 Host 进程写入的记录，要等 `refreshIntervalMs` 与下一次异步读取之后才进入本进程的快照与检索；不提供变更令牌的后端从不重读。侧车索引合并而非替换行，因此记录已在别处被删除的索引行由读取方过滤，而不是被删除。同一身份的写入在锁文件内串行并重读域，较新版本会立即关闭较旧版本；在 `writeLockTimeoutMs` 内拿不到锁的写入报 `write-busy`。
 - **按记录布局只能单向升级** — 早于该布局的版本只读未被改动的 `<unit>.json`，因此降级会看不到升级后写入的全部记录。引导会在旧文件旁留下 `<unit>.migrated.json`；降级前请先备份。
+- **使用计数只在进程内** —— 价值评分背后的命中次数与最近使用时间只存在于本次 Host 进程，重启即清零，也不与写同一个主目录的其他 Host 进程共享。
+- **价值权重是固定常量** —— 这些权重是本包的编译期选择，不是可训练或可调模型；派生身份惩罚只匹配键前缀或 32 字符摘要后缀，因此自身带 8 字符摘要的提升键会按普通属性计分。
 - **保留策略在写入时执行** — 被取代版本在下一次替换同一身份时修剪，过期情节在下一次写入同一项目的情节时修剪；没有周期清扫器，冷归档是只追加的月度 JSONL，没有导入路径。
 - **全域扫描** — list、snapshot、related、stats 与 history 仍在内存中过滤全部记录；`indexPath` 把 recall 与情节检索移到 FTS5，其余读取仍由每工作区上限约束。
 

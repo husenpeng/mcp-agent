@@ -33,6 +33,22 @@ export interface MemorySnapshotCounts {
   readonly history: number
 }
 
+/** One candidate a turn-end announcement asks about. */
+export interface MemoryFlowCandidate {
+  /** Record identity the confirm and dismiss commands take. */
+  readonly id: string
+  /** Subject the statement is about. */
+  readonly entity: string
+  /** Attribute of that subject. */
+  readonly key: string
+  /** The statement itself. */
+  readonly value: string
+  /** Value score the Host ranked the candidate by, 0 to 100. */
+  readonly score?: number
+  /** Times an independent write stated it. */
+  readonly evidence?: number
+}
+
 /** One row of the memory processing flow. */
 export interface MemoryFlowItem {
   /** Event seq that produced the row. */
@@ -51,6 +67,10 @@ export interface MemoryFlowItem {
   readonly lines: readonly string[]
   /** Heading counts of an injected snapshot. */
   readonly counts?: MemorySnapshotCounts
+  /** Turn whose end produced a candidates row. */
+  readonly turn?: number
+  /** Candidates a turn-end announcement asks about, highest value first. */
+  readonly candidates?: readonly MemoryFlowCandidate[]
   /** Records this row can act on, each with the command that acts on it. */
   readonly actions?: readonly MemoryFlowAction[]
 }
@@ -244,30 +264,37 @@ function rowOf(event: SessionEvent, calls: CallNames): MemoryFlowItem | undefine
   }
   if (suffix === 'candidates') {
     const records = objectField(data, 'candidates')
-    const lines = Array.isArray(records)
-      ? records.flatMap((record) => {
+    const turn = numberField(data, 'turn')
+    const candidates = Array.isArray(records)
+      ? records.flatMap((record): MemoryFlowCandidate[] => {
         const entity = stringField(record, 'entity')
         const key = stringField(record, 'key')
         const id = stringField(record, 'id')
         if (entity === undefined || key === undefined || id === undefined) return []
-        const value = stringField(record, 'value') ?? ''
+        const score = numberField(record, 'score')
         const evidence = numberField(record, 'evidence')
-        const replaces = stringField(record, 'proposalFor')
-        const marks = [
-          ...evidence === undefined || evidence < 2 ? [] : [`x${evidence}`],
-          ...replaces === undefined ? [] : [`replaces ${replaces}`],
-        ]
-        return [`${entity} / ${key}: ${value}${marks.length === 0 ? '' : ` (${marks.join(', ')})`} → ${id}`]
+        return [{
+          id,
+          entity,
+          key,
+          value: stringField(record, 'value') ?? '',
+          ...score === undefined ? {} : { score },
+          ...evidence === undefined ? {} : { evidence },
+        }]
       })
       : []
-    const actions = Array.isArray(records)
-      ? records.flatMap((record) => {
-        const id = stringField(record, 'id')
-        return id === undefined
-          ? []
-          : [{ id, confirm: `/memory confirm ${id}`, dismiss: `/memory dismiss ${id}` }]
-      })
-      : []
+    const lines = candidates.map(({ id, entity, key, value, evidence, score }) => {
+      const marks = [
+        ...evidence === undefined || evidence < 2 ? [] : [`x${evidence}`],
+        ...score === undefined ? [] : [`score ${score}`],
+      ]
+      return `${entity} / ${key}: ${value}${marks.length === 0 ? '' : ` (${marks.join(', ')})`} → ${id}`
+    })
+    const actions = candidates.map(candidate => ({
+      id: candidate.id,
+      confirm: `/memory confirm ${candidate.id}`,
+      dismiss: `/memory dismiss ${candidate.id}`,
+    }))
     return {
       seq: event.seq,
       time: event.time,
@@ -276,6 +303,8 @@ function rowOf(event: SessionEvent, calls: CallNames): MemoryFlowItem | undefine
       title: suffix,
       detail: bounded(JSON.stringify(data)),
       lines,
+      ...turn === undefined ? {} : { turn },
+      ...candidates.length === 0 ? {} : { candidates },
       ...actions.length === 0 ? {} : { actions },
     }
   }

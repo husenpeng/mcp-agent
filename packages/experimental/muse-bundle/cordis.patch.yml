@@ -2,13 +2,16 @@
     - id: optional-memory
       name: '@tomato/experimental-memory'
 
+    # Semantic retrieval is on by default. A provider that is unreachable keeps
+    # lexical ranking, so the surface still works without a local embedder.
     - id: optional-embeddings-http
       name: '@tomato/experimental-embeddings-http'
-      disabled: true
       config:
         baseUrl: http://127.0.0.1:11434/v1
         model: nomic-embed-text
         dimensions: 768
+        # A loopback endpoint that refuses the connection must not stall a search.
+        timeoutMs: 2000
 
     - id: optional-tool-memory
       name: '@tomato/experimental-tool-memory'
@@ -17,13 +20,14 @@
         # cheap model where the conversation model is expensive.
         capture: true
 
+    # Dreaming consolidates while the Host is idle; a new turn aborts it.
+    # `candidates` records proposed changes for a person to confirm instead of
+    # rewriting active memory on its own.
     - id: optional-memory-dream
       name: '@tomato/memory-dream'
-      disabled: true
       config:
-        # Offline consolidation: report mode by default, enable when ready.
-        enabled: false
-        applyMode: report
+        enabled: true
+        applyMode: candidates
 
     - id: optional-focus
       name: '@tomato/experimental-focus'

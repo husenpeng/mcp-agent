@@ -31,6 +31,7 @@ import Approval from '@tomato/user-approval'
 import * as Memory from '@tomato/experimental-memory'
 import * as MemoryTools from '@tomato/experimental-tool-memory'
 import * as EmbeddingsHttp from '@tomato/experimental-embeddings-http'
+import * as MemoryDream from '@tomato/memory-dream'
 import * as Focus from '@tomato/experimental-focus'
 import MuseInsights from '@tomato/experimental-muse-insights'
 import SessionQuerySqlite from '@tomato/session-query-sqlite'
@@ -58,6 +59,7 @@ const MODULES: Readonly<Record<string, object>> = {
   '@tomato/experimental-memory': Memory,
   '@tomato/experimental-embeddings-http': EmbeddingsHttp,
   '@tomato/experimental-tool-memory': MemoryTools,
+  '@tomato/memory-dream': MemoryDream,
   '@tomato/experimental-focus': Focus,
   '@tomato/experimental-muse-insights': MuseInsights,
 }
@@ -187,10 +189,10 @@ it('publishes one default-off layer whose rows are its only runtime dependencies
     {
       id: 'optional-embeddings-http',
       name: '@tomato/experimental-embeddings-http',
-      disabled: true,
-      config: { baseUrl: 'http://127.0.0.1:11434/v1', model: 'nomic-embed-text', dimensions: 768 },
+      config: { baseUrl: 'http://127.0.0.1:11434/v1', model: 'nomic-embed-text', dimensions: 768, timeoutMs: 2000 },
     },
     { id: 'optional-tool-memory', name: '@tomato/experimental-tool-memory', config: { capture: true } },
+    { id: 'optional-memory-dream', name: '@tomato/memory-dream', config: { enabled: true, applyMode: 'candidates' } },
     { id: 'optional-focus', name: '@tomato/experimental-focus' },
     { id: 'optional-muse-insights', name: '@tomato/experimental-muse-insights' },
   ])
@@ -201,6 +203,7 @@ it('publishes one default-off layer whose rows are its only runtime dependencies
       '@tomato/experimental-memory',
       '@tomato/experimental-muse-insights',
       '@tomato/experimental-tool-memory',
+      '@tomato/memory-dream',
     ])
 })
 

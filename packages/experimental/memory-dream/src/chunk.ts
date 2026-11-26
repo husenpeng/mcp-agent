@@ -37,8 +37,10 @@ export function chunkWorklist(
   // Build adjacency: targets sharing any record id are connected
   const recordToTargets = new Map<string, number[]>()
   for (let i = 0; i < targets.length; i++) {
+    /* v8 ignore start -- the loop bound keeps `i` inside `targets` */
     const target = targets[i]
     if (target === undefined) continue
+    /* v8 ignore stop */
     for (const recordId of target.recordIds) {
       const existing = recordToTargets.get(recordId) ?? []
       existing.push(i)
@@ -64,11 +66,15 @@ export function chunkWorklist(
   }
 
   for (const indices of recordToTargets.values()) {
+    /* v8 ignore start -- `recordToTargets` only holds indices it was given */
     const first = indices[0]
     if (first === undefined) continue
+    /* v8 ignore stop */
     for (let i = 1; i < indices.length; i++) {
+      /* v8 ignore start -- `recordToTargets` only holds indices it was given */
       const idx = indices[i]
       if (idx !== undefined) union(first, idx)
+      /* v8 ignore stop */
     }
   }
 
@@ -108,9 +114,11 @@ export function chunkWorklist(
     currentTokens += componentTokens
   }
 
+  /* v8 ignore start -- every loop iteration ends with a non-empty buffer */
   if (currentTargets.length > 0) {
     chunks.push({ index: chunks.length, targets: currentTargets, estimatedTokens: currentTokens })
   }
+  /* v8 ignore stop */
 
   return chunks
 }

@@ -430,6 +430,7 @@ describe('limits', () => {
       maxEpisodesPerWorkspace: 500, maxEpisodeChars: 8000, episodeRetentionDays: 90,
       historySummaries: 1, historyEpisodes: 5, maxEmbeddingVectors: 2000,
       versionRetentionDays: 90, maxVersionsPerRecord: 10, summaryRetentionDays: 365,
+      candidateMinValue: 20, candidateGraceHours: 72,
       refreshIntervalMs: 1000, writeLockTimeoutMs: 2000, writeLockStaleMs: 30_000,
     })
     expect(() => resolveMemoryLimits({ maxRecallResults: 0 })).toThrow('maxRecallResults must be a positive safe integer')
@@ -445,6 +446,8 @@ describe('limits', () => {
     expect(() => resolveMemoryLimits({ refreshIntervalMs: -1 })).toThrow('refreshIntervalMs must be a non-negative safe integer')
     expect(() => resolveMemoryLimits({ writeLockTimeoutMs: 0 })).toThrow('writeLockTimeoutMs must be a positive safe integer')
     expect(() => resolveMemoryLimits({ writeLockStaleMs: 0 })).toThrow('writeLockStaleMs must be a positive safe integer')
+    expect(() => resolveMemoryLimits({ candidateMinValue: 101 })).toThrow('candidateMinValue must be a number from 0 to 100')
+    expect(() => resolveMemoryLimits({ candidateMinValue: Number.NaN })).toThrow('candidateMinValue must be a number from 0 to 100')
   })
 })
 
@@ -746,6 +749,41 @@ describe('MemoryService', () => {
     // A run without a Session resolves its view by directory.
     expect(await memory.accessFor(link)).toEqual(first)
     expect(await memory.accessFor(join(directory, 'gone'))).toEqual({ kind: 'available', view: { owner: OWNER } })
+  })
+
+  it('isolates one Session namespace and hides profile records from it', async () => {
+    const { ctx, memory } = await harness()
+    const directory = await realpath(await tempDirectory())
+    memory.registerNamespaceResolver(({ header }) => {
+      const preset = header.agentPreset
+      if (preset === undefined || !preset.startsWith('robot:')) return undefined
+      return { namespace: preset, includeProfile: false }
+    })
+    const session = ctx.sessions.create(SessionId('robot-a'), {
+      meta: { cwd: directory, agentPreset: 'robot:a' },
+    })
+    const access = await memory.accessOf(session)
+    expect(access).toEqual({
+      kind: 'available',
+      view: { owner: OWNER, workspace: { id: ProjectId('robot:a'), path: directory }, profile: false },
+    })
+    if (access.kind !== 'available') throw new Error('expected an available namespace view')
+    expect(await memory.accessOfHeader(session.header)).toEqual(access)
+
+    // A record in another robot's namespace, and a profile record, stay invisible here.
+    const other = { kind: 'workspace', workspaceId: ProjectId('robot:b'), path: directory } as const
+    const mine = { kind: 'workspace', workspaceId: ProjectId('robot:a'), path: directory } as const
+    const otherRecord = await memory.remember(request({ scope: other, entity: 'robot', key: 'other' }))
+    const profileRecord = await memory.remember(request({ scope: PROFILE, entity: 'user', key: 'name' }))
+    const mineRecord = await memory.remember(request({ scope: mine, entity: 'robot', key: 'mine' }))
+    expect(memory.list(access.view).map(record => record.id)).toEqual([mineRecord.id])
+    expect(memory.snapshot(access.view)).toEqual([])
+
+    // The ordinary view still sees the profile record and neither robot namespace.
+    const ordinary = await memory.accessOf(ctx.sessions.create(SessionId('ordinary'), { meta: { cwd: directory } }))
+    if (ordinary.kind !== 'available') throw new Error('expected an available ordinary view')
+    expect(memory.list(ordinary.view).map(record => record.id)).toEqual([profileRecord.id])
+    expect(memory.list(ordinary.view).some(record => record.id === otherRecord.id)).toBe(false)
   })
 
   it('gives a linked Git worktree the project identity of its repository', async () => {
@@ -2096,6 +2134,24 @@ describe('project history', () => {
     expect(await memory.promote(VIEW_A)).toEqual([])
   })
 
+  it('marks episodes consolidated into a record and skips foreign or unknown ids', async () => {
+    const { memory } = await harness()
+    const first = await memory.rememberEpisode(episodeRequest({ fingerprint: 'mark-a' }))
+    const second = await memory.rememberEpisode(episodeRequest({ fingerprint: 'mark-b', source: { sessionId: SessionId('s2') } }))
+    const foreign = await memory.rememberEpisode(episodeRequest({ fingerprint: 'mark-c', scope: { kind: 'project', path: '/work/b' } }))
+    const record = await memory.remember(request())
+
+    const marked = await memory.markEpisodesPromoted(VIEW_A, [first.id, second.id, 'episode-missing', foreign.id], record.id)
+
+    expect(marked).toBe(2)
+    const stored = memory.listEpisodes(VIEW_A)
+    expect(stored).toHaveLength(2)
+    expect(stored.every(episode => episode.promotedTo === record.id)).toBe(true)
+    expect(memory.listEpisodes(VIEW_B)[0]?.promotedTo).toBeUndefined()
+    expect(await memory.markEpisodesPromoted(VIEW_A, [first.id], record.id)).toBe(0)
+    expect(await memory.markEpisodesPromoted({ owner: OWNER }, [first.id], record.id)).toBe(0)
+  })
+
   it('never promotes a failure observation or a bare exit code', async () => {
     const { memory } = await harness()
     await memory.rememberEpisode(episodeRequest({
@@ -2468,5 +2524,246 @@ describe('vector cache activation failures', () => {
     const warn = vi.spyOn(ctx.logger, 'warn')
     await expect(new MemoryService(ctx, {})[Service.init]()).rejects.toThrow('stored vector key')
     expect(warn).toHaveBeenCalledWith(expect.stringContaining('closing the vector domain after a key mismatch failed'))
+  })
+})
+
+describe('value policy', () => {
+  /** One observation episode of workspace A. */
+  function observation(overrides: Partial<RememberEpisodeRequest> = {}): RememberEpisodeRequest {
+    return {
+      owner: OWNER,
+      scope: { kind: 'project', workspaceId: VIEW_A.workspace?.id, path: VIEW_A.workspace?.path },
+      kind: 'observation',
+      type: 'command',
+      title: 'bash: pnpm run test',
+      narrative: 'Ran the suite.',
+      fingerprint: 'fp-1',
+      source: { sessionId: SessionId('session-1') },
+      ...overrides,
+    }
+  }
+
+  it('evicts the lowest-value candidate to admit a write and keeps a pinned rule', async () => {
+    const { memory } = await harness({ config: { maxRecordsPerWorkspace: 2 } })
+    const pinned = await memory.remember(request({ key: 'rule', value: 'Always answer briefly', pinned: true }))
+    const weak = await memory.remember(request({ key: 'note', value: 'Soundcheck note', status: 'candidate' }))
+    const added = await memory.remember(request({ key: 'other', value: 'Another statement' }))
+    expect(new Set(memory.list(VIEW_A).map(entry => entry.id))).toEqual(new Set([added.id, pinned.id]))
+    expect(memory.valueOf(VIEW_A, weak.id)).toBeUndefined()
+    expect(memory.valueOf(VIEW_A, pinned.id)).toBeGreaterThan(40)
+  })
+
+  it('refuses a write when only pinned records fill the workspace', async () => {
+    const { memory } = await harness({ config: { maxRecordsPerWorkspace: 1 } })
+    const pinned = await memory.remember(request({ key: 'rule', value: 'Always answer briefly', pinned: true }))
+    await expect(memory.remember(request({ key: 'other', value: 'Another statement' })))
+      .rejects.toMatchObject({ code: 'workspace-full' })
+    expect(memory.list(VIEW_A).map(entry => entry.id)).toEqual([pinned.id])
+  })
+
+  it('evicts an active record only once its value fell below the active floor', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] })
+    vi.setSystemTime(1_000_000)
+    const { memory } = await harness({ config: { maxRecordsPerWorkspace: 1 } })
+    const derived = await memory.remember(request({
+      kind: 'fact',
+      key: 'edit-0123456789abcdef0123456789abcdef',
+      value: '旧事实',
+      status: 'candidate',
+      source: { sessionId: SessionId('session-1') },
+    }))
+    await memory.confirm(VIEW_A, derived.id)
+    vi.setSystemTime(1_000_000 + 40 * 86_400_000)
+    expect(memory.valueOf(VIEW_A, derived.id)).toBeLessThan(40)
+    const added = await memory.remember(request({ key: 'fresh', value: 'New statement' }))
+    expect(memory.list(VIEW_A).map(entry => entry.id)).toEqual([added.id])
+  })
+
+  it('prunes a stale low-value candidate after the grace window and keeps a valuable one', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] })
+    vi.setSystemTime(1_000_000)
+    const { memory } = await harness({ config: { candidateGraceHours: 1 } })
+    const stale = await memory.remember(request({
+      kind: 'fact',
+      key: 'note',
+      value: 'Soundcheck note',
+      status: 'candidate',
+      source: { sessionId: SessionId('session-1') },
+    }))
+    for (let write = 0; write < 3; write += 1) {
+      await memory.remember(request({ kind: 'constraint', key: 'rule', value: 'Always answer briefly', status: 'candidate' }))
+    }
+    vi.setSystemTime(1_000_000 + 2 * 86_400_000)
+    const trigger = await memory.remember(request({ key: 'other', value: 'Another statement' }))
+    expect(memory.list(VIEW_A).map(entry => entry.key)).toEqual(['other', 'rule'])
+    expect(memory.valueOf(VIEW_A, stale.id)).toBeUndefined()
+    expect(memory.valueOf(VIEW_A, trigger.id)).toBeGreaterThan(0)
+  })
+
+  it('bumps an old candidate instead of pruning the statement being restated', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] })
+    vi.setSystemTime(1_000_000)
+    const { memory } = await harness({ config: { candidateGraceHours: 1 } })
+    const stored = await memory.remember(request({
+      kind: 'fact',
+      key: 'note',
+      value: 'Soundcheck note',
+      status: 'candidate',
+      source: { sessionId: SessionId('session-1') },
+    }))
+    vi.setSystemTime(1_000_000 + 2 * 86_400_000)
+    const bumped = await memory.remember(request({
+      kind: 'fact',
+      key: 'note',
+      value: 'Soundcheck note',
+      status: 'candidate',
+      source: { sessionId: SessionId('session-1') },
+    }))
+    expect(bumped.id).toBe(stored.id)
+    expect(bumped.evidence).toBe(2)
+  })
+
+  it('keeps the record and the full error when the cold archive cannot take a prune or an eviction', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] })
+    vi.setSystemTime(1_000_000)
+    const archive = join(await tempDirectory(), 'cold')
+    await writeFile(archive, 'not a directory')
+    const { memory } = await harness({
+      config: { maxRecordsPerWorkspace: 1, candidateGraceHours: 1, coldArchivePath: archive },
+    })
+    const candidate = await memory.remember(request({
+      kind: 'fact',
+      key: 'note',
+      value: 'Soundcheck note',
+      status: 'candidate',
+      source: { sessionId: SessionId('session-1') },
+    }))
+    vi.setSystemTime(1_000_000 + 2 * 86_400_000)
+    await expect(memory.remember(request({ key: 'other', value: 'Another statement' })))
+      .rejects.toMatchObject({ code: 'workspace-full' })
+    expect(memory.list(VIEW_A).map(entry => entry.id)).toEqual([candidate.id])
+  })
+
+  it('evicts the lowest-value observation before the newest summary', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] })
+    vi.setSystemTime(1_000_000)
+    const { memory } = await harness({ config: { maxEpisodesPerWorkspace: 3 } })
+    const low = await memory.rememberEpisode(observation({ type: 'failure', title: 'failed call', narrative: '', fingerprint: 'low' }))
+    vi.setSystemTime(1_000_100)
+    const high = await memory.rememberEpisode(observation({
+      type: 'lesson', title: 'build lesson', facts: ['pnpm run test runs the suite'], fingerprint: 'high',
+    }))
+    vi.setSystemTime(1_000_200)
+    const first = await memory.rememberEpisode(observation({ kind: 'summary', type: 'summary', title: 'what the project learned', fingerprint: 'summary-1' }))
+    vi.setSystemTime(1_000_300)
+    const second = await memory.rememberEpisode(observation({ kind: 'summary', type: 'summary', title: 'later summary', fingerprint: 'summary-2' }))
+    expect(memory.listEpisodes(VIEW_A).map(entry => entry.id)).toEqual([second.id, first.id, high.id])
+    expect(memory.episodeValueOf(VIEW_A, low.id)).toBeUndefined()
+  })
+
+  it('evicts the lowest-value summary when the project stores no observations', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] })
+    vi.setSystemTime(3_000_000)
+    const { memory } = await harness({ config: { maxEpisodesPerWorkspace: 1 } })
+    const first = await memory.rememberEpisode(observation({ kind: 'summary', type: 'summary', title: 'first', fingerprint: 's1' }))
+    const second = await memory.rememberEpisode(observation({ kind: 'summary', type: 'summary', title: 'second', fingerprint: 's2' }))
+    expect(memory.listEpisodes(VIEW_A).map(entry => entry.id)).toEqual([second.id])
+    expect(memory.episodeValueOf(VIEW_A, first.id)).toBeUndefined()
+  })
+
+  it('keeps the episode and the full error when the cold archive cannot take an episode eviction', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] })
+    vi.setSystemTime(1_000_000)
+    const archive = join(await tempDirectory(), 'cold')
+    await writeFile(archive, 'not a directory')
+    const { memory } = await harness({ config: { maxEpisodesPerWorkspace: 1, coldArchivePath: archive } })
+    const card = await memory.rememberEpisode(observation({ fingerprint: 'kept' }))
+    await expect(memory.rememberEpisode(observation({ kind: 'summary', type: 'summary', fingerprint: 'summary' })))
+      .rejects.toMatchObject({ code: 'episodes-full' })
+    expect(memory.listEpisodes(VIEW_A).map(entry => entry.id)).toEqual([card.id])
+  })
+
+  it('ranks candidates by value, newest first on a tie, and caps the result', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] })
+    vi.setSystemTime(1_000_000)
+    const { memory } = await harness()
+    const weak = await memory.remember(request({ kind: 'fact', key: 'weak', value: 'weak note', status: 'candidate' }))
+    vi.setSystemTime(1_000_100)
+    const strong = await memory.remember(request({ kind: 'constraint', key: 'strong', value: 'strong rule', status: 'candidate' }))
+    vi.setSystemTime(1_000_200)
+    const newer = await memory.remember(request({ kind: 'fact', key: 'newer', value: 'newer note', status: 'candidate' }))
+    expect(memory.rankCandidates(VIEW_A, 2).map(entry => entry.id)).toEqual([strong.id, newer.id])
+    expect(memory.rankCandidates(VIEW_A, 10)).toHaveLength(3)
+    expect(memory.rankCandidates(VIEW_A, 0)).toEqual([])
+    expect(memory.rankCandidates(VIEW_A, 1.5)).toEqual([])
+    expect(memory.rankCandidates(VIEW_B, 10)).toEqual([])
+    // Two candidates written in the same millisecond tie on value and recency.
+    const twinA = await memory.remember(request({ kind: 'fact', key: 'twin-a', value: 'twin note', status: 'candidate' }))
+    const twinB = await memory.remember(request({ kind: 'fact', key: 'twin-b', value: 'twin note', status: 'candidate' }))
+    expect(new Set(memory.rankCandidates(VIEW_A, 10).map(entry => entry.id)))
+      .toEqual(new Set([strong.id, newer.id, weak.id, twinA.id, twinB.id]))
+  })
+
+  it('evicts the earliest of two equal-value candidates and of two equal-value cards', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] })
+    vi.setSystemTime(2_000_000)
+    const { memory } = await harness({ config: { maxRecordsPerWorkspace: 3, maxEpisodesPerWorkspace: 2 } })
+    const first = await memory.remember(request({ kind: 'fact', key: 'twin-a', value: 'twin note', status: 'candidate' }))
+    const second = await memory.remember(request({ kind: 'fact', key: 'twin-b', value: 'twin note', status: 'candidate' }))
+    const third = await memory.remember(request({ kind: 'fact', key: 'twin-c', value: 'twin note', status: 'candidate' }))
+    const added = await memory.remember(request({ key: 'other', value: 'Another statement' }))
+    // Equal value and equal update time fall to storage order, so the earliest candidate loses.
+    expect(new Set(memory.list(VIEW_A).map(entry => entry.id))).toEqual(new Set([second.id, third.id, added.id]))
+    expect(memory.valueOf(VIEW_A, first.id)).toBeUndefined()
+
+    const cardA = await memory.rememberEpisode(observation({ type: 'failure', title: 'failed a', narrative: '', fingerprint: 'a' }))
+    const cardB = await memory.rememberEpisode(observation({ type: 'failure', title: 'failed b', narrative: '', fingerprint: 'b' }))
+    const summary = await memory.rememberEpisode(observation({ kind: 'summary', type: 'summary', title: 'summary', fingerprint: 's' }))
+    expect(new Set(memory.listEpisodes(VIEW_A).map(entry => entry.id))).toEqual(new Set([summary.id, cardB.id]))
+    expect(memory.episodeValueOf(VIEW_A, cardA.id)).toBeUndefined()
+  })
+
+  it('reads one value and leaves implicit conversion to toString', async () => {
+    const { memory } = await harness()
+    const superseded = await memory.remember(request())
+    const current = await memory.remember(request({ value: 'Replacement tone guidance' }))
+    expect(memory.valueOf(VIEW_A, superseded.id)).toBeUndefined()
+    expect(memory.valueOf(VIEW_A, MemoryId('memory-absent'))).toBeUndefined()
+    expect(memory.valueOf(VIEW_A, current.id)).toBeGreaterThan(0)
+    // A zero-argument call keeps `toString` in charge of the coercion instead of the score lookup.
+    expect(typeof memory.valueOf()).toBe('object')
+    expect(String(memory.valueOf())).toBe('[object Object]')
+    const stored = await memory.rememberEpisode(observation())
+    expect(memory.episodeValueOf(VIEW_A, stored.id)).toBeGreaterThan(0)
+    expect(memory.episodeValueOf(VIEW_A, EpisodeId('episode-absent'))).toBeUndefined()
+    expect(memory.episodeValueOf(VIEW_B, stored.id)).toBeUndefined()
+  })
+
+  it('counts usage in memory, clears it on delete, and resets it only on restart', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] })
+    vi.setSystemTime(1_000_000)
+    const first = await harness()
+    const kept = await first.memory.remember(request({ key: 'tone', value: 'Reply in a short tone' }))
+    const doomed = await first.memory.remember(request({ key: 'tone-2', value: 'Second tone guidance' }))
+    const keptBaseline = first.memory.valueOf(VIEW_A, kept.id)
+    const doomedBaseline = first.memory.valueOf(VIEW_A, doomed.id)
+    expect(await first.memory.recall({ view: VIEW_A, text: 'tone' })).toHaveLength(2)
+    // One hit adds three points, and a use inside fourteen days adds six more.
+    expect(first.memory.valueOf(VIEW_A, kept.id)).toBe((keptBaseline ?? 0) + 9)
+    expect(first.memory.valueOf(VIEW_A, doomed.id)).toBe((doomedBaseline ?? 0) + 9)
+    expect(await first.memory.forget(VIEW_A, doomed.id)).toBe(true)
+    expect(first.memory.valueOf(VIEW_A, doomed.id)).toBeUndefined()
+
+    const episode = await first.memory.rememberEpisode(observation({ title: 'tone note', fingerprint: 'tone' }))
+    const episodeBaseline = first.memory.episodeValueOf(VIEW_A, episode.id)
+    await first.memory.searchEpisodes({ view: VIEW_A, text: 'tone' })
+    expect(first.memory.episodeValueOf(VIEW_A, episode.id)).toBe((episodeBaseline ?? 0) + 3)
+    expect(await first.memory.forgetEpisode(VIEW_A, episode.id)).toBe(true)
+
+    await first.ctx.fiber.dispose()
+    contexts.splice(contexts.indexOf(first.ctx), 1)
+    const second = await harness({ pool: first.pool })
+    // The quote, kind, evidence, active, and recency terms remain; the usage terms are gone.
+    expect(second.memory.valueOf(VIEW_A, kept.id)).toBe(71)
   })
 })

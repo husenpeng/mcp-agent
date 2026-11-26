@@ -9,7 +9,7 @@ English | [中文](README.zh.md)
 
 ## Summary
 
-Give agents memory of the person across sessions: profile memories in every workspace and workspace memories in one project directory, owned by the signed-in account where the Host names one. Keep long goals from repeating failed calls, and show a daily recap with unfinished-task reminders. It inserts five Host rows: memory and its tools, a disabled-by-default embedding provider, goal focus, and daily insights with notices and right-Sidebar pages. Web and Desktop ship it off and omit it from the default list. It adds five tool schemas per request and asks before tools when a profile sets `approvalTools`; insights adds none.
+Give agents cross-session memory: profile memories in every workspace, workspace memories in one project, owned by the signed-in account where the Host names one. Keep long goals from repeating failed calls, and show a daily recap with unfinished-task reminders. It inserts six Host rows: memory and its tools, an on-by-default embedding provider and offline consolidation (dreaming), goal focus, and daily insights. Web and Desktop ship it off and omit it from the default list. It adds five tool schemas per request and asks before tools when a profile sets `approvalTools`; insights adds none.
 
 ## Table of Contents
 
@@ -36,12 +36,13 @@ The rows need the base composition's storage, goal, approval, command, session-q
 | Row id | Package | Adds |
 |---|---|---|
 | `optional-memory` | [`@tomato/experimental-memory`](../memory/README.md) | `ctx.memory` over the `tomato_memory` storage domain, scoped by owner, then by profile or workspace |
-| `optional-embeddings-http` | [`@tomato/experimental-embeddings-http`](../embeddings-http/README.md) | Disabled-by-default OpenAI-compatible embeddings provider, with a Configure page that tests the endpoint |
+| `optional-embeddings-http` | [`@tomato/experimental-embeddings-http`](../embeddings-http/README.md) | On-by-default OpenAI-compatible embeddings provider, with a Configure page that tests the endpoint; an unreachable endpoint keeps lexical ranking |
 | `optional-tool-memory` | [`@tomato/experimental-tool-memory`](../tool-memory/README.md) | `memory_search` with query expansion, `memory_get`, `memory_write`, `memory_forget`, `/memory`, profile, pinned, and request-relevant memory injection, deterministic project-history cards, post-turn capture, and a relevance index |
+| `optional-memory-dream` | [`@tomato/memory-dream`](../memory-dream/README.md) | Idle-time offline consolidation that stores merges, replacements, and promotions as candidates waiting for a person |
 | `optional-focus` | [`@tomato/experimental-focus`](../focus/README.md) | Goal-round failure ledger, repeated-failure reminders, optional per-tool approval |
 | `optional-muse-insights` | [`@tomato/experimental-muse-insights`](../muse-insights/README.md) | Daily recap service, unfinished-task analysis, one frame-wide notice, right-Sidebar pages, and a read-only Memory view in the conversation header |
 
-The bundle turns on the memory tools' post-turn `capture`, so each finished turn with person text sends one bounded auxiliary request that records the turn's summary and any lasting preference. A profile that wants no extra requests overrides the row:
+The bundle turns on the memory tools' post-turn `capture`, so each finished turn with person text sends one bounded auxiliary request that records the turn's summary and any lasting preference. A turn that leaves high-value candidates asks about them through the in-conversation memory card, which needs no model turn. Dreaming runs in `candidates` mode while the Host is idle: after every Session has no turn in progress and a short quiet delay, and a new turn aborts it. A profile that wants no extra requests overrides the row:
 
 ```yaml
 - id: optional-tool-memory

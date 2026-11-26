@@ -7,7 +7,8 @@
 
 import type { Branded } from '@tomato/branded'
 import type { ContextFormed } from '@tomato/llm'
-import type { SessionId, SessionSeq } from '@tomato/session/types'
+import type { Session } from '@tomato/session'
+import type { SessionHeader, SessionId, SessionSeq } from '@tomato/session/types'
 
 /** Stable identity of one stored memory record. */
 export type MemoryId = Branded<'MemoryId'>
@@ -67,7 +68,38 @@ export interface MemoryView {
   readonly owner: MemoryOwner
   /** Resolved project; absent when the Session has none, which leaves only profile records visible. */
   readonly workspace?: MemoryWorkspace
+  /**
+   * Whether the owner's profile records are visible. Omitted means visible;
+   * a namespace resolver that isolates an agent, such as one robot's memory,
+   * sets `false` so neither reads nor the injected snapshot reach them.
+   */
+  readonly profile?: boolean
 }
+
+/**
+ * What a namespace resolver inspects: a live Session, or only the persisted
+ * header when the caller reads a closed Session without waking it.
+ */
+export interface MemoryNamespaceSubject {
+  /** Live Session, absent for a cold read. */
+  readonly session?: Session
+  /** Creation header of the addressed Session. */
+  readonly header: SessionHeader
+}
+
+/** A Session's isolated memory namespace and whether profile records remain visible. */
+export interface MemoryNamespace {
+  /** Stable namespace identity; distinct ids never share records. */
+  readonly namespace: string
+  /** Whether the owner's profile records stay visible in this namespace. */
+  readonly includeProfile: boolean
+}
+
+/**
+ * Resolve the namespace one Session uses, or `undefined` for the ordinary
+ * profile-and-project view.
+ */
+export type MemoryNamespaceResolver = (subject: MemoryNamespaceSubject) => MemoryNamespace | undefined
 
 /** Stable identity of one stored embedding vector. */
 export type VectorId = Branded<'VectorId'>

@@ -75,32 +75,32 @@ export function buildWorklist(
     if (dupes.length === 0) continue
     const clusterIds = [record.id, ...dupes.map(d => d.record.id)]
     for (const id of clusterIds) seen.add(id)
-    targets.push({
+    targets.push(target({
       id: `dup-${record.id}`,
       reason: 'duplicate-cluster',
       recordIds: clusterIds,
-      episodeIds: [],
       summary: `${clusterIds.length} records share similar content: "${record.entity}/${record.key}"`,
-    })
+    }))
   }
 
   // 2. Identity conflicts: same subject and near-identical attribute, different statement
   for (let left = 0; left < activeRecords.length; left++) {
     for (let right = left + 1; right < activeRecords.length; right++) {
+      /* v8 ignore start -- the loop bounds keep both indices inside the list */
       const first = activeRecords[left]
       const second = activeRecords[right]
       if (first === undefined || second === undefined) continue
+      /* v8 ignore stop */
       if (first.entity !== second.entity || first.kind !== second.kind) continue
       if (first.scope.kind !== second.scope.kind) continue
       if (first.value.trim() === second.value.trim()) continue
       if (keySimilarity(first.key, second.key) < CONFLICT_KEY_SIMILARITY) continue
-      targets.push({
+      targets.push(target({
         id: `conflict-${first.id}-${second.id}`,
         reason: 'identity-conflict',
         recordIds: [first.id, second.id],
-        episodeIds: [],
         summary: `Two active records for "${first.entity}" disagree: "${first.key}" says "${first.value.slice(0, 60)}" while "${second.key}" says "${second.value.slice(0, 60)}"`,
-      })
+      }))
     }
   }
 
@@ -110,33 +110,32 @@ export function buildWorklist(
   const candidates = records.filter(r => r.status === 'candidate')
   for (const candidate of candidates) {
     if (candidate.createdAt < staleThreshold && (candidate.evidence ?? 1) <= 1) {
-      targets.push({
+      targets.push(target({
         id: `stale-${candidate.id}`,
         reason: 'stale-candidate',
         recordIds: [candidate.id],
-        episodeIds: [],
         summary: `Candidate "${candidate.entity}/${candidate.key}" created ${Math.round((now - candidate.createdAt) / 86400000)}d ago with evidence=${candidate.evidence ?? 1}`,
-      })
+      }))
     }
   }
 
-  // 3. Pinned over budget
+  // 4. Pinned over budget
   const pinned = activeRecords.filter(r => r.pinned && r.scope.kind === 'workspace')
   if (pinned.length > options.maxPinnedRecords) {
-    targets.push({
+    targets.push(target({
       id: 'pinned-over-budget',
       reason: 'pinned-over-budget',
       recordIds: pinned.map(r => r.id),
-      episodeIds: [],
       summary: `${pinned.length} pinned records exceeds budget of ${options.maxPinnedRecords}`,
-    })
+    }))
   }
 
-  // 4. Repeated unpromoted facts from episodes
+  // 5. Repeated unpromoted facts from episodes. Failure observations are
+  // excluded because the memory service itself never promotes them.
   const episodes = ctx.memory.listEpisodes(view)
   const factCounts = new Map<string, { count: number; episodeIds: string[] }>()
   for (const episode of episodes) {
-    if (episode.kind !== 'observation') continue
+    if (episode.kind !== 'observation' || episode.type === 'failure') continue
     if (episode.promotedTo !== undefined) continue
     for (const fact of episode.facts) {
       const key = fact.toLowerCase().trim()
@@ -152,29 +151,50 @@ export function buildWorklist(
   }
   for (const [fact, info] of factCounts) {
     if (info.count >= options.minRepeatedFactEvidence) {
-      targets.push({
+      targets.push(target({
         id: `fact-${simpleHash(fact)}`,
         reason: 'repeated-fact',
-        recordIds: [],
         episodeIds: info.episodeIds,
         summary: `Fact repeated ${info.count}x across episodes, never promoted: "${fact.slice(0, 80)}"`,
-      })
+      }))
     }
   }
 
   return targets
 }
 
+/** Build one worklist target with no member ids unless given. */
+function target(fields: {
+  readonly id: string
+  readonly reason: DreamTarget['reason']
+  readonly recordIds?: readonly string[]
+  readonly episodeIds?: readonly string[]
+  readonly summary: string
+}): DreamTarget {
+  return {
+    id: fields.id,
+    reason: fields.reason,
+    recordIds: fields.recordIds ?? [],
+    episodeIds: fields.episodeIds ?? [],
+    summary: fields.summary,
+  }
+}
+
 /**
- * Whether a repeated fact is worth a consolidation target. A shell exit code
- * is a report about one call, not a statement about the project, and the
- * service's own promotion rule already refuses it.
+ * Whether a repeated fact is worth a consolidation target. A shell exit code is
+ * a report about one call, not a statement about the project, and a failure is
+ * an observation about an attempt. The memory service refuses to promote failed
+ * observations, so dreaming must not propose them either.
  * @param fact - lower-cased fact text from an observation episode.
- * @returns `false` for exit-code-only noise, `true` otherwise.
+ * @returns `false` for exit-code-only, failure, and error noise, `true` otherwise.
  */
 export function isConsolidatableFact(fact: string): boolean {
-  return !/^exit\s+\d+$/u.test(fact)
+  if (/^exit\s+\d+$/u.test(fact)) return false
+  return !FACT_FAILURE_PREFIXES.some(prefix => fact.startsWith(prefix))
 }
+
+/** Fact prefixes that describe a failed attempt rather than a project statement. */
+const FACT_FAILURE_PREFIXES = ['failed:', 'error:'] as const
 
 /** Simple string hash for target id derivation. */
 function simpleHash(text: string): string {

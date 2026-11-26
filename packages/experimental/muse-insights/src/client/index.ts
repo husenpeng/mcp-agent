@@ -18,10 +18,10 @@ import remote from '@tomato/experimental-muse-insights/remote'
 import type { TypertRemoteContribution } from '@tomato/typert-protocol'
 import type {} from '@tomato/api-remotes/client'
 import type {} from '@tomato/api-session-controller/client'
+import type {} from '@tomato/client-ui-chat/client'
 import type {} from '@tomato/client-ui-conversation/client'
 import type {} from '@tomato/client-ui-session/client'
 import type { SessionId } from '@tomato/session/types'
-import type { ObservableSnapshot } from '@tomato/client-store'
 import type {} from '@tomato/client-locale/client'
 import type {} from '@tomato/client-ui-layout/client'
 import type {} from '@tomato/client-ui-plugin-manager/client'
@@ -42,8 +42,9 @@ import { INSIGHTS_TAB_ID, INSIGHTS_TAB_KIND, insightsDefinition, WORK_ITEM_TAB_I
 import { InsightNotice, type NoticeInjected } from './InsightNotice.tsx'
 import { InsightsTab, type InsightsTabInjected } from './InsightsTab.tsx'
 import { DICTIONARIES, NS, type MuseInsightsKey } from './locales.ts'
-import { createMemoryFlowSource, type MemoryFlowItem } from './memory-flow.ts'
+import { createMemoryFlowSource } from './memory-flow.ts'
 import { MEMORY_NS, en as memoryEn, zh as memoryZh } from './memory-locales.ts'
+import { MemoryConfirmCard, type MemoryConfirmInjected } from './MemoryConfirmCard.tsx'
 import { MemoryView, type MemoryViewInjected } from './MemoryView.tsx'
 import { EMBEDDINGS_ENTRY, EMBEDDINGS_ROW_KEY } from './embeddings-config.ts'
 import { EmbeddingsConfigPage, type EmbeddingsPageInjected } from './EmbeddingsConfigPage.tsx'
@@ -69,24 +70,42 @@ function registerUi(ctx: ClientContext): void {
   ctx.effect(() => ctx.locale.register(MEMORY_NS, { en: memoryEn, zh: memoryZh }), 'muse-insights: memory dictionaries')
   const t = ctx.locale.bind(NS)
   const memoryT = ctx.locale.bind(MEMORY_NS)
-  const memoryFlows = new Map<SessionId, ObservableSnapshot<readonly MemoryFlowItem[]>>()
+  const memoryFaces = new Map<SessionId, MemoryViewInjected>()
+  /**
+   * One Session's memory face: its live flow rows plus the command runner that
+   * executes `/memory` lines without starting a model turn. Cached so the memory
+   * tab and the turn-tail card share one source.
+   */
+  const memoryFace = (sessionId: SessionId): MemoryViewInjected => {
+    const existing = memoryFaces.get(sessionId)
+    if (existing !== undefined) return existing
+    const binding = ctx.sessions.binding(sessionId)
+    if (binding === undefined) throw new Error(`muse-insights: session "${sessionId}" is unavailable`)
+    const face: MemoryViewInjected = {
+      flow: createMemoryFlowSource(binding.eventSource),
+      run: async (text) => {
+        const result = await binding.session.command(text)
+        if (!result.ok) throw new Error(result.error.message)
+      },
+    }
+    memoryFaces.set(sessionId, face)
+    return face
+  }
   ctx.slots.inject('conversation.view', () => ctx.slots.register({
     name: 'conversation.view',
     id: 'memory',
     order: 20,
     locale: MEMORY_NS,
     label: () => memoryT('tab'),
-    inject: (sessionId: SessionId): MemoryViewInjected => {
-      let flow = memoryFlows.get(sessionId)
-      if (flow === undefined) {
-        const binding = ctx.sessions.binding(sessionId)
-        if (binding === undefined) throw new Error(`muse-insights: session "${sessionId}" is unavailable`)
-        flow = createMemoryFlowSource(binding.eventSource)
-        memoryFlows.set(sessionId, flow)
-      }
-      return { flow }
-    },
+    inject: (sessionId: SessionId): MemoryViewInjected => memoryFace(sessionId),
   }, MemoryView))
+  // After a finished Turn, ask about the high-value candidates it produced.
+  ctx.slots.inject('conversation.chat.turnTail', () => ctx.slots.register({
+    name: 'conversation.chat.turnTail',
+    id: 'muse-memory-confirm',
+    locale: MEMORY_NS,
+    inject: (sessionId: SessionId): MemoryConfirmInjected => memoryFace(sessionId),
+  }, MemoryConfirmCard))
   const source = createInsightsSource()
   // A detail page the reload restored carries no navigation parameters, so its
   // kind remembers the item each tab last showed for as long as that layout lives.

@@ -21,17 +21,20 @@
   en: c8f447fa85693f44
   zh: 9773790e92cdbcb5
 /tomato-experimental-memory/use-this-package/configuration:
-  en: e0f4c81a17e4903d
-  zh: ecb603fcc612f0db
+  en: 7eef302194a7b0b6
+  zh: cb6598c86db3327f
 /tomato-experimental-memory/use-this-package/owners-and-scopes:
-  en: 70b8d50ab3443db6
-  zh: 2687aaf2fa9676dc
+  en: 2533834479769569
+  zh: 25f167954b852492
 /tomato-experimental-memory/use-this-package/records-and-lifecycle:
   en: 34720cf7b04e55ae
   zh: 0d345d9f2f96dd8e
+/tomato-experimental-memory/use-this-package/value-scores-and-capacity:
+  en: 124d7d5c3b5d9a74
+  zh: d372cf88ef48fc26
 /tomato-experimental-memory/use-this-package/project-history:
-  en: 4e43740aec102e58
-  zh: 7da1e47141183431
+  en: f1ecd49d234df3b0
+  zh: ebe90f78c1ddb6d2
 /tomato-experimental-memory/use-this-package/local-vector-cache:
   en: 7d48487c7aa86ffa
   zh: 9d872be271e2e256
@@ -39,8 +42,8 @@
   en: b2bd8dd319ea3ef7
   zh: 21321ea8c4e13fc0
 /tomato-experimental-memory/use-this-package/failures:
-  en: ba967b33fca9f975
-  zh: 299d146622b9e345
+  en: 125e404ed27b5a80
+  zh: 311b1234561600e6
 /tomato-experimental-memory/understand-the-implementation:
   en: 29ace9d38000f6ed
   zh: 7d87acf94b75fcd1
@@ -54,8 +57,8 @@
   en: 0cd1ebf64d9cae87
   zh: 1f7f0c4175060d31
 /tomato-experimental-memory/known-limitations-and-deferred-work:
-  en: 272cfa7aa2bc37ff
-  zh: ba384e5737a0623d
+  en: ec9204f4b84b1286
+  zh: 04925da38461f955
 /tomato-experimental-memory/known-limitations-and-deferred-work/dev-note:
   en: e67f633dc6fe7773
   zh: 8ec3e73528ddb1a6
