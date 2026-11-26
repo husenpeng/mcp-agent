@@ -65,14 +65,17 @@ const SHELL_PACKAGE = '@tomato/web-frontend'
  */
 const TEST_INFRASTRUCTURE_PREFIX = 'packages/test-support/'
 
+/** Plugin packages built from this checkout: the market bundle and the app-profile plugins. */
+const PLUGIN_MANIFEST_GLOBS = ['plugins/tomato-market/package.json', 'plugins/tomato-work-bridge/package.json']
+
 /**
  * Workspace manifests the client loop scans: the grouped package tier and the
- * plugin tier, whose client halves mount through the same roster.
+ * plugin packages, whose client halves mount through the same roster.
  */
-const WORKSPACE_MANIFEST_GLOBS = ['packages/*/*/package.json', 'plugins/*/package.json']
+const WORKSPACE_MANIFEST_GLOBS = ['packages/*/*/package.json', ...PLUGIN_MANIFEST_GLOBS]
 
 /** Package-local client bundle configs beside those manifests. */
-const WORKSPACE_TSDOWN_GLOBS = ['packages/*/*/tsdown.config.ts', 'plugins/*/tsdown.config.ts']
+const WORKSPACE_TSDOWN_GLOBS = ['packages/*/*/tsdown.config.ts', 'plugins/tomato-market/tsdown.config.ts', 'plugins/tomato-work-bridge/tsdown.config.ts']
 
 /**
  * Sample one local public environment for every long-lived watcher stage.
@@ -180,7 +183,7 @@ export function discoverLibraryDirs(root = repoRoot): string[] {
 /**
  * Start the tsdown watch build used by `pnpm run dev:web`.
  * @param root - repository or fixture root passed to tsdown.
- * @param pluginDirs - workspace-relative package directories to watch.
+ * @param pluginDirs - workspace-relative directories to watch; each configures its own entries.
  * @param pollInterval - optional source-watcher polling interval in milliseconds.
  * @returns live bundles after every watcher has completed its initial build and package-owned post-build hooks.
  */
@@ -196,6 +199,9 @@ export async function watchClientPlugins(
   const bundles = await build({
     cwd: root,
     workspace: [...pluginDirs],
+    // The ordinary workspace build's `lib/types` entry does not exist in these
+    // directories; each package's own config declares its entries.
+    ...pluginDirs.length > 0 ? { entry: '' } : {},
     configLoader: 'native',
     watch: true,
     // Workspace hooks override inline hooks; onSuccess runs after each package's build:done work.

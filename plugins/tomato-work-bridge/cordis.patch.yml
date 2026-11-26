@@ -1,0 +1,7 @@
+# tomato-work-bridge bundle patch
+# Installing this bundle appends one host row (the work-bridge service + HTTP API)
+# and the client half is discovered through package.json `tomato.client`.
+- insert:
+    - id: work-bridge
+      name: 'tomato-work-bridge'
+      disabled: !!js "[...ctx.loader.entries()].some((e) => e.options.name === 'tomato-work-bridge' && e.options.id !== 'work-bridge' && !e.disabled)"

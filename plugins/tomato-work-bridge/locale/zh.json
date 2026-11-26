@@ -1,0 +1,6 @@
+{
+  "meta": {
+    "title": "Work Autoswap",
+    "description": "把任务派给任意本地 work（Claude Code / Codex / Qwen / 兼容 API / 桌面 GUI），以团队工单形式呈现；设置页提供微信 iLink 快捷回复通道"
+  }
+}

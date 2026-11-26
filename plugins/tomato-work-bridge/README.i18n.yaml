@@ -1,0 +1,31 @@
+# Bilingual-pair consistency record for README.md (docs/i18n/README.md): per heading
+# section, a hash of its English and Chinese blocks outside code blocks and generated regions.
+# After editing either side, bring the other along and re-record with:
+#   pnpm run verify-translation-pairing --write plugins/tomato-work-bridge/README.md
+/work-autoswap-tomato-work-bridge:
+  en: cb10e5b2251b9459
+  zh: 69b2128870ba2036
+/work-autoswap-tomato-work-bridge/installation:
+  en: f54c47b3b8abd168
+  zh: a65c766ebf78cfd2
+/work-autoswap-tomato-work-bridge/interface:
+  en: f46fdc45a74757f2
+  zh: e9a1ca27819d3a96
+/work-autoswap-tomato-work-bridge/shared-engine:
+  en: 38b38d187e9bb96e
+  zh: e58ea06c8a232ac4
+/work-autoswap-tomato-work-bridge/implementation:
+  en: b005fdc7558b4f9f
+  zh: 5aeca28e0a32d4fe
+/work-autoswap-tomato-work-bridge/settings-integration:
+  en: 87edd4ee59c049be
+  zh: b169e3c657ea3c0b
+/work-autoswap-tomato-work-bridge/settings-integration/wechat-ilink-channel:
+  en: e4b3c5eff96529cd
+  zh: ed50fc11a1313632
+/work-autoswap-tomato-work-bridge/settings-integration/wechat-commands-and-the-tomato-ai-task-bridge:
+  en: d9229885dbb544b9
+  zh: 29deac8deab06c03
+/work-autoswap-tomato-work-bridge/verification:
+  en: 337e863979e694c1
+  zh: 509cde813972aa88

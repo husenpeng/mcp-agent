@@ -1,0 +1,75 @@
+{
+  "name": "tomato-work-bridge",
+  "version": "0.1.0",
+  "description": "Work Autoswap: dispatch tasks to any local work app (Claude Code / Codex / Qwen / web APIs / desktop GUI) through one universal engine, presented as a team ticket board in the main panel; Settings offers the WeChat iLink quick-reply channel.",
+  "type": "module",
+  "main": "index.js",
+  "exports": {
+    ".": "./index.js",
+    "./client": "./client.js",
+    "./package.json": "./package.json",
+    "./locale/*.json": "./locale/*.json"
+  },
+  "tomato": {
+    "manifestVersion": 1,
+    "bundle": {
+      "patch": "./cordis.patch.yml"
+    },
+    "client": {
+      "platform": "web",
+      "inject": [
+        "@tomato/client-locale",
+        "@tomato/client-ui-slots",
+        "@tomato/client-ui-layout",
+        "@tomato/client-ui-primitives",
+        "@tomato/client-ui-settings"
+      ]
+    }
+  },
+  "icon": "./icon.svg",
+  "files": [
+    "index.js",
+    "client.js",
+    "descriptors.mjs",
+    "engine.mjs",
+    "installer.mjs",
+    "auth.mjs",
+    "gui.mjs",
+    "gui-agent.mjs",
+    "ilink.mjs",
+    "ilink-channel.mjs",
+    "ilink-commands.mjs",
+    "ilink-tomato.mjs",
+    "ilink-answer.mjs",
+    "ilink-groups.mjs",
+    "ilink-tasks.mjs",
+    "qr.mjs",
+    "LICENSE-qr.txt",
+    "cordis.patch.yml",
+    "icon.svg",
+    "assets",
+    "detail",
+    "locale",
+    "README.md"
+  ],
+  "engines": {
+    "tomato": ">=0.2.0"
+  },
+  "peerDependencies": {
+    "@tomato/cordis": "workspace:~",
+    "@tomato/client-locale": "workspace:*",
+    "@tomato/client-ui-slots": "workspace:*",
+    "@tomato/client-ui-layout": "workspace:*",
+    "@tomato/client-ui-primitives": "workspace:*",
+    "@tomato/client-ui-settings": "workspace:*",
+    "@tomato/llm": "workspace:*",
+    "@tomato/agent": "workspace:*",
+    "@tomato/session": "workspace:*",
+    "@tomato/workspace": "workspace:*",
+    "@tomato/permission-presets": "workspace:*",
+    "@tomato/session-title": "workspace:*",
+    "@tomato/agent-default-model": "workspace:*"
+  },
+  "license": "MIT",
+  "private": false
+}
