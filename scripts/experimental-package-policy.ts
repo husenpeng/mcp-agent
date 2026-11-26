@@ -20,6 +20,7 @@ export const EXPERIMENTAL_PACKAGE_NAME_EXCEPTIONS: Readonly<Record<string, strin
   'packages/experimental/hooks-codex': '@tomato/hooks-codex',
   'packages/experimental/webhook': '@tomato/webhook',
   'packages/experimental/webhook-github': '@tomato/webhook-github',
+  'packages/experimental/wechat-ilink': '@tomato/wechat-ilink',
   'packages/experimental/action-cards': '@tomato/action-cards',
   'packages/experimental/client-ui-action-cards': '@tomato/client-ui-action-cards',
   'packages/experimental/creation-recommendations': '@tomato/creation-recommendations',

@@ -2047,6 +2047,12 @@
       "@tomato/webhook-github": [
         "./packages/experimental/webhook-github/src"
       ],
+      "@tomato/wechat-ilink": [
+        "./packages/experimental/wechat-ilink/src/index.ts"
+      ],
+      "@tomato/wechat-ilink/qr": [
+        "./packages/experimental/wechat-ilink/src/qr.ts"
+      ],
       "@tomato/win32-process": [
         "./packages/subprocess/win32-process/src"
       ],

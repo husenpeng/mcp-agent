@@ -1,0 +1,22 @@
+# Bilingual-pair consistency record for 2026-11-22-wechat-ilink-bot-channel.md (docs/i18n/README.md): per heading
+# section, a hash of its English and Chinese blocks outside code blocks and generated regions.
+# After editing either side, bring the other along and re-record with:
+#   pnpm run verify-translation-pairing --write .agents/notes/implemented/feature/2026-11-22-wechat-ilink-bot-channel.md
+/agent-note-wechat-ilink-bot-channel:
+  en: 1eb1850ef4707383
+  zh: e4dff59e7d231f32
+/agent-note-wechat-ilink-bot-channel/problem:
+  en: aeffbb7e1b20ed8e
+  zh: e2df1279487cb46a
+/agent-note-wechat-ilink-bot-channel/decision:
+  en: 404a2438295298aa
+  zh: 96a0d28240dc35d6
+/agent-note-wechat-ilink-bot-channel/alternatives-considered:
+  en: 3b9f962d72252f6f
+  zh: cbc7126d3a4e6cc9
+/agent-note-wechat-ilink-bot-channel/consequences:
+  en: 92fa1e34f58fb43e
+  zh: 312084f634c2daff
+/agent-note-wechat-ilink-bot-channel/verification:
+  en: e31a33a25fa0479e
+  zh: ac0b79ebadfff3ce

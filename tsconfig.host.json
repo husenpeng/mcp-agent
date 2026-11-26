@@ -1161,6 +1161,9 @@
       "path": "./packages/experimental/webhook-github"
     },
     {
+      "path": "./packages/experimental/wechat-ilink"
+    },
+    {
       "path": "./packages/todo/tool-todo"
     },
     {
