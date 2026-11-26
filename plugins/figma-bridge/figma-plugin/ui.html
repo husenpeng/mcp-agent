@@ -1,0 +1,135 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<style>
+  :root { color-scheme: light dark; }
+  body {
+    margin: 0; padding: 12px; font: 12px/1.5 Inter, system-ui, sans-serif;
+    display: flex; flex-direction: column; gap: 10px; height: 100vh; box-sizing: border-box;
+  }
+  .row { display: flex; gap: 6px; }
+  input {
+    flex: 1; min-width: 0; padding: 6px 8px; border-radius: 6px;
+    border: 1px solid var(--figma-color-border, #d9d9d9);
+    background: var(--figma-color-bg, #fff); color: var(--figma-color-text, #111);
+  }
+  button {
+    padding: 6px 12px; border-radius: 6px; border: 0; cursor: pointer;
+    background: var(--figma-color-bg-brand, #0d99ff); color: var(--figma-color-text-onbrand, #fff);
+  }
+  #status { color: var(--figma-color-text-secondary, #666); }
+  #status.ok { color: #1a7f37; }
+  #status.bad { color: #cf222e; }
+  #log {
+    flex: 1; margin: 0; padding: 8px; overflow: auto; border-radius: 6px;
+    background: var(--figma-color-bg-secondary, #f5f5f5);
+    color: var(--figma-color-text-secondary, #555);
+    white-space: pre-wrap; word-break: break-word; font-size: 11px;
+  }
+</style>
+</head>
+<body>
+  <div class="row">
+    <input id="token" type="password" placeholder="run token (relay stderr / ~/.tomato/storages/figma-bridge/token)" autocomplete="off">
+    <button id="connect">Connect</button>
+  </div>
+  <div id="status">disconnected</div>
+  <pre id="log"></pre>
+<script>
+  const PORT = 3846
+  const STORAGE_KEY = 'tomato-figma-bridge-token'
+  const VERSION = '0.1.0'
+
+  const $ = (id) => document.getElementById(id)
+  let socket = null
+  let retryTimer = null
+
+  function setStatus(text, kind) {
+    $('status').textContent = text
+    $('status').className = kind ?? ''
+  }
+
+  function log(text) {
+    const line = `${new Date().toLocaleTimeString()}  ${text}`
+    $('log').textContent = `${line}\n${$('log').textContent}`.slice(0, 8000)
+  }
+
+  function storedToken() {
+    try { return localStorage.getItem(STORAGE_KEY) ?? '' } catch { return '' }
+  }
+
+  function rememberToken(value) {
+    try { localStorage.setItem(STORAGE_KEY, value) } catch { /* storage unavailable in this host */ }
+  }
+
+  function send(envelope) {
+    if (socket && socket.readyState === WebSocket.OPEN) socket.send(JSON.stringify(envelope))
+  }
+
+  function connect() {
+    const token = $('token').value.trim()
+    if (!token) { setStatus('token required', 'bad'); return }
+    if (retryTimer) { clearTimeout(retryTimer); retryTimer = null }
+    rememberToken(token)
+    parent.postMessage({ pluginMessage: { type: 'token-set', value: token } }, '*')
+    if (socket) { socket.onclose = null; socket.close() }
+
+    socket = new WebSocket(`ws://localhost:${PORT}`)
+    socket.onopen = () => {
+      setStatus('handshaking…')
+      send({ v: 1, id: `hello-${Date.now()}`, op: 'hello', args: { token, protocol: 1, pluginVersion: VERSION } })
+    }
+    socket.onmessage = (event) => {
+      let message
+      try { message = JSON.parse(event.data) } catch { return }
+      if (message.op) {
+        parent.postMessage({ pluginMessage: { type: 'op', envelope: message } }, '*')
+        return
+      }
+      if (message.ok) {
+        setStatus('connected', 'ok')
+        log(`relay ${message.result && message.result.server ? message.result.server : 'ok'}`)
+      } else {
+        setStatus(`rejected: ${message.error && message.error.message ? message.error.message : 'unknown'}`, 'bad')
+        log(JSON.stringify(message.error ?? message))
+      }
+    }
+    socket.onclose = (event) => {
+      setStatus(event.code === 4401 ? 'rejected (bad token)' : 'disconnected', 'bad')
+      log(`socket closed ${event.code}`)
+      if (event.code !== 4401) scheduleRetry()
+    }
+    socket.onerror = () => { setStatus('cannot reach relay on localhost:' + PORT, 'bad'); scheduleRetry() }
+  }
+
+  /** Reconnect while the relay is not running; a bad token is not retried. */
+  function scheduleRetry() {
+    if (retryTimer) return
+    retryTimer = setTimeout(() => {
+      retryTimer = null
+      if ($('token').value.trim()) connect()
+    }, 3000)
+  }
+
+  window.onmessage = (event) => {
+    const message = event.data && event.data.pluginMessage
+    if (!message) return
+    if (message.type === 'token') {
+      if (!$('token').value && message.value) {
+        $('token').value = message.value
+        connect()
+      }
+      return
+    }
+    if (message.type === 'reply') send(message.envelope)
+  }
+
+  $('connect').addEventListener('click', connect)
+  $('token').addEventListener('keydown', (event) => { if (event.key === 'Enter') connect() })
+  $('token').value = storedToken()
+  if ($('token').value) connect()
+  else parent.postMessage({ pluginMessage: { type: 'token-get' } }, '*')
+</script>
+</body>
+</html>

@@ -3,5 +3,5 @@
 # After editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write plugins/README.md
 /plugins:
-  en: d72d6fca608063ef
-  zh: 557eb8ed74e4384a
+  en: d4805b2a977f1b5e
+  zh: df189cd8a6bb6171

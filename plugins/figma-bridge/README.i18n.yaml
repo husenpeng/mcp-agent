@@ -1,0 +1,28 @@
+# Bilingual-pair consistency record for README.md (docs/i18n/README.md): per heading
+# section, a hash of its English and Chinese blocks outside code blocks and generated regions.
+# After editing either side, bring the other along and re-record with:
+#   pnpm run verify-translation-pairing --write plugins/figma-bridge/README.md
+/figma-bridge-figma-bridge:
+  en: c37ea7e146c58fe9
+  zh: 4aa862aa1f43474f
+/figma-bridge-figma-bridge/topology:
+  en: 39f5b5574d0e8b2e
+  zh: 13a27a4cc4adf1de
+/figma-bridge-figma-bridge/run-the-relay:
+  en: 937b19434e250c0f
+  zh: b38e7628702aa3da
+/figma-bridge-figma-bridge/install-the-figma-side:
+  en: ac9e14bd688962f7
+  zh: a38f0e5faa546a0a
+/figma-bridge-figma-bridge/register-with-the-agent:
+  en: 5048d135194e3cb2
+  zh: 461aaf395779b939
+/figma-bridge-figma-bridge/tools:
+  en: 31eb6344fe4fbea5
+  zh: e6d2569e25822e7b
+/figma-bridge-figma-bridge/limits:
+  en: 764d10235b416e76
+  zh: a6c3f233ebed40a8
+/figma-bridge-figma-bridge/verify-without-figma:
+  en: f4a48938a0823fb4
+  zh: 6ab075a9c2a55d24

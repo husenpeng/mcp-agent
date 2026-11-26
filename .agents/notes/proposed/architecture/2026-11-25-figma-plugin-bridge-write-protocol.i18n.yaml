@@ -1,0 +1,43 @@
+# Bilingual-pair consistency record for 2026-11-25-figma-plugin-bridge-write-protocol.md (docs/i18n/README.md): per heading
+# section, a hash of its English and Chinese blocks outside code blocks and generated regions.
+# After editing either side, bring the other along and re-record with:
+#   pnpm run verify-translation-pairing --write .agents/notes/proposed/architecture/2026-11-25-figma-plugin-bridge-write-protocol.md
+/agent-note-figma-plugin-bridge-write-protocol:
+  en: 42158585caa873e0
+  zh: 710522b69bfe77cc
+/agent-note-figma-plugin-bridge-write-protocol/problem:
+  en: 6f76f2d5286c815a
+  zh: 766747df911412de
+/agent-note-figma-plugin-bridge-write-protocol/proposal:
+  en: f022c9f183bfcbe7
+  zh: e39f4d06e72eebfe
+/agent-note-figma-plugin-bridge-write-protocol/proposal/topology:
+  en: 35cab00f7a12f1b5
+  zh: 3a5ab7f1b714c9fa
+/agent-note-figma-plugin-bridge-write-protocol/proposal/envelope:
+  en: fa2432e9fec04fc6
+  zh: 578d896cfb2fb022
+/agent-note-figma-plugin-bridge-write-protocol/proposal/write-operations:
+  en: b5cda8b1c9555bd0
+  zh: 4fad31e7de8cc32c
+/agent-note-figma-plugin-bridge-write-protocol/proposal/instruction-bodies:
+  en: 323401f445a1628c
+  zh: e961aebd78adaf5b
+/agent-note-figma-plugin-bridge-write-protocol/proposal/semantics:
+  en: 8acdce9cfb89736a
+  zh: 80b78bae73fdb71f
+/agent-note-figma-plugin-bridge-write-protocol/proposal/security:
+  en: 967585014d67bdaf
+  zh: 7b4ec57132dbb5de
+/agent-note-figma-plugin-bridge-write-protocol/proposal/prior-art:
+  en: 33be867c37f7e794
+  zh: 0f8ecc41d18d8a42
+/agent-note-figma-plugin-bridge-write-protocol/alternatives-considered:
+  en: 2d1cc56ffcd8931c
+  zh: 2daa9a180fb26e67
+/agent-note-figma-plugin-bridge-write-protocol/acceptance-criteria:
+  en: b11d4867274fbe31
+  zh: d688ad5a97bc88dd
+/agent-note-figma-plugin-bridge-write-protocol/risks:
+  en: a557eae82176c50f
+  zh: e3b5952b43baf51e
