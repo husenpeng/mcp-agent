@@ -200,11 +200,11 @@ enum MermaidTheme {
             // Nodes sit on the page itself; a near-white fill disappeared
             // against a white transcript. One step down from the card keeps the
             // outline and the fill distinct in both appearances.
-            surface = hex(TomatoToken.bgLayer3, scheme)
-            secondary = hex(TomatoToken.bgLayer2, scheme)
-            cluster = hex(TomatoToken.bgLayer1, scheme)
-            page = hex(TomatoToken.bgBase, scheme)
-            note = hex(TomatoToken.bgLayer3, scheme)
+            surface = hex(TomatoSurface.variant, scheme)
+            secondary = hex(TomatoSurface.variant, scheme)
+            cluster = hex(TomatoSurface.card, scheme)
+            page = hex(TomatoSurface.page, scheme)
+            note = hex(TomatoSurface.variant, scheme)
             accent = hex(TomatoToken.brandPrimary, scheme)
             warn = hex(TomatoToken.stateWarnPrimary, scheme)
             success = hex(TomatoToken.stateSuccessPrimary, scheme)
@@ -219,7 +219,9 @@ enum MermaidTheme {
     /// - Returns: `#RRGGBB`, or `#RRGGBBAA` when the token is translucent.
     private static func hex(_ color: Color, _ scheme: ColorScheme) -> String {
         let traits = UITraitCollection(userInterfaceStyle: scheme == .dark ? .dark : .light)
-        let resolved = UIColor(color).resolvedColor(with: traits)
+        let resolved = RenderProbe.measure("MermaidTheme.resolveColor") {
+            UIColor(color).resolvedColor(with: traits)
+        }
         var red: CGFloat = 0
         var green: CGFloat = 0
         var blue: CGFloat = 0

@@ -68,7 +68,7 @@ struct ReasoningSheet: View {
                 .padding(.top, 4)
             }
         }
-        .background(TomatoToken.bgBase)
+        .background(TomatoSurface.page)
         .accessibilityIdentifier("reasoning.sheet")
         .task { await models.load(hub: hub) }
         .onChange(of: chat.modelError) { _, error in

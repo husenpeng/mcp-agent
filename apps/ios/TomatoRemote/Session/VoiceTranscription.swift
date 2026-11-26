@@ -12,6 +12,38 @@
 
 import Foundation
 
+/// One recognized sentence waiting for the owner's explicit confirmation.
+///
+/// This is deliberately separate from the composer's typed draft. Live speech,
+/// Host refinement, and manual edits all stay here until the owner chooses
+/// “加入输入框”; cancelling can therefore never remove or rewrite typed text.
+struct VoiceTranscriptDraft: Equatable {
+    private(set) var text: String
+    private var recognizedText: String
+    private var isEdited = false
+
+    init(recognized text: String) {
+        self.text = text
+        recognizedText = text
+    }
+
+    /// Edit the intermediate transcript, never the composer's formal draft.
+    mutating func edit(_ text: String) {
+        self.text = text
+        isEdited = true
+    }
+
+    /// Adopt the Host's better recognition only while the owner has not edited.
+    /// - Returns: whether the intermediate transcript accepted the refinement.
+    mutating func adoptRefinement(_ refinement: String) -> Bool {
+        let sentence = VoiceTranscription.normalized(refinement)
+        guard !isEdited, text == recognizedText, !sentence.isEmpty else { return false }
+        text = sentence
+        recognizedText = sentence
+        return true
+    }
+}
+
 /// What every dictation session shares: the words the recognizer is primed
 /// with, the locale it listens in, and the clean-up a spoken sentence needs.
 enum VoiceTranscription {

@@ -79,7 +79,7 @@ struct FilePreviewSheet: View {
                     EmptyPlaceholder(systemImage: "exclamationmark.triangle", title: "打不开这个文件", detail: message)
                 }
             }
-            .background(TomatoToken.bgBase)
+            .background(TomatoSurface.page)
             .navigationTitle(preview.file.name)
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
@@ -124,7 +124,7 @@ struct LocalFilePreviewSheet: View {
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
                 }
             }
-            .background(TomatoToken.bgBase)
+            .background(TomatoSurface.page)
             .navigationTitle(name)
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {

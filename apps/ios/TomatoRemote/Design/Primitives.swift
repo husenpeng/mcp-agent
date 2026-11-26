@@ -95,12 +95,18 @@ struct TomatoHero<Content: View>: View {
         content
             .padding(16)
             .frame(maxWidth: .infinity, alignment: .leading)
-            .background(TomatoSurface.card)
+            .background(TomatoGradient.softWash)
             .clipShape(RoundedRectangle(cornerRadius: TomatoCorner.hero, style: .continuous))
             .overlay(
                 RoundedRectangle(cornerRadius: TomatoCorner.hero, style: .continuous)
-                    .strokeBorder(TomatoLine.hairline, lineWidth: 1)
+                    .strokeBorder(TomatoLine.brandSoft, lineWidth: 1)
             )
+            .overlay(alignment: .leading) {
+                UnevenRoundedRectangle(topLeadingRadius: TomatoCorner.hero, bottomLeadingRadius: TomatoCorner.hero)
+                    .fill(TomatoGradient.spine)
+                    .frame(width: 4)
+            }
+            .clipShape(RoundedRectangle(cornerRadius: TomatoCorner.hero, style: .continuous))
     }
 }
 
@@ -130,6 +136,24 @@ struct IconChip: View {
 
     private var glyph: Color {
         neutral ? TomatoToken.labelSecondary : tint
+    }
+}
+
+/// The brand mark: the exact tomato-logo.svg the web hero masks
+/// (BriefChainlitView), rendered as a template and filled with the signature
+/// gradient. Every identity capsule / row mark uses this instead of a letter
+/// avatar or a generic SF glyph.
+struct TomatoLogoMark: View {
+    var width: CGFloat = 22
+
+    var body: some View {
+        Image("TomatoLogo")
+            .renderingMode(.template)
+            .resizable()
+            .scaledToFit()
+            .frame(width: width, height: width * 36.1 / 65.57)
+            .foregroundStyle(TomatoGradient.signature)
+            .accessibilityHidden(true)
     }
 }
 
@@ -176,13 +200,19 @@ struct TomatoActionEntry: View {
         .padding(.vertical, 12)
         .frame(maxWidth: .infinity, alignment: .leading)
         .background(
-            TomatoBrand.soft,
+            TomatoGradient.softWash,
             in: RoundedRectangle(cornerRadius: TomatoCorner.card, style: .continuous)
         )
         .overlay(
             RoundedRectangle(cornerRadius: TomatoCorner.card, style: .continuous)
                 .strokeBorder(TomatoLine.brandSoft, lineWidth: 1)
         )
+        .overlay(alignment: .leading) {
+            UnevenRoundedRectangle(topLeadingRadius: TomatoCorner.card, bottomLeadingRadius: TomatoCorner.card)
+                .fill(TomatoGradient.spine)
+                .frame(width: 4)
+        }
+        .clipShape(RoundedRectangle(cornerRadius: TomatoCorner.card, style: .continuous))
         .contentShape(RoundedRectangle(cornerRadius: TomatoCorner.card, style: .continuous))
     }
 }
@@ -227,9 +257,15 @@ struct TomatoPrimaryButton: View {
             .padding(.vertical, 12)
             .padding(.horizontal, 16)
             .frame(minHeight: 44)
-            .background(isEnabled && !isBusy ? TomatoBrand.solid : TomatoSurface.variant)
-            .foregroundStyle(isEnabled && !isBusy ? Color.white : TomatoToken.labelDimmed)
+            .background(isEnabled && !isBusy ? AnyShapeStyle(TomatoGradient.signature) : AnyShapeStyle(TomatoSurface.variant))
+            .foregroundStyle(isEnabled && !isBusy ? TomatoInk.onRed : TomatoToken.labelDimmed)
             .clipShape(RoundedRectangle(cornerRadius: TomatoCorner.control, style: .continuous))
+            .shadow(
+                color: isEnabled && !isBusy ? TomatoShadow.glow.color : .clear,
+                radius: isEnabled && !isBusy ? TomatoShadow.glow.radius : 0,
+                x: 0,
+                y: isEnabled && !isBusy ? TomatoShadow.glow.y : 0
+            )
         }
         .buttonStyle(TomatoPressableStyle())
         .disabled(!isEnabled || isBusy)
@@ -306,9 +342,12 @@ struct SectionHeader<Accessory: View>: View {
 
     var body: some View {
         HStack {
+            RoundedRectangle(cornerRadius: 1.5)
+                .fill(TomatoGradient.signature)
+                .frame(width: 3, height: 13)
             Text(title)
                 .font(.subheadline.weight(.semibold))
-                .foregroundStyle(TomatoToken.labelPrimary)
+                .foregroundStyle(TomatoInk.primary)
                 .accessibilityAddTraits(.isHeader)
             Spacer()
             accessory
@@ -435,8 +474,7 @@ struct SessionStateBadge: View {
         case .ended: "已结束"
         }
     }
-
-    }
+}
 
 // MARK: - Loading
 

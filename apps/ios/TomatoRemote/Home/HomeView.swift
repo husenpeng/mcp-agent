@@ -2,10 +2,12 @@
 //  HomeView.swift
 //  Tomato Remote
 //
-//  The first screen: what the Host worked on today, what it says is still open,
-//  and which reminders will run next.
+//  Reconstructed 1:1 from the concept demo `viewHome()`: hero page-head,
+//  live gradient card, Claude (cloud) entry, 今日回顾 vine, 等你确认,
+//  定时任务 switch rows, and the 个人记忆 wash entry.
 //
 
+import Combine
 import SwiftUI
 
 struct HomeView: View {
@@ -14,121 +16,34 @@ struct HomeView: View {
     @StateObject private var home = HomeModel()
     @State private var showsPending = false
     @State private var showsMemory = false
+    @State private var showsRecapList = false
+    @State private var liveIndex = 0
+
+    /// The page index guaranteed to exist this render, so the paging collection
+    /// never scrolls to an item the running set no longer has.
+    private var safeLiveIndex: Int {
+        min(liveIndex, max(0, runningSessions.count - 1))
+    }
+
+    @State private var liveMetas: [String: (round: Int, max: Int?, tok: Int?, phase: String)] = [:]
 
     var body: some View {
         NavigationStack {
-            List {
-                if let error = home.errorMessage {
-                    ErrorBanner(message: error) { Task { await home.refresh() } }
-                        .listRowInsets(EdgeInsets(top: 4, leading: 20, bottom: 4, trailing: 20))
-                        .listRowBackground(Color.clear)
-                        .listRowSeparator(.hidden)
+            ScrollView {
+                // Lazy: the recap, tasks and schedules below the fold cost
+                // nothing until they scroll in.
+                LazyVStack(alignment: .leading, spacing: 0) {
+                    hero
+                    liveCard
+                    claudeEntry
+                    todaySection
+                    pendingSection
+                    schedulesSection
+                    memoryEntry
                 }
-
-                if interactions.hasPending {
-                    Section {
-                        pendingRow
-                    }
-                }
-
-                if let recap = home.insights?.recap, !recap.headline.isEmpty || !recap.summary.isEmpty {
-                    header(recap)
-                        .listRowInsets(EdgeInsets(top: 2, leading: 20, bottom: 4, trailing: 20))
-                        .listRowBackground(Color.clear)
-                        .listRowSeparator(.hidden)
-                }
-
-                // The goal is one fact about one Session: it stays a card because
-                // there is never a list of it to trim.
-                if let goal = home.goal {
-                    Section {
-                        goalCard(goal)
-                            .listRowInsets(EdgeInsets(top: 2, leading: 20, bottom: 2, trailing: 20))
-                            .listRowBackground(Color.clear)
-                            .listRowSeparator(.hidden)
-                    }
-                }
-
-                Section {
-                    if home.insightsUnavailable {
-                        note("Host 没有开启「Memory and goal focus」插件包，所以没有每日回顾。")
-                    } else if let recap = home.insights?.recap {
-                        ForEach(visible(recap.workItems, showsAll: showsAllRecap), id: \.problem) { item in
-                            workItemRow(item)
-                        }
-                        toggleRow(
-                            shown: visible(recap.workItems, showsAll: showsAllRecap).count,
-                            total: recap.workItems.count,
-                            showsAll: $showsAllRecap,
-                            identifier: "home.recap.more"
-                        )
-                    } else {
-                        note(home.isLoading ? "正在读今天的会话……" : "今天还没有可以归纳的会话。")
-                    }
-                } header: {
-                    sectionHeader("今日回顾", trailing: anySuffix(home.insights?.recap))
-                }
-
-                Section {
-                    if home.openTasks.isEmpty {
-                        note("Host 没有报告未完成的任务。")
-                    } else {
-                        ForEach(visible(home.openTasks, showsAll: showsAllTasks)) { task in
-                            openTaskRow(task)
-                        }
-                        toggleRow(
-                            shown: visible(home.openTasks, showsAll: showsAllTasks).count,
-                            total: home.openTasks.count,
-                            showsAll: $showsAllTasks,
-                            identifier: "home.tasks.more"
-                        )
-                    }
-                } header: {
-                    sectionHeader("未完成", trailing: home.openTasks.isEmpty ? nil : "\(home.openTasks.count) 项")
-                }
-
-                Section {
-                    if home.schedulesUnavailable {
-                        note("Host 上没有定时任务服务。")
-                    } else if home.upcoming.isEmpty {
-                        note("没有进行中的定时任务。可以在会话里让 Agent 建一个。")
-                    } else {
-                        ForEach(visible(home.upcoming, showsAll: showsAllSchedules)) { entry in
-                            scheduleRow(entry)
-                        }
-                        toggleRow(
-                            shown: visible(home.upcoming, showsAll: showsAllSchedules).count,
-                            total: home.upcoming.count,
-                            showsAll: $showsAllSchedules,
-                            identifier: "home.schedules.more"
-                        )
-                    }
-                } header: {
-                    sectionHeader("定时任务") {
-                        NavigationLink("全部") {
-                            SchedulesView(home: home)
-                        }
-                        .font(.caption.weight(.medium))
-                        .foregroundStyle(TomatoToken.brandPrimary)
-                    }
-                }
-
-                Section {
-                    memoryRow
-                }
-            }
-            .listStyle(.plain)
-            .scrollContentBackground(.hidden)
-            .listSectionSpacing(6)
-            .environment(\.defaultMinListRowHeight, 1)
-            .safeAreaInset(edge: .bottom, spacing: 0) {
-                // The ball and the palette float over the page; without a reserved
-                // strip the last section would end under them.
-                Color.clear.frame(height: Self.bottomClearance)
+                .padding(.bottom, 24)
             }
             .background(TomatoSurface.page)
-            // No page title: the tab ball already names the destination, and a
-            // title line spent the first rows on words instead of content.
             .navigationTitle("")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar(.hidden, for: .navigationBar)
@@ -146,337 +61,345 @@ struct HomeView: View {
             .navigationDestination(isPresented: $showsMemory) {
                 MemoryView()
             }
+            .navigationDestination(isPresented: $showsRecapList) {
+                RecapListView(items: home.insights?.recap?.workItems ?? [], day: home.insights?.recap?.day ?? "")
+            }
             .task {
                 AppLog.screen("今天")
-                // The goal lookup follows the newest Sessions, so the list has to
-                // exist before the model captures it.
                 if model.sessions.isEmpty {
                     await model.refreshSessions()
                 }
                 home.start(hub: model.hub, sessions: model.sessions)
+                // TEMP(demo-verify): 启动参数直达回顾详情，便于真机截图验收。
+                if ProcessInfo.processInfo.arguments.contains("-TOMATO_OPEN_RECAP_DETAIL") {
+                    try? await Task.sleep(nanoseconds: 1_500_000_000)
+                    showsRecapList = true
+                }
             }
         }
     }
 
-    // MARK: Header
+    // MARK: - Hero (demo .page-head.hero)
 
-    /// Today's headline and summary, as a gradient hero card opening the list.
-    ///
-    /// The page carries no title of its own: the recap opens the content
-    /// directly. A tracked eyebrow label and a display-size headline give the
-    /// one hero treatment per screen; the accent stays a wash behind the words.
-    /// - Parameter recap: the Host's recap of today.
-    private func header(_ recap: DailyRecap) -> some View {
-        TomatoHero {
-            VStack(alignment: .leading, spacing: 8) {
-                HStack(spacing: 6) {
-                    Image(systemName: "sparkles")
-                        .font(.caption.weight(.semibold))
-                        .foregroundStyle(TomatoToken.brandPrimary)
-                    Text("今天 · 每日摘要")
-                        .font(.caption.weight(.semibold))
-                        .foregroundStyle(TomatoToken.brandPrimary)
-                }
-                .accessibilityHidden(true)
-                if !recap.headline.isEmpty {
-                    Text(recap.headline)
-                        .font(.title3.weight(.bold))
-                        .foregroundStyle(TomatoToken.labelPrimary)
-                        .lineLimit(3)
-                        .fixedSize(horizontal: false, vertical: true)
-                }
-                if !recap.summary.isEmpty {
-                    Text(recap.summary)
-                        .font(.subheadline)
-                        .foregroundStyle(TomatoToken.labelSecondary)
-                        .lineLimit(3)
-                        .lineSpacing(2)
-                        .fixedSize(horizontal: false, vertical: true)
-                }
+    private var hero: some View {
+        let recap = home.insights?.recap
+        return VStack(alignment: .leading, spacing: 8) {
+            HStack(spacing: 6) {
+                Circle().fill(TomatoBrand.solid).frame(width: 7, height: 7)
+                Text("\(recap?.day ?? Self.todayLabel) · Mac \(model.hub == nil ? "离线" : "在线")")
+                    .font(.caption.weight(.semibold).monospacedDigit())
+                    .foregroundStyle(TomatoInk.secondary)
+                Spacer()
+                Image(systemName: "sparkles")
+                    .font(.system(size: 18, weight: .semibold))
+                    .foregroundStyle(TomatoInk.onRed)
+                    .frame(width: 34, height: 34)
+                    .background(TomatoGradient.signature, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
             }
+            HStack(spacing: 8) {
+                chip(icon: "bubble.left.fill", label: "消息", value: "\(recap?.messageCount ?? 0)")
+                chip(dot: TomatoContainer.success.label, label: "完成", value: "\(doneCount)")
+                chip(dot: TomatoBrand.solid, label: "待办", value: "\(home.openTasks.count)")
+            }
+            .padding(.top, 2)
         }
+        .padding(16)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(TomatoGradient.softWash)
+        .clipShape(RoundedRectangle(cornerRadius: TomatoCorner.card, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: TomatoCorner.card, style: .continuous).strokeBorder(TomatoLine.brandSoft, lineWidth: 1))
+        .overlay(alignment: .leading) {
+            UnevenRoundedRectangle(topLeadingRadius: TomatoCorner.card, bottomLeadingRadius: TomatoCorner.card)
+                .fill(TomatoGradient.spine)
+                .frame(width: 4)
+        }
+        .clipShape(RoundedRectangle(cornerRadius: TomatoCorner.card, style: .continuous))
+        .padding(.horizontal, 18)
+        .padding(.top, 12)
         .accessibilityElement(children: .combine)
         .accessibilityAddTraits(.isHeader)
         .accessibilityIdentifier("home.header")
     }
 
-    // MARK: Truncation
-
-    /// Rows a collapsed section shows before its "查看全部" row.
-    private static let collapsedRows = 3
-    /// A placeholder's height plus the ball above the bottom safe area.
-    private static let bottomClearance: CGFloat = 96
-
-    /// Whether 今日回顾 lists every work item.
-    @State private var showsAllRecap = false
-    /// Whether 未完成 lists every open task.
-    @State private var showsAllTasks = false
-    /// Whether 定时任务 lists every reminder.
-    @State private var showsAllSchedules = false
-
-    /// The rows one section shows right now.
-    ///
-    /// Only this page uses the rule, so it stays here rather than in the model.
-    /// - Parameters:
-    ///   - items: all rows the section has.
-    ///   - showsAll: true once the reader asked for the rest.
-    /// - Returns: every row, or the leading ones while collapsed.
-    private func visible<T>(_ items: [T], showsAll: Bool) -> ArraySlice<T> {
-        showsAll ? items[...] : items.prefix(Self.collapsedRows)
+    private func chip(icon: String? = nil, dot: Color? = nil, label: String, value: String) -> some View {
+        HStack(spacing: 5) {
+            if let icon {
+                Image(systemName: icon).font(.system(size: 11)).foregroundStyle(TomatoInk.secondary)
+            }
+            if let dot {
+                Circle().fill(dot).frame(width: 7, height: 7)
+            }
+            Text(label).font(.caption).foregroundStyle(TomatoInk.secondary)
+            Text(value).font(.caption.weight(.bold).monospacedDigit()).foregroundStyle(TomatoInk.primary)
+        }
+        .padding(.horizontal, 10)
+        .padding(.vertical, 5)
+        .background(TomatoSurface.card.opacity(0.6), in: Capsule())
     }
 
-    // MARK: Rows
+    private var doneCount: Int {
+        (home.insights?.recap?.workItems ?? []).filter { $0.status == "done" }.count
+    }
 
-    /// The 查看全部 / 收起 control, shown only when a section has hidden rows.
-    /// - Parameters:
-    ///   - shown: how many rows the section shows.
-    ///   - total: how many rows it has.
-    ///   - showsAll: binding the control flips.
-    ///   - identifier: accessibility identifier for a UI test.
-    /// - Returns: the control row, or nothing when every row already shows.
+    private static var todayLabel: String {
+        let f = DateFormatter()
+        f.dateFormat = "yyyy-MM-dd"
+        return f.string(from: Date())
+    }
+
+    // MARK: - Live strip (demo .live, compact + marquee)
+
+    private var runningSessions: [SessionSummary] {
+        model.sessions.filter(\.running)
+    }
+
     @ViewBuilder
-    private func toggleRow(shown: Int, total: Int, showsAll: Binding<Bool>, identifier: String) -> some View {
-        if total > shown || showsAll.wrappedValue {
-            Button {
-                withAnimation(.easeInOut(duration: 0.2)) {
-                    showsAll.wrappedValue.toggle()
+    private var liveCard: some View {
+        let running = runningSessions
+        if !running.isEmpty {
+            // Clamp at render time: an onChange clamp runs after the body that
+            // already submitted an out-of-range selection, which crashes the
+            // paging collection view when the running set shrinks.
+            TabView(selection: Binding(
+                get: { safeLiveIndex },
+                set: { liveIndex = $0 }
+            )) {
+                ForEach(Array(running.enumerated()), id: \.element.sessionId) { idx, s in
+                    liveStrip(s).tag(idx)
                 }
-            } label: {
-                HStack(spacing: 4) {
-                    Text(showsAll.wrappedValue ? "收起" : "查看全部 \(total) 项")
-                        .font(.footnote.weight(.medium))
-                        .foregroundStyle(TomatoToken.brandPrimary)
-                    Image(systemName: showsAll.wrappedValue ? "chevron.up" : "chevron.down")
+            }
+            .tabViewStyle(.page(indexDisplayMode: .never))
+            .frame(height: 92)
+            .clipShape(RoundedRectangle(cornerRadius: TomatoCorner.card, style: .continuous))
+            .overlay(RoundedRectangle(cornerRadius: TomatoCorner.card, style: .continuous).strokeBorder(TomatoLine.brandSoft, lineWidth: 1))
+            .padding(.horizontal, 18)
+            .padding(.top, 12)
+            .onReceive(Timer.publish(every: 3, on: .main, in: .common).autoconnect()) { _ in
+                for s in running {
+                    liveMetas[s.sessionId] = liveMeta(s)
+                }
+                guard running.count > 1 else { return }
+                withAnimation(.easeInOut(duration: 0.45)) {
+                    liveIndex = (liveIndex + 1) % running.count
+                }
+            }
+            .task(id: running.map(\.sessionId).joined(separator: ",")) {
+                for s in running {
+                    await model.prefetch(s)
+                    liveMetas[s.sessionId] = liveMeta(s)
+                }
+            }
+            .onChange(of: running.count) { _, n in
+                if liveIndex >= n {
+                    liveIndex = 0
+                }
+            }
+            .accessibilityIdentifier("home.live")
+        }
+    }
+
+    private func liveStrip(_ s: SessionSummary) -> some View {
+        let meta = liveMetas[s.sessionId] ?? liveMeta(s)
+        return Button {
+            model.tab = .sessions
+        } label: {
+            VStack(alignment: .leading, spacing: 5) {
+                HStack(spacing: 6) {
+                    Circle().fill(.white).frame(width: 6, height: 6)
+                        .opacity(0.9)
+                    Text("正在发生 · \(meta.phase)")
                         .font(.caption2.weight(.semibold))
-                        .foregroundStyle(TomatoToken.brandPrimary)
-                    Spacer(minLength: 0)
+                        .foregroundStyle(.white.opacity(0.85))
+                    Spacer()
+                    if runningSessions.count > 1 {
+                        Text("\(safeLiveIndex + 1)/\(runningSessions.count)")
+                            .font(.caption2.monospacedDigit())
+                            .foregroundStyle(.white.opacity(0.7))
+                    }
+                    Image(systemName: "chevron.right")
+                        .font(.system(size: 11, weight: .semibold))
+                        .foregroundStyle(.white.opacity(0.8))
                 }
-                .frame(minHeight: 44)
-                .contentShape(Rectangle())
+                Text(s.displayTitle)
+                    .font(.subheadline.weight(.bold))
+                    .foregroundStyle(.white)
+                    .lineLimit(1).truncationMode(.tail)
+                HStack(spacing: 8) {
+                    if meta.round > 0 {
+                        Text(meta.max.map { "第 \(meta.round)/\($0) 轮" } ?? "第 \(meta.round) 轮")
+                            .font(.caption2.weight(.semibold).monospacedDigit())
+                            .foregroundStyle(.white.opacity(0.9))
+                    }
+                    if let tok = meta.tok {
+                        Text("\(Self.formatTok(tok)) tok")
+                            .font(.caption2.monospacedDigit())
+                            .foregroundStyle(.white.opacity(0.9))
+                    }
+                    if meta.round == 0, meta.tok == nil {
+                        Text(s.cwd.map { URL(fileURLWithPath: $0).lastPathComponent } ?? "Mac 会话")
+                            .font(.caption2)
+                            .foregroundStyle(.white.opacity(0.8))
+                            .lineLimit(1)
+                        Text(relativeTime(s.updatedAt))
+                            .font(.caption2.monospacedDigit())
+                            .foregroundStyle(.white.opacity(0.8))
+                    }
+                    Spacer()
+                }
             }
-            .buttonStyle(.plain)
-            .accessibilityIdentifier(identifier)
-            .listRowBackground(Color.clear)
-            .listRowSeparator(.hidden)
-            .listRowInsets(Self.rowInsets)
+            .padding(.horizontal, 14)
+            .padding(.vertical, 10)
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
+            .background(TomatoGradient.signature)
         }
+        .buttonStyle(.plain)
     }
 
-    /// Section title with an optional count or link on the trailing edge.
-    /// - Parameters:
-    ///   - title: section name.
-    ///   - trailing: caption to show beside the name, or nil.
-    /// - Returns: the header, sized like every other list header in the app.
-    private func sectionHeader(_ title: String, trailing: String? = nil) -> some View {
-        sectionHeader(title) {
-            if let trailing {
-                Text(trailing)
-                    .font(.caption.monospacedDigit())
-                    .foregroundStyle(TomatoToken.labelCaption)
+    private func liveMeta(_ s: SessionSummary) -> (round: Int, max: Int?, tok: Int?, phase: String) {
+        let values = s.projections?.values
+        let goal = GoalProgress(projection: values?["goal"])
+        var tok = 0
+        var turns = 0
+        if let page = model.previews.page(for: s.sessionId) {
+            for event in page {
+                guard let usage = event["data"]?["usage"] else { continue }
+                turns += 1
+                tok += Int(usage["inputTokens"]?.doubleValue ?? usage["input"]?.doubleValue ?? 0)
+                tok += Int(usage["outputTokens"]?.doubleValue ?? usage["output"]?.doubleValue ?? 0)
             }
         }
-    }
-
-    /// Section title with an accessory on the trailing edge.
-    /// - Parameters:
-    ///   - title: section name.
-    ///   - accessory: the trailing view.
-    /// - Returns: the header the list draws above its rows.
-    private func sectionHeader<Accessory: View>(
-        _ title: String,
-        @ViewBuilder accessory: () -> Accessory
-    ) -> some View {
-        HStack {
-            Text(title)
-                .font(.subheadline.weight(.semibold))
-                .foregroundStyle(TomatoToken.labelPrimary)
-                .accessibilityAddTraits(.isHeader)
-            Spacer(minLength: 6)
-            accessory()
+        if tok == 0, let usage = values?["usage"] ?? values?["totals"] ?? values?["tokenTotals"] {
+            tok = Int(usage["inputTokens"]?.doubleValue ?? 0) + Int(usage["outputTokens"]?.doubleValue ?? 0)
         }
-        .textCase(nil)
-        .padding(.horizontal, 4)
-        .accessibilityElement(children: .contain)
+        let round = goal?.roundsStarted ?? turns
+        return (round, goal?.maxGoalRounds, tok > 0 ? tok : nil, goal?.phaseText ?? "进行中")
     }
 
-    /// Suffix 今日回顾 carries: how many messages the Host summarized, and the
-    /// day they belong to.
-    /// - Parameter recap: the Host's recap, when it has one.
-    /// - Returns: the caption, or nil when there is nothing to count.
-    private func anySuffix(_ recap: DailyRecap?) -> String? {
-        guard let recap, let count = recap.messageCount, count > 0 else { return nil }
-        return "\(count) 条消息 · \(recap.day)"
+    private static func formatTok(_ n: Int) -> String {
+        if n >= 1_000_000 {
+            return String(format: "%.1fM", Double(n) / 1_000_000)
+        }
+        if n >= 1000 {
+            return String(format: "%.1fk", Double(n) / 1000)
+        }
+        return "\(n)"
     }
 
-    /// One row of the list: a sentence, or a stated empty case.
-    /// - Parameter text: what the row says.
-    /// - Returns: the row.
-    private func note(_ text: String) -> some View {
-        Text(text)
-            .font(.footnote)
-            .foregroundStyle(TomatoToken.labelCaption)
-            .fixedSize(horizontal: false, vertical: true)
-            .listRowBackground(Color.clear)
-            .listRowSeparator(.hidden)
-            .listRowInsets(Self.rowInsets)
+    // MARK: - Claude entry (demo Phone row)
+
+    private var claudeEntry: some View {
+        DemoRow(icon: "sparkles", title: "Claude", desc: "云端 Agent 对话与创作，不连 Mac。") {
+            Image(systemName: "chevron.right").font(.footnote.weight(.semibold)).foregroundStyle(TomatoInk.tertiary)
+        } action: {
+            model.tab = .phoneAgent
+        }
+        .padding(.horizontal, 18)
+        .padding(.top, 12)
     }
 
-    /// Where the list pads every row that is not a card.
-    private static let rowInsets = EdgeInsets(top: 1, leading: 20, bottom: 1, trailing: 20)
+    // MARK: - 今日回顾 (demo vine)
 
-    // MARK: Cards
+    private var todaySection: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            DemoSectionHead(title: "今日回顾") {
+                Button {
+                    showsRecapList = true
+                } label: {
+                    HStack(spacing: 3) {
+                        if let n = home.insights?.recap?.messageCount, n > 0 {
+                            Text("\(n) 条消息").font(.caption.monospacedDigit()).foregroundStyle(TomatoInk.tertiary)
+                        }
+                        Text("查看全部").font(.caption.weight(.semibold)).foregroundStyle(TomatoBrand.solid)
+                        Image(systemName: "chevron.right").font(.system(size: 10, weight: .semibold)).foregroundStyle(TomatoBrand.solid)
+                    }
+                }
+                .buttonStyle(.plain)
+            }
+            let items = home.insights?.recap?.workItems ?? []
+            if items.isEmpty {
+                Text(home.isLoading ? "正在读今天的会话……" : "今天还没有可以归纳的会话。")
+                    .font(.footnote)
+                    .foregroundStyle(TomatoInk.secondary)
+                    .padding(.horizontal, 18)
+            } else {
+                DemoVine(nodes: items.prefix(10).map { item in
+                    DemoVine.Node(
+                        state: item.status == "done" ? .done : (item.status == "ongoing" ? .live : .open),
+                        t: item.problem,
+                        d: item.conclusion,
+                        when: home.insights?.recap?.day ?? ""
+                    )
+                })
+            }
+        }
+        .padding(.top, 22)
+    }
 
-    /// The way into the memory store: the same action-entry card as pending
-    /// interactions and running sessions, so the three doors read as one family.
-    private var memoryRow: some View {
-        Button {
+    // MARK: - 等你确认 (demo mem cand / pending)
+
+    @ViewBuilder
+    private var pendingSection: some View {
+        if interactions.hasPending {
+            VStack(alignment: .leading, spacing: 0) {
+                DemoSectionHead(title: "等你确认") {
+                    Button("全部") { showsPending = true }
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(TomatoBrand.solid)
+                }
+                DemoRow(icon: "bell.badge.fill", wash: true, title: "Agent 在等你", desc: interactions.pending.first?.summary) {
+                    DemoPill(text: "\(interactions.pending.count)", state: .run)
+                } action: {
+                    showsPending = true
+                }
+                .padding(.horizontal, 18)
+            }
+            .padding(.top, 22)
+        }
+    }
+
+    // MARK: - 定时任务 (demo switch rows)
+
+    private var schedulesSection: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            DemoSectionHead(title: "定时任务") {
+                NavigationLink("管理") { SchedulesView(home: home) }
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(TomatoBrand.solid)
+            }
+            if home.upcoming.isEmpty {
+                Text(home.schedulesUnavailable ? "Host 上没有定时任务服务。" : "没有进行中的定时任务。可以在会话里让 Agent 建一个。")
+                    .font(.footnote)
+                    .foregroundStyle(TomatoInk.secondary)
+                    .padding(.horizontal, 18)
+            } else {
+                VStack(spacing: 8) {
+                    ForEach(home.upcoming) { entry in
+                        DemoRow(
+                            icon: "clock",
+                            neutral: true,
+                            title: entry.title,
+                            desc: entry.recurrence ?? (entry.nextDue?.formatted(date: .omitted, time: .shortened) ?? "")
+                        ) {
+                            DemoSwitch(on: true) {}
+                        }
+                    }
+                }
+                .padding(.horizontal, 18)
+            }
+        }
+        .padding(.top, 22)
+    }
+
+    // MARK: - 个人记忆 (demo wash row)
+
+    private var memoryEntry: some View {
+        DemoRow(icon: "brain.head.profile", wash: true, title: "个人记忆", desc: "偏好、习惯和事实，由 Agent 记住并在这里确认。") {
+            Image(systemName: "chevron.right").font(.footnote.weight(.semibold)).foregroundStyle(TomatoInk.tertiary)
+        } action: {
             showsMemory = true
-        } label: {
-            TomatoActionEntry(
-                systemImage: "brain.head.profile",
-                title: "个人记忆",
-                subtitle: "偏好、习惯和事实，由 Agent 记住并在这里确认。"
-            )
         }
-        .buttonStyle(.plain)
+        .padding(.horizontal, 18)
+        .padding(.top, 22)
         .accessibilityIdentifier("home.memory")
-        .listRowInsets(EdgeInsets(top: 4, leading: 20, bottom: 4, trailing: 20))
-        .listRowBackground(Color.clear)
-        .listRowSeparator(.hidden)
-    }
-
-    /// Requests the Host is holding for a person right now.
-    private var pendingRow: some View {
-        Button {
-            showsPending = true
-        } label: {
-            TomatoActionEntry(
-                systemImage: "bell.badge.fill",
-                title: "Agent 在等你",
-                subtitle: interactions.pending.first?.summary,
-                badge: "\(interactions.pending.count)"
-            )
-        }
-        .buttonStyle(.plain)
-        .accessibilityIdentifier("interactions.banner")
-        .listRowInsets(EdgeInsets(top: 2, leading: 20, bottom: 2, trailing: 20))
-        .listRowBackground(Color.clear)
-        .listRowSeparator(.hidden)
-    }
-
-    /// The goal of the Session the reader last opened, when it has one.
-    private func goalCard(_ goal: GoalProgress) -> some View {
-        TomatoCard(padding: 14) {
-            VStack(alignment: .leading, spacing: 8) {
-                SectionHeader(title: "当前目标") {
-                    StatusPill(text: goal.phaseText, tone: goal.phase == "blocked" ? .error : goal.phase == "complete" ? .ok : .active)
-                }
-                Text(goal.objective)
-                    .font(.subheadline)
-                    .foregroundStyle(TomatoToken.labelPrimary)
-                    .lineLimit(3)
-                    .lineSpacing(2)
-                    .fixedSize(horizontal: false, vertical: true)
-                GoalRoundsProgress(roundsStarted: goal.roundsStarted, maxGoalRounds: goal.maxGoalRounds)
-            }
-        }
-    }
-
-    /// One item the Host worked on today, whose headline and summary the header
-    /// already carries.
-    /// - Parameter item: the Host's work item.
-    /// - Returns: the row.
-    private func workItemRow(_ item: DailyRecap.WorkItem) -> some View {
-        HStack(alignment: .top, spacing: 8) {
-            Image(systemName: statusIcon(item.status))
-                .font(.caption)
-                .foregroundStyle(statusTone(item.status))
-                .padding(.top, 2)
-            VStack(alignment: .leading, spacing: 2) {
-                Text(item.problem)
-                    .font(.footnote.weight(.medium))
-                    .foregroundStyle(TomatoToken.labelPrimary)
-                    .fixedSize(horizontal: false, vertical: true)
-                if !item.conclusion.isEmpty {
-                    Text(item.conclusion)
-                        .font(.caption)
-                        .foregroundStyle(TomatoToken.labelCaption)
-                        .fixedSize(horizontal: false, vertical: true)
-                }
-            }
-            Spacer(minLength: 0)
-        }
-        .listRowBackground(Color.clear)
-        .listRowSeparator(.hidden)
-        .listRowInsets(Self.rowInsets)
-    }
-
-    /// One task the Host still considers open.
-    /// - Parameter task: the open task.
-    /// - Returns: the row.
-    private func openTaskRow(_ task: UnfinishedTask) -> some View {
-        VStack(alignment: .leading, spacing: 2) {
-            HStack(spacing: 6) {
-                Image(systemName: task.status == "in_progress" ? "circle.dotted" : "circle")
-                    .font(.caption)
-                    .foregroundStyle(task.status == "in_progress" ? TomatoToken.brandPrimary : TomatoToken.labelDimmed)
-                Text(task.title)
-                    .font(.footnote.weight(.medium))
-                    .foregroundStyle(TomatoToken.labelPrimary)
-                    .lineLimit(2)
-            }
-            if !task.detail.isEmpty {
-                Text(task.detail)
-                    .font(.caption)
-                    .foregroundStyle(TomatoToken.labelCaption)
-                    .lineLimit(2)
-                    .padding(.leading, 18)
-            }
-        }
-        .listRowBackground(Color.clear)
-        .listRowSeparator(.hidden)
-        .listRowInsets(Self.rowInsets)
-    }
-
-    /// One reminder that will run next.
-    /// - Parameter entry: the scheduled task.
-    /// - Returns: the row.
-    private func scheduleRow(_ entry: ScheduleEntry) -> some View {
-        HStack(spacing: 8) {
-            Image(systemName: "clock.arrow.circlepath")
-                .font(.caption)
-                .foregroundStyle(TomatoToken.brandPrimary)
-            VStack(alignment: .leading, spacing: 1) {
-                Text(entry.title)
-                    .font(.footnote.weight(.medium))
-                    .foregroundStyle(TomatoToken.labelPrimary)
-                    .lineLimit(1)
-                Text(entry.recurrence ?? (entry.nextDue?.formatted(date: .omitted, time: .shortened) ?? ""))
-                    .font(.caption2)
-                    .foregroundStyle(TomatoToken.labelCaption)
-            }
-            Spacer(minLength: 0)
-        }
-        .listRowBackground(Color.clear)
-        .listRowSeparator(.hidden)
-        .listRowInsets(Self.rowInsets)
-    }
-
-    private func statusIcon(_ status: String) -> String {
-        switch status {
-        case "done": "checkmark.circle.fill"
-        case "blocked": "exclamationmark.circle.fill"
-        case "ongoing": "circle.dotted"
-        default: "circle"
-        }
-    }
-
-    private func statusTone(_ status: String) -> Color {
-        switch status {
-        case "done": TomatoToken.stateSuccessPrimary
-        case "blocked": TomatoToken.stateErrorPrimary
-        case "ongoing": TomatoToken.brandPrimary
-        default: TomatoToken.labelDimmed
-        }
     }
 }

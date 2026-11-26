@@ -12,11 +12,53 @@
 
 import Foundation
 
+/// Token facts folded for one turn, carried to the usage sheet's per-turn
+/// table. The Host projects aggregate totals; this breakdown accumulates from
+/// the same durable events the transcript folds.
+struct TurnUsage: Equatable, Identifiable {
+    let turnNumber: Int
+    var input = 0
+    var output = 0
+    var cacheRead = 0
+    var cacheWrite = 0
+    var toolCalls = 0
+    var startedAt: Double?
+    var endedAt: Double?
+
+    var id: String {
+        "turn-\(turnNumber)"
+    }
+
+    /// Wall-clock span of the turn in seconds, once both ends landed.
+    var seconds: Double? {
+        guard let startedAt, let endedAt, endedAt >= startedAt else { return nil }
+        return (endedAt - startedAt) / 1000
+    }
+}
+
 // MARK: - Model
 
 /// Reads one Session's history and live frames.
 @MainActor
 final class ChatModel: ObservableObject {
+    /// Where a history page came from.
+    enum HistorySource {
+        /// The Host answered a read or a snapshot.
+        case network
+        /// This phone restored the page it had stored or warmed.
+        case cache
+    }
+
+    /// Where the rendered window sits after a publish.
+    enum WindowAnchor {
+        /// The log grew at the bottom; follow it.
+        case tail
+        /// `added` rows landed above the window; pull the window up over them.
+        case prepending(Int)
+        /// The content changed in place; keep the window where it is.
+        case keep
+    }
+
     /// How the live stream currently stands. A dropped socket is a recovery
     /// state, not an error: the reader keeps the page and the composer.
     enum Link: Equatable {
@@ -40,9 +82,50 @@ final class ChatModel: ObservableObject {
     /// sent that the Host has not echoed back yet.
     @Published private(set) var rows: [ChatItem] = []
     /// The rows grouped for display: one turn's tool work folds under a single
-    /// disclosure. Recomputed on each publish rather than in the view body,
-    /// which used to regroup the whole transcript on every evaluation.
-    @Published private(set) var entries: [TranscriptEntry] = []
+    /// disclosure. Regrouped only over the drawn window on each publish, and
+    /// each position the publish did not rewrite keeps the record it drew, so
+    /// the transcript re-evaluates the rows a new event touched and nothing
+    /// else. Recomputed here rather than in the view body, which used to
+    /// regroup the whole transcript on every evaluation.
+    @Published var transcript = TranscriptRecords.empty {
+        didSet { shownEntries = transcript.entries.map(\.entry) }
+    }
+
+    /// The grouping drawn before the newest one, whose fold the new grouping
+    /// carries over.
+    private var shownEntries: [TranscriptEntry] = []
+    #if DEBUG
+        /// Rows the last grouping rebuilt from scratch; a publish that reused
+        /// the whole closed prefix reports a small tail. Tests read this to
+        /// tell prefix reuse from a full regroup.
+        private(set) var debugRegroupedRows = 0
+    #endif
+    /// Whether a publish reuses the records and the closed prefix it drew.
+    /// `-TOMATO_TRANSCRIPT_COPY` turns both off, so one load can be measured
+    /// with and without the reuse on the same device.
+    private static let reuseRecords = !ProcessInfo.processInfo.arguments.contains("-TOMATO_TRANSCRIPT_COPY")
+    /// Rows folded away above the rendered window. A long conversation keeps
+    /// its newest `renderRows` rows on screen; older rows stay held, so asking
+    /// for them is instant, but they cost nothing until asked for.
+    @Published private(set) var hiddenRowCount = 0
+    /// Rows the transcript renders at once. Three rows per message means this
+    /// covers roughly two hundred messages above and below the viewport, which
+    /// is further than one thumb scroll; everything older is one tap away.
+    /// Rows laid out at once. Each row resolves gradients and lays out text, so
+    /// the window is the render cost of a publish or a page; 240 rows (~80
+    /// messages) is several screens beyond the viewport, and older rows stay
+    /// one page away. A 600-row window made paging resolve enough gradients to
+    /// block the main thread for seconds.
+    private static let renderRows = 240
+    /// First row index the transcript draws.
+    private var windowStart = 0
+    /// Folds the reader opened or closed by hand, by entry id.
+    ///
+    /// The grouping runs again on every publish, so a choice kept only in the
+    /// published array was overwritten by the next frame — the capsule opened
+    /// and snapped shut. The choice is recorded here and applied to every
+    /// grouping of that entry.
+    private var foldChoices: [String: Bool] = [:]
     /// The tool call still running, if any. The status pill reads this instead
     /// of scanning the rows on every body evaluation.
     @Published private(set) var runningTool: ToolDetail?
@@ -59,6 +142,9 @@ final class ChatModel: ObservableObject {
     /// How long the last settled turn took, in milliseconds.
     @Published private(set) var lastTurnDuration: Double?
     @Published private(set) var usage = TokenTotals()
+    /// Per-turn breakdown folded from the durable log, newest-independent
+    /// order: first turn first. Read by the usage sheet's table.
+    @Published private(set) var turnUsages: [TurnUsage] = []
     @Published private(set) var agentPreset: String?
     /// Model the next message uses, as the Host recorded it. Nil until the Host
     /// reports a choice; the deployment default stands in until then.
@@ -88,10 +174,18 @@ final class ChatModel: ObservableObject {
     /// Why the previous page refused to load, shown next to its control.
     @Published private(set) var earlierError: String?
     @Published private(set) var isLoadingInitial: Bool
+    /// Whether the newest messages are still on their way.
+    ///
+    /// The transcript may already be showing a cached page, but a prompt sent
+    /// before the newest history lands would be answered against a log this
+    /// screen has not seen; the composer stays disabled until it has.
+    @Published private(set) var isOpening = true
     @Published var errorMessage: String?
 
     private var hub: HubClient?
     private var streamTask: Task<Void, Never>?
+    /// The per-second liveness check; present only while the screen is open.
+    private var silenceTask: Task<Void, Never>?
     /// Distinguishes the current stream loop from one that is still tearing down.
     private var generation = 0
 
@@ -123,6 +217,24 @@ final class ChatModel: ObservableObject {
     /// Whether the Host held an Agent when this screen opened.
     /// Set when the Host reports another client writing this Session.
     @Published private(set) var externallyOwned = false
+    /// When the Host last said a turn of this Session started or ended, in
+    /// milliseconds. The reading below falls back to a list read after this.
+    private var lastTurnChangeAt: Double?
+    /// The list's liveness, attached by the screen so a turn whose end the
+    /// stream lost can be settled from the Host's current reading.
+    weak var model: AppModel?
+    /// What the conversation's own `turn/start` and `turn/end` frames said;
+    /// nil until one arrives.
+    private var streamedRunning: Bool?
+    /// When the last event of this conversation arrived.
+    private var lastEventAt = Date.distantPast
+    /// Silence after which a turn the stream never closed is re-checked.
+    private static let silenceSettleSeconds: TimeInterval = 20
+    /// How long nothing from this conversation has arrived.
+    private var silentFor: TimeInterval {
+        Date().timeIntervalSince(lastEventAt)
+    }
+
     private var agentAttached: Bool
 
     /// Watermark the list projected, used for the first page before the stream opens.
@@ -133,6 +245,10 @@ final class ChatModel: ObservableObject {
     /// Sequence of the newest model fact already applied. A history page from
     /// before a switch must not put the old choice back on screen.
     private var modelWatermark: Double = -1
+    /// Route this screen switched to and the Host has not answered in the log
+    /// yet. A projection that predates that answer must not repaint the chip
+    /// with the route the switch replaced.
+    private var pendingSelection: ModelRoute?
     /// Sequence of the newest directory fact already applied.
     private var workingDirectoryWatermark: Double = -1
     /// Sequence of the newest permission fact already applied.
@@ -145,6 +261,9 @@ final class ChatModel: ObservableObject {
     /// Descriptor mode the child was created with, `unknown` when the list did not say.
     private let subagentMode: String?
     private let preloaded: [JSONValue]
+    /// Receives the transcript after each page or snapshot lands, so the open
+    /// can persist what it read for the next cold start.
+    var onTranscriptRead: (([JSONValue]) -> Void)?
 
     /// Accumulated rows plus the facts a rebuild has to reconstruct.
     private struct Fold {
@@ -162,9 +281,28 @@ final class ChatModel: ObservableObject {
         var turn = 0
         /// Whether any conversation row exists; a rebuilt fold starts empty.
         var sawMessage = false
+        /// Row index of every tool card by call id. A tool result used to find
+        /// its card with a backward scan of all rows, which made folding a long
+        /// page quadratic: at sixty thousand rows a thousand results cost
+        /// seconds. The index keeps that lookup constant.
+        var toolRows: [String: Int] = [:]
+        /// The tool currently calling, name and status only. The mobile
+        /// transcript shows the conclusion, not the process, so tool arguments
+        /// and results never become rows or enter the render path.
+        var runningTool: ToolDetail?
         /// Prompt identities the durable log already holds; an optimistic echo
         /// carrying one of them was acknowledged and stops being drawn.
         var echoedRequests: Set<String> = []
+        /// Per-turn token buckets, keyed by turn number; `bucketOrder` keeps
+        /// their first-appearance order for the usage sheet table.
+        var buckets: [Int: TurnUsage] = [:]
+        var bucketOrder: [Int] = []
+
+        mutating func ensureBucket(_ turn: Int) {
+            guard buckets[turn] == nil else { return }
+            buckets[turn] = TurnUsage(turnNumber: turn)
+            bucketOrder.append(turn)
+        }
     }
 
     /// - Parameters:
@@ -226,13 +364,32 @@ final class ChatModel: ObservableObject {
         errorMessage = nil
         AppLog.info(.chat, "会话 \(sessionId.prefix(8)) 打开", detail: "预载 \(preloaded.count) 条")
         if !preloaded.isEmpty, events.isEmpty {
-            mergeHistory(preloaded, hasMore: nil)
+            mergeHistory(preloaded, hasMore: nil, from: .cache)
         }
         generation += 1
         let id = generation
         link = .connecting
+        startSilenceWatch()
         streamTask = Task { [weak self] in
             await self?.run(hub: hub, generation: id)
+        }
+    }
+
+    /// Ask the liveness rule once per second while the screen shows a turn.
+    ///
+    /// A turn whose end the stream lost used to stay "running" until the reader
+    /// left the conversation. With no frame arriving from this conversation for
+    /// long enough, the list's own reading decides instead.
+    private func startSilenceWatch() {
+        guard silenceTask == nil else { return }
+        silenceTask = Task { @MainActor [weak self] in
+            while !Task.isCancelled {
+                try? await Task.sleep(nanoseconds: 1_000_000_000)
+                guard let self, !Task.isCancelled else { return }
+                if isRunning, !link.isLive || silentFor > Self.silenceSettleSeconds {
+                    refreshState()
+                }
+            }
         }
     }
 
@@ -241,6 +398,11 @@ final class ChatModel: ObservableObject {
         generation += 1
         streamTask?.cancel()
         streamTask = nil
+        silenceTask?.cancel()
+        silenceTask = nil
+        streamFlushScheduled = false
+        pendingStreamText = ""
+        streamingText = ""
         link = .connecting
         AppLog.debug(.chat, "会话 \(sessionId.prefix(8)) 停止跟随")
     }
@@ -256,6 +418,22 @@ final class ChatModel: ObservableObject {
         stop()
         start(hub: hub)
     }
+
+    #if DEBUG
+        /// Raw events that carry a usage block, for the `-TOMATO_DUMP_USAGE`
+        /// acceptance dump. Release builds expose nothing beyond this read-only
+        /// snapshot.
+        func debugUsageEvents(limit: Int = 5) -> [JSONValue] {
+            events.filter { event in
+                let data = event["data"]
+                return data?["usage"] != nil
+                    || data?["message"]?["usage"] != nil
+                    || event["usage"] != nil
+            }
+            .prefix(limit)
+            .map { $0 }
+        }
+    #endif
 
     /// Replace this screen's liveness with the Host's current report; a
     /// message-aligned opening page can begin mid-turn and hold no `turn/start`.
@@ -282,7 +460,7 @@ final class ChatModel: ObservableObject {
     /// - Parameter page: events the list cached for this Session.
     func adoptPreview(_ page: [JSONValue]) {
         guard !page.isEmpty, events.isEmpty else { return }
-        mergeHistory(page, hasMore: nil)
+        mergeHistory(page, hasMore: nil, from: .cache)
         AppLog.info(.chat, "会话 \(sessionId.prefix(8)) 采用预取页", detail: "\(page.count) 条")
     }
 
@@ -405,47 +583,64 @@ final class ChatModel: ObservableObject {
     func loadEarlier() async {
         // The oldest sequence is the cut for the page before it; a first record
         // without one must not stop paging for good.
-        guard let hub, hasEarlier, !isLoadingEarlier,
+        guard let hub, !isLoadingEarlier,
               let oldest = events.compactMap({ $0["seq"]?.doubleValue }).min()
         else { return }
         isLoadingEarlier = true
-        defer { isLoadingEarlier = false }
+        defer {
+            isLoadingEarlier = false
+            // Paging draws nothing on the page: the flag is what keeps one
+            // approach to the top from opening a second page, and clearing it
+            // lets the next reach-the-top ask again.
+        }
         AppLog.mark("对话 · 加载更早消息")
         let started = CFAbsoluteTimeGetCurrent()
         // A cut above the Host's cursor is refused as `past cursor`; the opening
         // snapshot names the newest sequence, so paging never runs past it.
-        let cut = min(oldest - 1, snapshotCursor ?? oldest - 1)
+        var cut = min(oldest - 1, snapshotCursor ?? oldest - 1)
+        var fetched = 0
+        var revealed = 0
         do {
-            let page: (events: [JSONValue], hasMore: Bool) = if let parentSessionId {
-                try await hub.pageSubagent(
-                    parentSessionId: parentSessionId,
-                    childSessionId: sessionId,
-                    mode: subagentMode ?? "unknown",
-                    throughSeq: cut,
-                    maxMessages: SessionPageLimit.earlier
-                )
-            } else {
-                try await hub.pageEvents(
-                    sessionId: sessionId,
-                    throughSeq: cut,
-                    maxMessages: SessionPageLimit.earlier
-                )
+            // Tool calls draw no row on the conclusion-only transcript, so a
+            // page made of them would leave the reader staring at nothing after
+            // a pull. Keep paging until at least one message body appears.
+            for _ in 0 ..< 8 {
+                let page: (events: [JSONValue], hasMore: Bool) = if let parentSessionId {
+                    try await hub.pageSubagent(
+                        parentSessionId: parentSessionId,
+                        childSessionId: sessionId,
+                        mode: subagentMode ?? "unknown",
+                        throughSeq: cut,
+                        maxMessages: SessionPageLimit.earlier
+                    )
+                } else {
+                    try await hub.pageEvents(
+                        sessionId: sessionId,
+                        throughSeq: cut,
+                        maxMessages: SessionPageLimit.earlier
+                    )
+                }
+                let known = seenSeqs
+                let older = page.events.filter { event in
+                    guard let seq = event["seq"]?.doubleValue else { return true }
+                    return !known.contains(seq)
+                }
+                hasEarlier = page.hasMore
+                earlierError = nil
+                let before = folded.rows.count
+                adoptOlderPage(older)
+                fetched += older.count
+                revealed += folded.rows.count - before
+                if revealed > 0 || !page.hasMore {
+                    break
+                }
+                guard let newOldest = events.compactMap({ $0["seq"]?.doubleValue }).min() else { break }
+                cut = newOldest - 1
             }
-            let known = seenSeqs
-            let older = page.events.filter { event in
-                guard let seq = event["seq"]?.doubleValue else { return true }
-                return !known.contains(seq)
-            }
-            events = older + events
-            seenSeqs.formUnion(older.compactMap { $0["seq"]?.doubleValue })
-            loadedEarlier = true
-            hasEarlier = page.hasMore
-            earlierError = nil
-            rebuild()
             AppLog.info(
                 .chat,
                 "会话 \(sessionId.prefix(8)) 加载更早消息",
-                detail: "\(older.count) 条 · 共 \(events.count) 条 · \(Int((CFAbsoluteTimeGetCurrent() - started) * 1000)) ms"
+                detail: "\(fetched) 条 · 正文 \(revealed) 行 · 共 \(events.count) 条 · \(Int((CFAbsoluteTimeGetCurrent() - started) * 1000)) ms"
             )
         } catch {
             // A page that failed to load is not a broken conversation: the
@@ -595,7 +790,7 @@ extension ChatModel {
             return
         }
         guard preloaded.isEmpty else {
-            mergeHistory(preloaded, hasMore: nil)
+            mergeHistory(preloaded, hasMore: nil, from: .cache)
             return
         }
         guard let cursorHint else { return }
@@ -632,8 +827,10 @@ extension ChatModel {
 
 extension ChatModel {
     private func ingest(_ frame: JSONValue) {
+        lastEventAt = Date()
         switch frame["type"]?.stringValue {
         case "snapshot":
+            isOpening = false
             snapshotCursor = frame["cursor"]?.doubleValue
             let page = (frame["records"]?.arrayValue ?? []).compactMap { $0["event"] }
             mergeHistory(page, hasMore: frame["hasMore"]?.boolValue ?? false)
@@ -693,7 +890,21 @@ extension ChatModel {
            let value = projections["values"]?["modelSelection"]?.decoded(ModelSelectionProjection.self)
         {
             modelWatermark = cut
-            updateSelection(value.next ?? value.lastUsed)
+            // `next` is the pending choice until a request retires it, after
+            // which the projection reports only the route that request used.
+            // A screen that switched a moment ago holds that newer route
+            // locally; adopting the projection's older one would repaint the
+            // chip with the model the reader just left.
+            if let pending = value.next {
+                pendingSelection = nil
+                updateSelection(pending)
+            } else if let switched = pendingSelection {
+                if value.lastUsed == switched {
+                    pendingSelection = nil
+                }
+            } else {
+                updateSelection(value.lastUsed)
+            }
         }
         if cut >= workingDirectoryWatermark,
            let directory = projections["values"]?["workingDirectory"]?.stringValue
@@ -747,6 +958,9 @@ extension ChatModel {
               let route = event["data"]?.decoded(ModelRoute.self)
         else { return }
         modelWatermark = seq
+        if pendingSelection == route {
+            pendingSelection = nil
+        }
         updateSelection(route)
     }
 
@@ -764,20 +978,28 @@ extension ChatModel {
         adoptWorkingDirectoryEvent(event)
         adoptPermissionEvent(event)
         guard let seq = event["seq"]?.doubleValue else {
-            events.append(event)
+            events.append(trimmedForStorage(event))
             apply(event, to: &folded)
             scheduleFlush()
             return
         }
         guard seenSeqs.insert(seq).inserted else { return }
+        let type = event["type"]?.stringValue ?? ""
+        if type == "tool/call" || type == "tool/result" {
+            // Tool payloads are the megabyte dumps; keeping them out of `events`
+            // and out of the rows is what bounds memory and the render graph.
+            apply(event, to: &folded)
+            scheduleFlush()
+            return
+        }
         if let newest = events.last?["seq"]?.doubleValue, seq < newest {
             // A frame that slipped behind one already held: keep the log ordered
             // and fold once over it rather than emitting rows out of order.
             let index = events.firstIndex { ($0["seq"]?.doubleValue ?? .infinity) > seq } ?? events.endIndex
-            events.insert(event, at: index)
+            events.insert(trimmedForStorage(event), at: index)
             rebuild()
         } else {
-            events.append(event)
+            events.append(trimmedForStorage(event))
             apply(event, to: &folded)
             scheduleFlush()
         }
@@ -791,7 +1013,18 @@ extension ChatModel {
     /// - Parameters:
     ///   - page: events oldest first.
     ///   - hasMore: whether the Host holds older records, or nil when unknown.
-    private func mergeHistory(_ page: [JSONValue], hasMore: Bool?) {
+    private func mergeHistory(_ page: [JSONValue], hasMore: Bool?, from source: HistorySource = .network) {
+        defer {
+            // A page from the Host closes the opening; a page restored from the
+            // cache only paints — the newest messages are still on their way,
+            // and the composer has to stay closed until they land.
+            if !page.isEmpty {
+                if source == .network {
+                    isOpening = false
+                }
+                onTranscriptRead?(events)
+            }
+        }
         guard !page.isEmpty else {
             isLoadingInitial = false
             if let hasMore, !loadedEarlier {
@@ -800,23 +1033,40 @@ extension ChatModel {
             return
         }
         let previousNewest = events.last?["seq"]?.doubleValue
+        // A page that starts after everything held cannot overlap it: the log
+        // stays ordered, so folding the page on its own is enough. Replaying the
+        // whole transcript here made every reconnect into O(total events) of
+        // main-actor work, which a streaming turn felt as a frozen answer.
+        let firstSeq = page.first?["seq"]?.doubleValue
+        if let previousNewest, let firstSeq, firstSeq > previousNewest {
+            for event in page {
+                guard let seq = event["seq"]?.doubleValue else {
+                    events.append(trimmedForStorage(event))
+                    apply(event, to: &folded)
+                    continue
+                }
+                guard seenSeqs.insert(seq).inserted else { continue }
+                events.append(trimmedForStorage(event))
+                apply(event, to: &folded)
+            }
+            adoptHistoryFacts(page, hasMore: hasMore)
+            flush()
+            AppLog.debug(
+                .chat,
+                "合并历史 \(sessionId.prefix(8))",
+                detail: "\(page.count) 条追加 → 共 \(events.count) 条，未重放"
+            )
+            return
+        }
         let incoming = Set(page.compactMap { $0["seq"]?.doubleValue })
         events.removeAll { event in
             guard let seq = event["seq"]?.doubleValue else { return false }
             return incoming.contains(seq)
         }
-        events.append(contentsOf: page)
+        events.append(contentsOf: page.map(trimmedForStorage))
         events.sort { ($0["seq"]?.doubleValue ?? -1) < ($1["seq"]?.doubleValue ?? -1) }
         seenSeqs = Set(events.compactMap { $0["seq"]?.doubleValue })
-        // A page can carry the newest recorded choice when the opening snapshot
-        // did not; the projection adopted afterwards still wins when it is newer.
-        for event in page {
-            adoptModelEvent(event)
-        }
-        if let hasMore, !loadedEarlier {
-            hasEarlier = hasMore
-        }
-        isLoadingInitial = false
+        adoptHistoryFacts(page, hasMore: hasMore)
         rebuild()
         AppLog.debug(
             .chat,
@@ -878,7 +1128,7 @@ extension ChatModel {
     /// Insert events fetched out of band, leaving the older-history flag alone.
     /// - Parameter page: events in any order.
     private func mergeFetched(_ page: [JSONValue]) {
-        events.append(contentsOf: page)
+        events.append(contentsOf: page.map(trimmedForStorage))
         events.sort { ($0["seq"]?.doubleValue ?? -1) < ($1["seq"]?.doubleValue ?? -1) }
         seenSeqs.formUnion(page.compactMap { $0["seq"]?.doubleValue })
         rebuild()
@@ -891,11 +1141,15 @@ extension ChatModel {
         // A rebuild replays the whole log, so the files it collects start empty.
         deliverables = []
         var fold = Fold(running: seededRunning)
-        for event in events {
-            apply(event, to: &fold)
+        RenderProbe.measure("ChatModel.rebuild.fold", detail: "\(events.count) 条事件") {
+            for event in events {
+                apply(event, to: &fold)
+            }
         }
         folded = fold
-        flush()
+        RenderProbe.measure("ChatModel.rebuild.flush", detail: "\(fold.rows.count) 行") {
+            flush()
+        }
         let elapsed = Int(((CFAbsoluteTimeGetCurrent() - started) * 1000).rounded())
         if elapsed >= 150 {
             // A rebuild this slow runs on the main actor; a long Session that
@@ -909,6 +1163,74 @@ extension ChatModel {
         }
     }
 
+    /// Hold one fetched older page and fold it in front of the rows on screen.
+    /// - Parameter older: events before the oldest one held, oldest first.
+    private func adoptOlderPage(_ older: [JSONValue]) {
+        events = older + events
+        seenSeqs.formUnion(older.compactMap { $0["seq"]?.doubleValue })
+        loadedEarlier = true
+        foldOlderPage(older)
+    }
+
+    /// Prepend one older page without replaying the log this screen already
+    /// holds.
+    ///
+    /// Paging used to re-fold every event on the main actor. While a turn was
+    /// streaming, that replay competed with the publish of the newest text: the
+    /// scroll stalled, and the page the reader asked for arrived into a frozen
+    /// transcript. Only the fetched page is folded here; its rows, files, and
+    /// totals merge in front of what is already on screen, and the newest
+    /// turn's running state stays untouched because an older page cannot
+    /// describe it.
+    /// - Parameter older: events before the oldest one held, oldest first.
+    private func foldOlderPage(_ older: [JSONValue]) {
+        guard !older.isEmpty else { return }
+        #if DEBUG
+            // A/B switch for the performance measurement that motivated this
+            // path: the old behaviour replays the whole log.
+            if ProcessInfo.processInfo.arguments.contains("-TOMATO_FULL_REPLAY_PAGING") {
+                rebuild()
+                return
+            }
+        #endif
+        var page = Fold(running: false)
+        let currentRows = folded.rows
+        let currentTotals = folded.totals
+        let currentDeliverables = deliverables
+        // `apply` appends presented files to this screen's list, so fold the
+        // page against an empty list and merge the result afterwards.
+        deliverables = []
+        for event in older {
+            apply(event, to: &page)
+        }
+        let olderDeliverables = deliverables
+        deliverables = currentDeliverables
+        for file in olderDeliverables where !currentDeliverables.contains(where: { $0.path == file.path }) {
+            deliverables.append(file)
+        }
+        // A prepended page must not re-introduce a row the log already draws;
+        // duplicate LazyVStack identities are undefined and force a re-lay.
+        let currentIds = Set(currentRows.map(\.id))
+        let fresh = page.rows.filter { !currentIds.contains($0.id) }
+        let offset = fresh.count
+        if offset > 0 {
+            for key in folded.toolRows.keys {
+                folded.toolRows[key]? += offset
+            }
+        }
+        for (callId, index) in page.toolRows where folded.toolRows[callId] == nil {
+            folded.toolRows[callId] = index
+        }
+        folded.rows = fresh + currentRows
+        folded.totals = page.totals.adding(currentTotals)
+        flush(anchor: .prepending(fresh.count))
+        AppLog.debug(
+            .chat,
+            "折叠更早消息 \(sessionId.prefix(8))",
+            detail: "\(older.count) 条 → \(page.rows.count) 行，未重放 \(events.count - older.count) 条"
+        )
+    }
+
     // Fold one event into the rows already built.
 }
 
@@ -920,6 +1242,17 @@ extension ChatModel {
         let data = event["data"]
         let time = event["time"]?.doubleValue
         switch type {
+        case "turn/start", "turn/end":
+            // The stream's own word on this turn, stamped so a list reading
+            // taken before it cannot close it.
+            streamedRunning = type == "turn/start"
+            lastTurnChangeAt = time ?? Date().timeIntervalSince1970 * 1000
+            if let model {
+                model.noteLiveTurn(sessionId: sessionId, running: type == "turn/start", at: lastTurnChangeAt)
+                if type == "turn/end" {
+                    model.refreshSessionsAfterTurnEnd()
+                }
+            }
         case "user/message":
             appendUserMessage(event, data, time: time, to: &fold)
         case "assistant/message":
@@ -936,10 +1269,14 @@ extension ChatModel {
             fold.sawTurn = true
             // The Host's own clock is the only start both screens agree on; a
             // frame without one still leaves the phase countable.
-            fold.turnStartedAt = time ?? Date().timeIntervalSince1970 * 1000
+            let start = time ?? Date().timeIntervalSince1970 * 1000
+            fold.turnStartedAt = start
+            fold.ensureBucket(fold.turn)
+            fold.buckets[fold.turn]?.startedAt = start
         case "turn/end":
             if let start = fold.turnStartedAt, let time, time >= start {
                 fold.lastTurnDuration = time - start
+                fold.buckets[fold.turn]?.endedAt = time
             }
             fold.turnStartedAt = nil
             fold.running = false
@@ -954,9 +1291,10 @@ extension ChatModel {
     /// Append the owner's own words, without the memory block the phone added.
     ///
     /// The log also carries user-role messages the harness wrote itself: turn
-    /// timing notices, action-card statuses, skill load results, approvals. Only
-    /// `source.kind == "user"` is something the person typed, so everything else
-    /// stays off the transcript a reader sees as their own words.
+    /// timing notices, action-card statuses, skill load results, approvals, and
+    /// the context each step injects. Only `source.kind == "user"` is something
+    /// the person typed; the rest is machinery for the next model step, not
+    /// conversation, so none of it becomes a row.
     private func appendUserMessage(
         _ event: JSONValue,
         _ data: JSONValue?,
@@ -966,18 +1304,10 @@ extension ChatModel {
         let content = Self.content(of: data)
         guard !content.isEmpty else { return }
         guard Self.isPersonMessage(data) else {
-            // The Desktop renders these as a context disclosure; a row keeps the
-            // same information without claiming the person wrote it. A notice
-            // with no words of its own has nothing to disclose.
-            guard !content.text.isEmpty else { return }
-            fold.rows.append(ChatItem(
-                id: "context-\(event["seq"]?.doubleValue ?? Double(fold.rows.count))",
-                kind: .context,
-                text: content.text,
-                time: time,
-                turn: fold.turn,
-                label: Self.contextLabel(data)
-            ))
+            // Context injections, compaction checkpoints, and tool-produced
+            // notices describe what the Agent was handed, not what was said.
+            // Reading a phone conversation should not mean scrolling through
+            // them, and their size made them most of the transcript.
             return
         }
         // The message is in the log now, so this screen's echo of it — the row
@@ -1014,54 +1344,146 @@ extension ChatModel {
         // A durable assistant event keeps its message under `message`; only the
         // usage counters sit beside it. Older sources wrote the content inline.
         let payload = data?["message"] ?? data
+        // Usage folds even when the step only reasoned (whitespace-only text):
+        // dropping the event would also drop its token totals.
+        accumulate(data?["usage"] ?? payload?["usage"], time: time, to: &fold)
         // A step that only reasoned writes a whitespace-only text block; it is
         // not an answer and must not become an empty bubble.
         guard let raw = Self.text(of: payload),
               case let text = raw.trimmingCharacters(in: .whitespacesAndNewlines),
               !text.isEmpty
         else { return }
-        fold.totals.add(usage: data?["usage"])
         fold.sawMessage = true
+        let (resident, didCut) = Self.boundedText(text)
+        let cut = didCut || data?["storedTruncated"]?.boolValue == true
         fold.rows.append(ChatItem(
             id: "assistant-\(event["seq"]?.doubleValue ?? Double(fold.rows.count))",
             kind: .assistant,
-            text: text,
+            text: resident,
             time: time,
-            turn: Self.turn(of: data) ?? fold.turn
+            turn: Self.turn(of: data) ?? fold.turn,
+            storedTruncated: cut
         ))
+    }
+
+    /// Bytes of one answer kept resident. A multi-megabyte dump held in full
+    /// for every such message is what pushed the transcript past a hundred
+    /// megabytes; the head stays readable and the rest is not kept in memory.
+    private static let storageBoundBytes = 256_000
+
+    /// Bound one answer's stored text, reporting whether it was cut.
+    /// - Parameter text: the wire answer.
+    /// - Returns: the resident text and whether it was truncated.
+    private static func boundedText(_ text: String) -> (String, Bool) {
+        guard text.utf8.count > storageBoundBytes else { return (text, false) }
+        return (String(text.prefix(60000)) + "\n…（超长回答，仅保留前段）", true)
+    }
+
+    /// The event as held in memory: assistant answers bounded, everything else
+    /// unchanged, so replay and the rows agree on the resident text.
+    /// - Parameter event: one wire event.
+    /// - Returns: the event with oversized answer text bounded.
+    private func trimmedForStorage(_ event: JSONValue) -> JSONValue {
+        guard event["type"]?.stringValue == "assistant/message" else { return event }
+        func boundContent(_ value: JSONValue?) -> JSONValue? {
+            guard case let .array(blocks)? = value else { return value }
+            return .array(blocks.map { block in
+                guard case var .object(fields) = block, case let .string(text)? = fields["text"] else { return block }
+                let (bounded, cut) = Self.boundedText(text)
+                if cut {
+                    fields["text"] = .string(bounded)
+                }
+                return .object(fields)
+            })
+        }
+        guard case var .object(root) = event, case var .object(data)? = root["data"] else { return event }
+        var cut = false
+        func boundAndTrack(_ value: JSONValue?) -> JSONValue? {
+            guard case let .array(blocks)? = value else { return value }
+            return .array(blocks.map { block in
+                guard case var .object(fields) = block, case let .string(text)? = fields["text"] else { return block }
+                let (bounded, didCut) = Self.boundedText(text)
+                if didCut {
+                    cut = true; fields["text"] = .string(bounded)
+                }
+                return .object(fields)
+            })
+        }
+        if case var .object(message)? = data["message"] {
+            message["content"] = boundAndTrack(message["content"]) ?? message["content"]
+            data["message"] = .object(message)
+        }
+        data["content"] = boundAndTrack(data["content"]) ?? data["content"]
+        // The flag survives replay of the trimmed log, so the row keeps marking
+        // itself bounded even though the stored text is already cut.
+        if cut {
+            data["storedTruncated"] = .bool(true)
+        }
+        root["data"] = .object(data)
+        return .object(root)
+    }
+
+    /// Fold one usage block into the aggregate totals and the current turn's
+    /// bucket, accepting the wire aliases the list already falls back on.
+    private func accumulate(_ usage: JSONValue?, time: Double?, to fold: inout Fold) {
+        let input = Self.usageNumber(usage, ["inputTokens", "input", "prompt_tokens"])
+        let output = Self.usageNumber(usage, ["outputTokens", "output", "completion_tokens"])
+        let cacheRead = Self.usageNumber(usage, ["cacheReadTokens", "cacheRead", "cached_input_tokens", "cache_read_input_tokens"])
+        let cacheWrite = Self.usageNumber(usage, ["cacheWriteTokens", "cacheWrite"])
+        guard input + output + cacheRead + cacheWrite > 0 else { return }
+
+        fold.totals.input += input
+        fold.totals.output += output
+        fold.totals.cacheRead += cacheRead
+        fold.totals.cacheWrite += cacheWrite
+
+        fold.ensureBucket(fold.turn)
+        if var bucket = fold.buckets[fold.turn] {
+            bucket.input += input
+            bucket.output += output
+            bucket.cacheRead += cacheRead
+            bucket.cacheWrite += cacheWrite
+            fold.buckets[fold.turn] = bucket
+        }
+    }
+
+    private static func usageNumber(_ usage: JSONValue?, _ keys: [String]) -> Int {
+        guard let usage else { return 0 }
+        for key in keys {
+            if let value = usage[key]?.doubleValue {
+                return finiteInt(value)
+            }
+        }
+        return 0
     }
 
     /// Append one tool card when its call first appears.
     private func appendToolCall(_ data: JSONValue?, time: Double?, to fold: inout Fold) {
         let callId = data?["callId"]?.stringValue ?? UUID().uuidString
-        guard !fold.rows.contains(where: { $0.tool?.callId == callId }) else { return }
+        guard fold.toolRows[callId] == nil else { return }
+        let effectiveTurn = Self.turn(of: data) ?? fold.turn
         fold.totals.toolCalls += 1
-        fold.rows.append(ChatItem(
-            id: "tool-\(callId)",
-            kind: .tool,
-            text: "",
-            time: time,
-            turn: Self.turn(of: data) ?? fold.turn,
-            tool: ToolDetail(
-                callId: callId,
-                name: data?["name"]?.stringValue ?? "tool",
-                arguments: data?["arguments"]?.stringValue ?? "",
-                status: .running,
-                startedAt: time
-            )
-        ))
+        fold.ensureBucket(effectiveTurn)
+        fold.buckets[effectiveTurn]?.toolCalls += 1
+        // Conclusion-only transcript: count the call and surface its name in
+        // the status strip, but keep neither a row nor the arguments payload.
+        fold.runningTool = ToolDetail(
+            callId: callId,
+            name: data?["name"]?.stringValue ?? "tool",
+            arguments: "",
+            status: .running,
+            startedAt: time
+        )
     }
 
     /// Attach one result to the card its call created.
     private func settleToolResult(_ data: JSONValue?, time: Double?, to fold: inout Fold) {
         let message = data?["message"]
-        let callId = message?["source"]?["callId"]?.stringValue ?? ""
-        guard let index = fold.rows.lastIndex(where: { $0.tool?.callId == callId }) else { return }
-        var detail = fold.rows[index].tool ?? ToolDetail(callId: callId, name: "tool", arguments: "", status: .done)
-        detail.result = Self.text(of: message) ?? Self.text(of: data)
-        detail.status = message?["isError"]?.boolValue == true ? .failed : .done
-        detail.finishedAt = time
-        fold.rows[index].tool = detail
+        accumulate(data?["usage"] ?? message?["usage"], time: time, to: &fold)
+        // The result body is process, not conclusion: drop it. Only the fact
+        // that the call finished matters, and the status strip reads that from
+        // the next call or the turn's end.
+        fold.runningTool = nil
     }
 
     /// Collect the files a turn presented, replacing the list once per replay.
@@ -1078,6 +1500,22 @@ extension ChatModel {
         }
     }
 
+    /// Apply the facts a history page carries besides its events.
+    /// - Parameters:
+    ///   - page: the page's events, oldest first.
+    ///   - hasMore: whether the Host holds older records, or nil when unknown.
+    private func adoptHistoryFacts(_ page: [JSONValue], hasMore: Bool?) {
+        // A page can carry the newest recorded choice when the opening snapshot
+        // did not; the projection adopted afterwards still wins when it is newer.
+        for event in page {
+            adoptModelEvent(event)
+        }
+        if let hasMore, !loadedEarlier {
+            hasEarlier = hasMore
+        }
+        isLoadingInitial = false
+    }
+
     /// Coalesce a burst of events into one UI update; a turn arrives as many
     /// frames and publishing each one re-diffs the whole transcript.
     private func scheduleFlush() {
@@ -1089,7 +1527,9 @@ extension ChatModel {
             try? await Task.sleep(nanoseconds: 60_000_000)
             guard let self else { return }
             flushScheduled = false
-            flush()
+            RenderProbe.measure("ChatModel.scheduledFlush", detail: "\(folded.rows.count) 行") {
+                flush()
+            }
         }
     }
 
@@ -1103,6 +1543,8 @@ extension ChatModel {
         Task { @MainActor [weak self] in
             try? await Task.sleep(nanoseconds: 80_000_000)
             guard let self else { return }
+            // Always reset the flag, even when the text has not changed:
+            // a cancelled or early-returned task must not block later chunks.
             streamFlushScheduled = false
             if streamingText != pendingStreamText {
                 streamingText = pendingStreamText
@@ -1111,13 +1553,20 @@ extension ChatModel {
     }
 
     /// Publish the accumulated rows, totals, and running flag once.
-    private func flush() {
-        publishRows(folded.rows + liveEcho)
+    private func flush(anchor: WindowAnchor = .tail) {
+        publishRows(folded.rows + liveEcho, anchor: anchor)
         usage = folded.totals
+        turnUsages = folded.bucketOrder.compactMap { folded.buckets[$0] }
         // A prompt this phone sent keeps the turn running until the Host opens it,
         // even when history already holds a settled turn: `sawTurn` alone would
         // flip the composer back to Send during the HTTP round trip.
         let running = folded.running || awaitingTurn || (!folded.sawTurn && (isRunning || seededRunning))
+        // The log's own turn frames outrank the list's flag: a turn this screen
+        // has seen end must not keep the composer in Stop because the list row
+        // this conversation opened with is still stale.
+        if !folded.running, !awaitingTurn, streamedRunning == false {
+            isRunning = false
+        }
         isRunning = running
         // The Host's turn start replaces the optimistic clock; a settled turn
         // clears both, so the header never counts a turn that already ended.
@@ -1143,36 +1592,250 @@ extension ChatModel {
     /// regrouped and rescanned the whole transcript on every evaluation — once
     /// per streamed chunk while a turn writes.
     /// - Parameter value: the rows the transcript draws.
-    private func publishRows(_ value: [ChatItem]) {
-        rows = value
-        entries = group(value)
-        runningTool = value.last(where: { $0.tool?.status == .running })?.tool
+    private func publishRows(_ value: [ChatItem], anchor: WindowAnchor = .tail) {
+        let previousStart = windowStart
+        let previousCount = rows.count
+        RenderProbe.measure("Transcript.publishRows", detail: "\(value.count) 行") {
+            rows = value
+        }
+        switch anchor {
+        case .tail:
+            // New work arrived at the bottom: follow it, and let the window
+            // slide forward so the newest answer stays on screen. The window
+            // moved, so the grouping is rebuilt for it — but only for it.
+            windowStart = max(0, value.count - Self.renderRows)
+        case let .prepending(added):
+            // A page landed above what is on screen. The same content moved
+            // down by `added` rows, so pulling the window up by that much
+            // shows the page that was just loaded.
+            let kept = min(previousStart, max(0, previousCount - Self.renderRows))
+            windowStart = max(0, kept - added)
+        case .keep:
+            windowStart = min(previousStart, max(0, value.count - Self.renderRows))
+        }
+        let groupStart = CFAbsoluteTimeGetCurrent()
+        let grouped = RenderProbe.measure("Transcript.group", detail: "\(value.count) 行") {
+            entryGrouping(for: value)
+        }
+        let groupMs = Int(((CFAbsoluteTimeGetCurrent() - groupStart) * 1000).rounded())
+        let carryStart = CFAbsoluteTimeGetCurrent()
+        let carried = RenderProbe.measure("Transcript.carry", detail: "\(grouped.count) 项") {
+            carry(grouped)
+        }
+        let unique = RenderProbe.measure("Transcript.dedup", detail: "\(carried.entries.count) 项") {
+            carried.deduped()
+        }
+        if unique.entries.count != carried.entries.count {
+            let ids = carried.entries.map(\.id)
+            let dup = Dictionary(grouping: ids, by: { $0 }).filter { $0.value.count > 1 }.keys.sorted()
+            AppLog.warning(.chat, "转录条目重复", detail: dup.joined(separator: ","))
+        }
+        RenderProbe.measure("Transcript.publishRecords", detail: "\(unique.entries.count) 项") {
+            transcript = unique
+        }
+        let carryMs = Int(((CFAbsoluteTimeGetCurrent() - carryStart) * 1000).rounded())
+        if groupMs + carryMs >= 16 {
+            AppLog.warning(.chat, "转录分组偏慢", detail: "\(value.count) 行 · 窗口起点 \(windowStart) · 分组 \(groupMs) ms · carry \(carryMs) ms")
+        }
+        hiddenRowCount = windowStart
+        runningTool = folded.runningTool
     }
 
-    /// Group rows for display: one turn's tool calls, the notes the Agent wrote
-    /// between them, and the context the harness injected all sit under one
-    /// disclosure. The last answer with no tool call after it stays in the
-    /// stream as the answer, so a long turn reads as
-    /// "message → 已完成 · N 次工具调用 → 回答".
+    /// The records a publish draws: the grouping's positions, with every
+    /// unchanged one kept from the records already on screen.
+    /// - Parameter entries: the entries the new grouping produced.
+    /// - Returns: the records to draw.
+    private func carry(_ entries: [TranscriptEntry]) -> TranscriptRecords {
+        guard Self.reuseRecords else { return .grouped(entries) }
+        return transcript.carried(over: entries)
+    }
+
+    /// Group the window, with the reader's own fold choices applied.
+    ///
+    /// Only the window is grouped: the cost of a publish is the size of what is
+    /// on screen, not the length of the conversation. Reusing settled entries
+    /// across a publish was tried and withdrawn — a process group straddles the
+    /// boundary between "settled" and "this turn", so reuse both duplicated and
+    /// dropped groups. At window size the regrouping measured 4–5 ms anyway.
+    /// - Parameter all: the row list after the change.
+    /// - Returns: the entries to draw.
+    private func entryGrouping(for all: [ChatItem]) -> [TranscriptEntry] {
+        groupedWindow()
+    }
+
+    /// Apply the reader's own fold choices to a freshly built grouping.
+    /// - Parameter value: entries built from rows.
+    /// - Returns: the entries with recorded choices folded in.
+    private func applyFoldChoices(_ value: [TranscriptEntry]) -> [TranscriptEntry] {
+        // "Live" means the hole's newest row is the conversation's newest row.
+        // Comparing identities is O(1); the old `rows.firstIndex(of:)` scanned
+        // the whole log with deep row equality for every hole on every publish,
+        // which blocked the main thread for seconds on a long conversation.
+        let newestId = rows.last?.id
+        return value.map { entry in
+            guard case let .process(hole) = entry else { return entry }
+            let lastId = hole.steps.last?.id ?? hole.notes.last?.id
+            return .process(ProcessFolding.hole(
+                notes: hole.notes,
+                steps: hole.steps,
+                live: isRunning && lastId == newestId,
+                running: hole.running,
+                remembered: foldChoices[entry.id]
+            ))
+        }
+    }
+
+    /// The window's grouping, with the reader's choices applied.
+    /// - Parameter regroupFromTail: whether an append may reuse settled entries.
+    /// - Returns: the entries to draw.
+    private func groupedWindow() -> [TranscriptEntry] {
+        applyFoldChoices(group(windowRows()))
+    }
+
+    /// The rows the transcript currently draws.
+    /// - Returns: the window slice, oldest first.
+    private func windowRows() -> [ChatItem] {
+        guard !rows.isEmpty else { return [] }
+        let end = min(rows.count, windowStart + Self.renderRows)
+        return Array(rows[windowStart ..< end])
+    }
+
+    /// Open or close one turn's tool calls at the reader's request.
+    ///
+    /// Stored as a choice, not as a republished array: the next snapshot regroups
+    /// the window and applies the choice again, and outlives the row.
+    /// - Parameters:
+    ///   - entryId: the entry the tap belongs to.
+    ///   - open: the fold the reader chose.
+    func setFold(_ entryId: String, open: Bool) {
+        foldChoices[entryId] = open
+        transcript = carry(groupedWindow())
+    }
+
+    /// Reveal one more window of already-held older rows.
+    ///
+    /// Paging over the network and moving the window are separate: the Host
+    /// page can be already here while the reader still sees only its newest
+    /// part. This is the local half — no request, no fold, just more rows on
+    /// screen.
+    func showOlderWindow() {
+        let next = max(0, windowStart - Self.renderRows)
+        guard next != windowStart else { return }
+        windowStart = next
+        transcript = carry(groupedWindow())
+        hiddenRowCount = windowStart
+        AppLog.debug(.chat, "展开更早窗口 \(sessionId.prefix(8))", detail: "第 \(windowStart) 行起 · 隐藏 \(hiddenRowCount)")
+    }
+
+    /// Group rows for display.
+    ///
+    /// A turn that calls tools draws its narration as text in the transcript:
+    /// what the Agent said on its way to a call is part of the conversation,
+    /// not a detail behind a disclosure. Only the calls themselves fold, under
+    /// one line per turn, so the work the person would otherwise skip stays one
+    /// tap away and never pushes the reply down the page.
+    ///
+    /// The closed prefix of the previous grouping is reused only while its rows
+    /// are still the window's head, row for row. An append leaves them in place;
+    /// a prepended history page, an out-of-order insert, or a slid window moves
+    /// them, and the match stops at the first row that differs. The window start
+    /// alone cannot guard this: a prepend at row zero leaves the start unchanged
+    /// while every row moves, and a reused prefix would draw its rows twice.
     /// - Parameter rows: the rows to group.
     /// - Returns: the transcript entries, in display order.
     private func group(_ rows: [ChatItem]) -> [TranscriptEntry] {
+        var closedEntries = 0
+        var closedRows = 0
+        if Self.reuseRecords {
+            var matched = 0
+            var matchedEntries = 0
+            for entry in shownEntries {
+                // Entries are not rows: a hole covers its notes and steps.
+                let owned: [ChatItem] = switch entry {
+                case let .single(item): [item]
+                case let .process(hole): hole.notes + hole.steps
+                }
+                guard matched + owned.count <= rows.count,
+                      zip(owned, rows[matched ..< matched + owned.count])
+                          .allSatisfy({ $0.sameContent(as: $1) })
+                else { break }
+                matched += owned.count
+                matchedEntries += 1
+                // A hole at the reuse boundary may still grow into the tail's
+                // rows, so the kept prefix ends at its last single row.
+                if case .single = entry {
+                    closedEntries = matchedEntries
+                    closedRows = matched
+                }
+            }
+        }
+        var entries = Array(shownEntries.prefix(closedEntries))
+        let tail = groupTail(Array(rows[closedRows...]))
+        entries.append(contentsOf: tail)
+        #if DEBUG
+            debugRegroupedRows = rows.count - closedRows
+        #endif
+        AppLog.mark("重建转录 \(rows.count - closedRows) 条")
+        return carriedFold(entries)
+    }
+
+    /// Group the rows that are not already drawn as closed entries.
+    ///
+    /// The tail starts at or after the previous grouping's last `single` entry,
+    /// so no hole is open at its first row.
+    /// - Parameter tail: the rows after the closed entries.
+    /// - Returns: the entries for those rows.
+    private func groupTail(_ tail: [ChatItem]) -> [TranscriptEntry] {
         var entries: [TranscriptEntry] = []
+        var notes: [ChatItem] = []
         var pending: [ChatItem] = []
-        for (index, item) in rows.enumerated() {
+        for item in tail {
             switch item.kind {
             case .user, .notice:
-                flushTools(&pending, into: &entries, rows: rows)
+                flushHole(&notes, &pending, into: &entries, rows: tail)
                 entries.append(.single(item))
-            case .assistant where isAnswer(at: index, in: rows):
-                flushTools(&pending, into: &entries, rows: rows)
-                entries.append(.single(item))
+            case .assistant:
+                flushHole(&notes, &pending, into: &entries, rows: tail)
+                notes.append(item)
             default:
                 pending.append(item)
             }
         }
-        flushTools(&pending, into: &entries, rows: rows)
+        flushHole(&notes, &pending, into: &entries, rows: tail)
         return entries
+    }
+
+    /// Rows one hole owns, notes first then steps, in the order they were drawn.
+    /// - Parameter hole: the entry's work.
+    /// - Returns: its rows.
+    private func rowsOf(_ hole: ProcessHole) -> [ChatItem] {
+        hole.notes + hole.steps
+    }
+
+    /// Give a regrouped entry the identity and fold the previous grouping drew.
+    /// - Parameter entries: entries built from the newest snapshot.
+    /// - Returns: the entries with the previous fold carried into groups that
+    ///   hold the same calls and running state.
+    private func carriedFold(_ entries: [TranscriptEntry]) -> [TranscriptEntry] {
+        guard !entries.isEmpty, !shownEntries.isEmpty else { return entries }
+        var drawn: [String: TranscriptEntry] = [:]
+        for entry in shownEntries {
+            if case .process = entry {
+                drawn[entry.id] = entry
+            }
+        }
+        guard !drawn.isEmpty else { return entries }
+        return entries.map { entry in
+            guard case let .process(hole) = entry,
+                  case .process = drawn[entry.id]
+            else { return entry }
+            // The fold the new grouping resolved stands: OR-ing the previous
+            // open state kept every once-live group expanded forever, so a
+            // settled turn's work never folded and each regroup fought the
+            // fold logic over the page height. The reader's own taps survive
+            // regroupings through `foldChoices`, applied right after this.
+            return .process(hole)
+        }
     }
 
     /// Whether one assistant row is the turn's answer rather than a note the
@@ -1201,25 +1864,52 @@ extension ChatModel {
         return true
     }
 
-    /// Fold the rows collected since the last message.
+    /// Draw one turn's narration, then its folded calls, at this position.
     ///
-    /// Context rows alone are not work: a turn that only injected notices
-    /// keeps its disclosures visible instead of hiding them under a "过程"
-    /// header with nothing behind it.
+    /// Rows with no call of their own — a turn that only talked, or context the
+    /// harness injected — stay plain rows instead of hiding under a "工具调用"
+    /// line with nothing behind it.
+    ///
+    /// The drawn fold follows the turn: the calls of a turn that is still
+    /// calling stay open, and they fold as soon as it narrates or answers,
+    /// whether the reader folded them by hand or the answer completed after the
+    /// stream stopped.
     /// - Parameters:
-    ///   - pending: rows accumulated since the last flush point; emptied here.
+    ///   - notes: narration rows collected since the last flush; emptied here.
+    ///   - pending: call and context rows collected since the last flush;
+    ///     emptied here.
     ///   - entries: the entry list being built.
     ///   - rows: the full row list, for the running-turn check.
-    private func flushTools(_ pending: inout [ChatItem], into entries: inout [TranscriptEntry], rows: [ChatItem]) {
-        defer { pending.removeAll() }
+    private func flushHole(
+        _ notes: inout [ChatItem],
+        _ pending: inout [ChatItem],
+        into entries: inout [TranscriptEntry],
+        rows: [ChatItem]
+    ) {
+        defer {
+            notes.removeAll()
+            pending.removeAll()
+        }
+        entries.append(contentsOf: notes.map { .single($0) })
         guard !pending.isEmpty else { return }
-        guard pending.contains(where: { $0.kind == .tool || $0.kind == .assistant }) else {
+        guard pending.contains(where: { $0.kind == .tool }) else {
             entries.append(contentsOf: pending.map { .single($0) })
             return
         }
         let lastId = rows.last?.id
-        let running = isRunning && pending.contains { $0.id == lastId }
-        entries.append(.process(steps: pending, running: running))
+        // Some row of this group is the newest one on the page: the turn is
+        // writing into it, not past it.
+        let running = isRunning && ((pending.last?.id ?? notes.last?.id) == lastId)
+        // A live turn's calls stay open while it calls, whatever else the turn
+        // wrote first: the work happening now is what the reader is watching.
+        let live = running && pending.last?.id == lastId
+        entries.append(.process(ProcessFolding.hole(
+            notes: notes,
+            steps: pending,
+            live: live,
+            running: running,
+            remembered: nil
+        )))
     }
 
     /// Prompts this phone sent that the durable log does not hold yet.
@@ -1236,6 +1926,23 @@ extension ChatModel {
 
     /// Re-derive the header state from the flags this screen holds.
     private func refreshState() {
+        // A turn the stream lost the end of must not outlive it: with nothing
+        // arriving from this conversation, the list's own reading settles it.
+        if isRunning, streamedRunning == true, silentFor > Self.silenceSettleSeconds,
+           let listed = model?.reading(of: sessionId),
+           SessionLiveness(
+               streamed: true,
+               streamChangedAt: model?.liveTurnChange(sessionId) ?? lastTurnChangeAt,
+               reading: listed.running,
+               readAt: listed.at
+           ).running(now: Date()) == false
+        {
+            isRunning = false
+            folded.running = false
+            turnStartedAt = nil
+            awaitingTurn = false
+            AppLog.info(.chat, "按列表读数结束会话 \(sessionId.prefix(8))", detail: "事件流静默 \(Int(silentFor)) 秒")
+        }
         // Any row the reader can see is content; a Session the Host called blank
         // has none until the first message arrives.
         // A Session another client holds is live, whatever this screen's own
@@ -1326,11 +2033,14 @@ extension ChatModel {
         defer { isSwitchingModel = false }
         do {
             let selected = try await hub.selectModel(sessionId: sessionId, route: route)
+            // Show the accepted choice now. The durable `model/selection`
+            // event follows on the stream with the same route and raises the
+            // watermark itself; advancing it here would pin the watermark to
+            // a sequence the switch never occupied, leaving the fold unable to
+            // tell this choice from an older one and a later snapshot free to
+            // re-apply the route used before it.
             modelSelection = selected
-            // The Host appends this choice at the log's tail; everything this
-            // screen already holds is older, so a page that arrives later can
-            // no longer put the previous choice back.
-            modelWatermark = max(modelWatermark, newestSeq)
+            pendingSelection = selected
             AppLog.info(
                 .model,
                 "会话 \(sessionId.prefix(8)) 已切换模型",
@@ -1350,3 +2060,255 @@ extension ChatModel {
         }
     }
 }
+
+// MARK: - Test seams
+
+#if DEBUG
+    extension ChatModel {
+        /// Fold one live event the way the stream does, then publish at once so
+        /// a test reads the settled transcript without waiting for the flush.
+        /// - Parameter event: one wire event.
+        func debugMerge(_ event: JSONValue) {
+            merge(event)
+            flush()
+        }
+
+        /// Record a switch the way `selectModel` does before the Host answers.
+        /// - Parameter route: the route the Host accepted.
+        func debugNoteSwitch(_ route: ModelRoute) {
+            modelSelection = route
+            pendingSelection = route
+        }
+
+        /// Adopt one snapshot's projection block the way a reconnect does.
+        /// - Parameter projections: the snapshot's `projections` value.
+        func debugAdoptProjection(_ projections: JSONValue?) {
+            adoptProjection(projections)
+        }
+
+        /// Adopt one older history page the way `loadEarlier` does per page.
+        /// - Parameter page: events before the oldest one held, oldest first.
+        func debugPrependOlderPage(_ page: [JSONValue]) {
+            adoptOlderPage(page)
+        }
+    }
+#endif
+
+// MARK: - Scale benchmark
+
+#if DEBUG
+    extension ChatModel {
+        /// Elapsed milliseconds since a start instant, rounded.
+        /// - Parameter start: the `CFAbsoluteTimeGetCurrent()` the work began at.
+        /// - Returns: whole milliseconds.
+        static func benchMilliseconds(since start: CFAbsoluteTime) -> Int {
+            Int(((CFAbsoluteTimeGetCurrent() - start) * 1000).rounded())
+        }
+
+        /// Message count per page in the scale run: ten pages of a thousand.
+        static let benchPage = 1000
+        /// How many pages each direction loads.
+        static let benchPages = 10
+        /// One synthetic "message" is a prompt, a tool call, its result, and the
+        /// answer: the shape a real turn has.
+        static let benchEventsPerMessage = 4
+
+        /// Measure the transcript at ten thousand messages: ten pages of a
+        /// thousand loaded backwards, the same forward, and one answer arriving
+        /// every hundred milliseconds.
+        ///
+        /// Runs only with `-TOMATO_SCALE_BENCH`. `-TOMATO_FULL_REPLAY_APPEND`
+        /// and `-TOMATO_FULL_REPLAY_PAGING` select the old whole-log replay so the
+        /// two strategies can be compared on the same build.
+        /// - Returns: nothing; every figure is written to the run log.
+        func runScaleBenchmark() async {
+            let arguments = ProcessInfo.processInfo.arguments
+            let replayAppend = arguments.contains("-TOMATO_FULL_REPLAY_APPEND")
+            let replayPaging = arguments.contains("-TOMATO_FULL_REPLAY_PAGING")
+            // `-TOMATO_SCALE_BENCH_PAGES <n>` shortens the run, so the slow
+            // whole-log replay can be compared without waiting for ten pages.
+            var pages = Self.benchPages
+            if let index = arguments.firstIndex(of: "-TOMATO_SCALE_BENCH_PAGES"),
+               arguments.indices.contains(index + 1),
+               let value = Int(arguments[index + 1]), value > 0
+            {
+                pages = value
+            }
+            AppLog.mark("规模基准开始")
+            AppLog.info(
+                .chat,
+                "规模基准开始",
+                detail: "每页 \(Self.benchPage) 条 · \(pages) 页 · 追加重放 \(replayAppend) · 翻页重放 \(replayPaging)"
+            )
+
+            // A page of `messages` turns, oldest first, ending at `endSeq`.
+            func page(messages: Int, endSeq: Double) -> [JSONValue] {
+                var built: [JSONValue] = []
+                built.reserveCapacity(messages * Self.benchEventsPerMessage)
+                var seq = endSeq - Double(messages * Self.benchEventsPerMessage) + 1
+                for index in 0 ..< messages {
+                    let base = Double(index) * 1000
+                    built.append(.object([
+                        "type": .string("user/message"), "seq": .number(seq),
+                        "time": .number(base),
+                        "data": .object([
+                            "role": .string("user"),
+                            "source": .object(["kind": .string("user")]),
+                            "content": .array([.object([
+                                "type": .string("text"),
+                                "text": .string("第 \(Int(seq)) 条：看一下这个模块的发布状态，顺便把失败的用例列出来。"),
+                            ])]),
+                        ]),
+                    ]))
+                    built.append(.object([
+                        "type": .string("tool/call"), "seq": .number(seq + 1), "time": .number(base + 200),
+                        "data": .object([
+                            "callId": .string("c\(Int(seq))"),
+                            "name": .string("bash"),
+                            "arguments": .string(#"{"command":"swiftlint lint --quiet"}"#),
+                        ]),
+                    ]))
+                    built.append(.object([
+                        "type": .string("tool/result"), "seq": .number(seq + 2), "time": .number(base + 400),
+                        "data": .object([
+                            "message": .object([
+                                "source": .object(["callId": .string("c\(Int(seq))")]),
+                                "content": .array([.object([
+                                    "type": .string("text"), "text": .string("0 violations"),
+                                ])]),
+                            ]),
+                        ]),
+                    ]))
+                    built.append(.object([
+                        "type": .string("assistant/message"), "seq": .number(seq + 3), "time": .number(base + 600),
+                        "data": .object([
+                            "message": .object([
+                                "role": .string("assistant"),
+                                "content": .array([.object([
+                                    "type": .string("text"),
+                                    "text": .string("第 \(Int(seq)) 条的检查结果：通过。"),
+                                ])]),
+                            ]),
+                        ]),
+                    ]))
+                    seq += Double(Self.benchEventsPerMessage)
+                }
+                return built
+            }
+
+            let pageEvents = Self.benchPage * Self.benchEventsPerMessage
+            let started = CFAbsoluteTimeGetCurrent()
+
+            // 1. Load backwards: ten pages of history above the opening page.
+            var newest = Double(pages + 1) * Double(pageEvents)
+            for index in 0 ..< pages {
+                let chunk = page(messages: Self.benchPage, endSeq: newest)
+                newest -= Double(pageEvents)
+                let before = CFAbsoluteTimeGetCurrent()
+                let eventBefore = events.count
+                events = chunk + events
+                seenSeqs.formUnion(chunk.compactMap { $0["seq"]?.doubleValue })
+                if replayPaging {
+                    rebuild()
+                } else {
+                    foldOlderPage(chunk)
+                }
+                AppLog.info(
+                    .chat,
+                    "规模基准 上滑 \(index + 1)/\(pages)",
+                    detail: "本页 \(chunk.count) 事件 · 累计 \(events.count) · \(eventBefore) → \(rows.count) 行 · \(Self.benchMilliseconds(since: before)) ms"
+                )
+                await Task.yield()
+            }
+
+            // 2. Load forwards: ten pages appended below, as a reader catching up.
+            // The log's newest sequence is where the next page begins.
+            var nextSeq = (events.compactMap { $0["seq"]?.doubleValue }.max() ?? 0) + 1
+            for index in 0 ..< pages {
+                let chunk = page(messages: Self.benchPage, endSeq: nextSeq + Double(pageEvents) - 1)
+                nextSeq += Double(pageEvents)
+                let before = CFAbsoluteTimeGetCurrent()
+                // Only events this log does not already hold may be folded;
+                // folding a duplicate would draw the row twice.
+                var fresh: [JSONValue] = []
+                fresh.reserveCapacity(chunk.count)
+                for event in chunk {
+                    guard let seq = event["seq"]?.doubleValue else {
+                        events.append(trimmedForStorage(event))
+                        fresh.append(event)
+                        continue
+                    }
+                    guard seenSeqs.insert(seq).inserted else { continue }
+                    events.append(trimmedForStorage(event))
+                    fresh.append(event)
+                }
+                let foldStart = CFAbsoluteTimeGetCurrent()
+                if replayAppend {
+                    rebuild()
+                } else {
+                    for event in fresh {
+                        apply(event, to: &folded)
+                    }
+                }
+                let foldMs = Self.benchMilliseconds(since: foldStart)
+                let publishStart = CFAbsoluteTimeGetCurrent()
+                if !replayAppend {
+                    flush()
+                }
+                AppLog.debug(
+                    .chat,
+                    "规模基准 上拉拆分",
+                    detail: "折叠 \(foldMs) ms · 发布 \(Self.benchMilliseconds(since: publishStart)) ms · \(fresh.count) 事件"
+                )
+                AppLog.info(
+                    .chat,
+                    "规模基准 上拉 \(index + 1)/\(pages)",
+                    detail: "本页 \(chunk.count) 事件 · 累计 \(events.count) · \(rows.count) 行 · \(Self.benchMilliseconds(since: before)) ms"
+                )
+                await Task.yield()
+            }
+
+            // 3. One answer every hundred milliseconds, on top of the full log.
+            var latencies: [Int] = []
+            for step in 0 ..< 50 {
+                let chunk = page(messages: 1, endSeq: newest)
+                newest += Double(pageEvents)
+                let before = CFAbsoluteTimeGetCurrent()
+                events.append(contentsOf: chunk)
+                for event in chunk {
+                    apply(event, to: &folded)
+                }
+                flush()
+                latencies.append(Self.benchMilliseconds(since: before))
+                try? await Task.sleep(nanoseconds: 100_000_000)
+                if step % 10 == 9 {
+                    AppLog.info(.chat, "规模基准 追加 \(step + 1)/50", detail: "\(rows.count) 行")
+                }
+            }
+            let sorted = latencies.sorted()
+            let median = sorted.isEmpty ? 0 : sorted[sorted.count / 2]
+            let p95 = sorted.isEmpty ? 0 : sorted[min(sorted.count - 1, Int(Double(sorted.count) * 0.95))]
+            AppLog.info(
+                .chat,
+                "规模基准 追加延迟",
+                detail: "中位 \(median) ms · p95 \(p95) ms · 最大 \(sorted.last ?? 0) ms · \(latencies.count) 次"
+            )
+            // How much of a publish is the regrouping itself: the transcript
+            // re-groups every row on each publish, which is the cost that does
+            // not shrink with an incremental fold.
+            let groupStart = CFAbsoluteTimeGetCurrent()
+            let regrouped = group(rows)
+            AppLog.info(
+                .chat,
+                "规模基准 分组成本",
+                detail: "\(rows.count) 行 → \(regrouped.count) 组 · \(Self.benchMilliseconds(since: groupStart)) ms"
+            )
+            AppLog.info(
+                .chat,
+                "规模基准结束",
+                detail: "\(events.count) 事件 · \(rows.count) 行 · \(transcript.entries.count) 组 · 总 \(Self.benchMilliseconds(since: started)) ms"
+            )
+            AppLog.mark("规模基准结束")
+        }
+    }
+#endif

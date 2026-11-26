@@ -388,3 +388,30 @@ private final class BlockCache: @unchecked Sendable {
         return parsed
     }
 }
+
+/// How many views one message may expand into before the rest waits behind a
+/// tap.
+///
+/// The transcript is lazy per row, but a row's own blocks, list items, and
+/// table rows are eager stacks. One answer with a few thousand table rows or
+/// list items stays under the byte guard yet makes SwiftUI tag and lay out every
+/// child on the main thread when the transcript is rebuilt.
+enum MarkdownRenderBudget {
+    /// Blocks drawn for one message before the rest moves to the full view.
+    static let blocks = 60
+    /// Table rows drawn before the reader asks for the rest.
+    static let tableRows = 20
+    /// List items drawn before the reader asks for the rest.
+    static let listItems = 30
+
+    /// The leading part of `items` that fits `limit`, and how many were left out.
+    /// - Parameters:
+    ///   - items: every element in document order.
+    ///   - limit: largest number drawn.
+    ///   - expanded: whether the reader already asked for everything.
+    /// - Returns: elements to draw and the count still hidden.
+    static func clip<T>(_ items: [T], limit: Int, expanded: Bool = false) -> (shown: [T], hidden: Int) {
+        guard !expanded, items.count > limit else { return (items, 0) }
+        return (Array(items.prefix(limit)), items.count - limit)
+    }
+}

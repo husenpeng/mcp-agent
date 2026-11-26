@@ -44,7 +44,7 @@ struct DiagnosticsView: View {
             .padding(.horizontal, 20)
             .padding(.bottom, 28)
         }
-        .background(TomatoToken.bgBase)
+        .background(TomatoSurface.page)
         .tomatoPageTitle("运行日志", caption: "崩溃、卡顿与网络记录；导出后可以发给开发者。")
         .navigationBarTitleDisplayMode(.large)
         .tomatoScrollEdge()
@@ -149,7 +149,7 @@ struct DiagnosticsView: View {
             .foregroundStyle(destructive ? TomatoToken.stateErrorPrimary : TomatoToken.labelPrimary)
             .frame(maxWidth: .infinity)
             .padding(.vertical, 10)
-            .background(TomatoToken.bgLayer3)
+            .background(TomatoSurface.variant)
             .clipShape(RoundedRectangle(cornerRadius: TomatoRadius.sm, style: .continuous))
         }
         .buttonStyle(.plain)
@@ -209,7 +209,7 @@ struct DiagnosticsView: View {
         .foregroundStyle(TomatoToken.labelPrimary)
         .padding(.horizontal, 10)
         .padding(.vertical, 6)
-        .background(TomatoToken.bgLayer3)
+        .background(TomatoSurface.variant)
         .clipShape(Capsule())
     }
 

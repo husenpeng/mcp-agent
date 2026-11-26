@@ -122,7 +122,7 @@ struct InteractionCard: View {
                     .lineLimit(1 ... 4)
                     .font(.callout)
                     .padding(10)
-                    .background(TomatoToken.bgLayer2, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                    .background(TomatoSurface.variant, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
             }
         }
     }
@@ -161,7 +161,7 @@ struct InteractionCard: View {
             }
             .padding(10)
             .background(
-                selected ? TomatoToken.brandPrimary.opacity(0.08) : TomatoToken.bgLayer2,
+                selected ? TomatoToken.brandPrimary.opacity(0.08) : TomatoSurface.variant,
                 in: RoundedRectangle(cornerRadius: 10, style: .continuous)
             )
             .contentShape(RoundedRectangle(cornerRadius: 10, style: .continuous))

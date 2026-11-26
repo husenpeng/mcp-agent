@@ -82,6 +82,26 @@ struct ComposerView: View {
     var onOpenModel: (() -> Void)?
     /// Opens the reasoning-level sheet.
     var onOpenReasoning: (() -> Void)?
+    /// Current permission preset, shown as a cchip in the chips row. Nil hides it.
+    var permissionCurrent: String?
+    /// Presets the Host advertises, in contribution order.
+    var permissionOptions: [PermissionCatalogWire.Option] = []
+    /// Whether a permission switch is already on its way to the Host.
+    var permissionBusy = false
+    /// Why the last permission switch failed, if one did.
+    var permissionError: String?
+    /// Receives the picked preset; the caller owns the confirmation gate.
+    var onPickPermission: ((PermissionCatalogWire.Option) -> Void)?
+    /// Puts the keyboard away; the screen waits for the release before it
+    /// settles the layout.
+    var collapse: (() -> Void)?
+    /// Undoes whatever the dock raised for the keyboard.
+    ///
+    /// A conversation left by the edge swipe never drops focus itself: the
+    /// screen is gone before the keyboard reacts, and the list underneath opens
+    /// with the dock-tall inset still held. The dock lowers its field on the way
+    /// out so the next screen inherits a closed keyboard.
+    var lowerKeyboard: (() -> Void)?
 
     /// Which surface the dock shows: the text field, or the hold-to-talk bar.
     private enum InputMode {
@@ -102,6 +122,7 @@ struct ComposerView: View {
     @State private var showsCamera = false
     @StateObject private var dictation = VoiceDictation()
     @Environment(\.scenePhase) private var scenePhase
+    @Environment(\.colorScheme) private var colorScheme
     @State private var mode: InputMode = .typing
     /// Upward travel of the finger on the voice bar; negative is up.
     @State private var dragUp: CGFloat = 0
@@ -109,6 +130,12 @@ struct ComposerView: View {
     @State private var isRefining = false
     /// The in-flight second pass, cancelled when the composer moves on.
     @State private var refinementTask: Task<Void, Never>?
+    /// Recognized text awaiting review. This is not the formal input draft:
+    /// refinement and editing stay here until the owner explicitly confirms.
+    @State private var transcriptDraft: VoiceTranscriptDraft?
+    /// Whether the intermediate transcript owns the keyboard. It hides the
+    /// accessory tabs just like the formal input field does.
+    @State private var transcriptEditorFocused = false
     /// Bumped whenever a pending refinement no longer belongs to the field.
     @State private var sentenceToken = 0
     /// Recognizer the Host advertised for mixed speech, when it has one ready.
@@ -129,8 +156,8 @@ struct ComposerView: View {
     /// column: on an iPad or a landscape phone a dock spanning the page would
     /// leave a line of text running across the whole screen.
     private static let maximumDockWidth: CGFloat = 560
-    /// Side length of one control in the toolbar row.
-    private static let controlSide: CGFloat = 32
+    /// Side length of the leading microphone and trailing action controls.
+    private static let controlSide: CGFloat = 44
 
     private var isReadyToSend: Bool {
         let hasText = !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
@@ -147,9 +174,8 @@ struct ComposerView: View {
     }
 
     var body: some View {
-        // The dock floats over the conversation rather than sitting under a
-        // divider, so it carries the navigation layer's material instead of an
-        // opaque page fill.
+        // Demo `.composer`: an opaque card band pinned to the bottom edge, with
+        // a hairline along its top; the chips row sits above the input line.
         VStack(spacing: 8) {
             if let first = pending.first {
                 PendingBanner(interaction: first, count: pending.count) { onAnswer?() }
@@ -157,6 +183,12 @@ struct ComposerView: View {
             if let attachError {
                 Text(attachError)
                     .font(.caption)
+                    .foregroundStyle(TomatoToken.stateErrorPrimary)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+            }
+            if let permissionError {
+                Text(permissionError)
+                    .font(.caption2)
                     .foregroundStyle(TomatoToken.stateErrorPrimary)
                     .frame(maxWidth: .infinity, alignment: .leading)
             }
@@ -184,16 +216,6 @@ struct ComposerView: View {
                     .foregroundStyle(TomatoToken.labelCaption)
                     .frame(maxWidth: .infinity, alignment: .leading)
             }
-            if isRefining {
-                HStack(spacing: 6) {
-                    ProgressView().controlSize(.mini)
-                    Text("正在用 Mac 精修…")
-                        .font(.caption)
-                        .foregroundStyle(TomatoToken.labelCaption)
-                }
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .accessibilityIdentifier("composer.refining")
-            }
             if dictation.isActive, dictation.phase != .preparing {
                 VoiceCapturePanel(
                     live: dictation.live,
@@ -205,41 +227,43 @@ struct ComposerView: View {
                     onCancel: { dictation.cancel() },
                     onFinish: { finishDictation() }
                 )
-                .transition(.move(edge: .bottom).combined(with: .opacity))
+                .transition(.opacity)
             }
-            // One card, one surface: the prompt sits directly on the card and
-            // the controls that act on it share the row beneath, with the send
-            // action at the row's trailing edge. A recessed well inside the
-            // card drew a box inside a box; the fill and the hairline carry
-            // the lift on their own.
-            VStack(alignment: .leading, spacing: 4) {
-                inputRow
-                toolbar
+            if let transcriptDraft {
+                VoiceTranscriptEditor(
+                    draft: Binding(
+                        get: { transcriptDraft },
+                        set: { self.transcriptDraft?.edit($0.text) }
+                    ),
+                    isRefining: isRefining,
+                    isEditing: $transcriptEditorFocused,
+                    onCancel: discardTranscriptDraft,
+                    onConfirm: confirmTranscriptDraft
+                )
+                .transition(.opacity)
             }
-            .padding(.horizontal, 14)
-            .padding(.vertical, 10)
-            .frame(maxWidth: Self.maximumDockWidth)
-            .background(TomatoSurface.card, in: RoundedRectangle(cornerRadius: TomatoCorner.card, style: .continuous))
-            .overlay(
-                RoundedRectangle(cornerRadius: TomatoCorner.card, style: .continuous)
-                    .strokeBorder(
-                        isFocused.wrappedValue ? TomatoLine.brandSoft : TomatoLine.hairline,
-                        lineWidth: 1
-                    )
-            )
-            .shadow(
-                color: TomatoShadow.flat.color,
-                radius: TomatoShadow.flat.radius,
-                y: TomatoShadow.flat.y
-            )
-            .animation(.easeOut(duration: 0.16), value: isFocused.wrappedValue)
+            // While the keyboard expands the field, its accessory tabs get out
+            // of the way. They return unchanged when the field is collapsed.
+            if !isFocused.wrappedValue, !transcriptEditorFocused {
+                chipsRow
+            }
+            lineRow
         }
         .padding(.horizontal, 12)
-        .padding(.top, 6)
+        .padding(.top, 10)
         // Six points above the home indicator: the home indicator already
         // marks where the screen ends, and the previous inset plus the dock's
         // shadow read as a grey plank under the card.
         .padding(.bottom, 6)
+        .frame(maxWidth: Self.maximumDockWidth)
+        .frame(maxWidth: .infinity)
+        .background(TomatoSurface.card)
+        .overlay(alignment: .top) {
+            Rectangle()
+                .fill(TomatoLine.hairline)
+                .frame(height: 1)
+        }
+        .animation(.easeOut(duration: 0.16), value: isFocused.wrappedValue)
         .animation(.easeOut(duration: 0.18), value: dictation.isActive)
         .animation(.easeOut(duration: 0.18), value: mode)
         // A starter goes into the field, not onto the wire: the reader can edit it first.
@@ -283,6 +307,7 @@ struct ComposerView: View {
             dictation.cancel()
             refinementTask?.cancel()
             refinementTask = nil
+            lowerKeyboard?()
         }
         // A suspended app cannot keep the microphone; commit what was heard
         // instead of leaving a recorder that looks open when the owner returns.
@@ -345,79 +370,123 @@ struct ComposerView: View {
 // MARK: - Dock surfaces
 
 extension ComposerView {
-    /// The prompt's row: the field or the voice bar, directly on the card.
-    /// The card's own fill is what the eye reads as "type here"; a second
-    /// recessed surface inside it only added a seam.
-    @ViewBuilder
-    private var inputRow: some View {
-        if mode == .typing {
-            inputField
-        } else {
-            VoiceInputBar(
-                dictation: dictation,
-                dragUp: $dragUp,
-                onBegin: invalidateRefinement,
-                onFinish: finishDictation,
-                onCancel: { dictation.cancel() }
-            )
+    /// Demo `.composer .chips`: a horizontally scrolling row of `.cchip` pills
+    /// — model, reasoning level, permission, photo, file, camera — above the
+    /// input line.
+    ///
+    /// Only the horizontal axis scrolls. A plain `ScrollView(.horizontal)` on
+    /// iOS still admits a vertical bounce when the row is dragged against the
+    /// dock's top edge, which reads as the row sliding or indicating something
+    /// it does not do; `.scrollBounceBehavior` pins that axis and
+    /// `showsIndicators: false` keeps the system's bar off the pills.
+    private var chipsRow: some View {
+        ScrollView(.horizontal, showsIndicators: false) {
+            HStack(spacing: 8) {
+                if let modelTitle, let onOpenModel {
+                    ModelChoiceChip(title: modelTitle, isBusy: isSwitchingModel, open: onOpenModel)
+                }
+                if let effortTitle, let onOpenReasoning {
+                    EffortChoiceChip(title: effortTitle, isActive: effortIsActive, open: onOpenReasoning)
+                }
+                if let permissionCurrent, !permissionOptions.isEmpty, let onPickPermission {
+                    PermissionChip(
+                        current: permissionCurrent,
+                        options: permissionOptions,
+                        isBusy: permissionBusy,
+                        choose: onPickPermission
+                    )
+                }
+
+                PhotosPicker(selection: $pickerItems, maxSelectionCount: 6, matching: .images) {
+                    cchip(icon: "photo", label: "图片")
+                }
+                .buttonStyle(TomatoPressableStyle())
+                .disabled(pickedImages.count >= 6)
+                .accessibilityLabel("附加照片")
+
+                Button {
+                    showsImporter = true
+                } label: {
+                    cchip(icon: "paperclip", label: "文件")
+                }
+                .buttonStyle(TomatoPressableStyle())
+                .accessibilityLabel("附加文档")
+
+                Button(action: openCamera) {
+                    cchip(icon: "camera", label: "拍照")
+                }
+                .buttonStyle(TomatoPressableStyle())
+                .accessibilityLabel("拍照")
+                .accessibilityIdentifier("composer.camera")
+            }
+            .frame(height: 34)
+            // UIKit owns the final scrolling policy: no inherited refresh
+            // control, no vertical bounce or rubber-banding, and a diagonal pan
+            // locks to horizontal instead of moving the transcript underneath.
+            .background(HorizontalOnlyScrollConfiguration())
         }
+        // The row's height is the pills' own: a scrolling container that sizes
+        // itself to its content let the whole dock grow and swallow the drag.
+        .frame(height: 34)
+        .scrollBounceBehavior(.basedOnSize, axes: .horizontal)
+        .scrollIndicators(.hidden)
+        .scrollClipDisabled(false)
     }
 
-    /// One equal weight per control, at the dock's own size. Model and
-    /// reasoning sit apart from the attachment controls so the row groups as
-    /// "what answers" on the left and "what it carries" beside it; the send
-    /// action closes the row at thumb height.
-    private var toolbar: some View {
-        HStack(spacing: 6) {
-            modelIcons
-            dockDivider
-            PhotosPicker(selection: $pickerItems, maxSelectionCount: 6, matching: .images) {
-                controlGlyph("photo.on.rectangle")
-            }
-            .buttonStyle(TomatoPressableStyle())
-            .disabled(pickedImages.count >= 6)
-            .accessibilityLabel("附加照片")
-
-            Button(action: openCamera) {
-                controlGlyph("camera")
-            }
-            .buttonStyle(TomatoPressableStyle())
-            .accessibilityLabel("拍照")
-            .accessibilityIdentifier("composer.camera")
-
-            Button {
-                showsImporter = true
-            } label: {
-                controlGlyph("paperclip")
-            }
-            .buttonStyle(TomatoPressableStyle())
-            .accessibilityLabel("附加文档")
-
+    /// Demo `.composer .line`: the voice toggle at the leading edge, the field
+    /// (or the hold-to-talk bar) flexed in the middle, and the send control at
+    /// the trailing edge.
+    private var lineRow: some View {
+        HStack(alignment: .bottom, spacing: 8) {
             if mode == .typing {
                 Button(action: enterVoiceMode) {
-                    controlGlyph("mic")
+                    micControl
                 }
                 .buttonStyle(TomatoPressableStyle())
                 .accessibilityLabel("语音输入")
+                .accessibilityHint("切换成按住说话")
                 .accessibilityIdentifier("composer.mic")
             } else {
                 Button(action: leaveVoiceMode) {
-                    controlGlyph("keyboard")
+                    roundControl("keyboard")
                 }
                 .buttonStyle(TomatoPressableStyle())
                 .accessibilityLabel("切回键盘")
                 .accessibilityIdentifier("composer.keyboard")
             }
 
-            Spacer(minLength: 0)
+            if mode == .typing {
+                inputField
+                    .padding(.horizontal, 12)
+                    .padding(.vertical, 11)
+                    .frame(minHeight: 44)
+                    .background(TomatoSurface.page, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 14, style: .continuous)
+                            .strokeBorder(isFocused.wrappedValue ? TomatoLine.brandSoft : TomatoLine.hairline, lineWidth: 1)
+                    )
+                    .frame(maxWidth: .infinity)
+            } else {
+                VoiceInputBar(
+                    dictation: dictation,
+                    dragUp: $dragUp,
+                    onBegin: invalidateRefinement,
+                    onFinish: finishDictation,
+                    onCancel: { dictation.cancel() }
+                )
+                .frame(maxWidth: .infinity)
+            }
 
             // The keyboard's own dismiss key sits where the row ends: it is a
             // convenience while typing, not one of the dock's standing actions.
             if isFocused.wrappedValue {
                 Button {
-                    isFocused.wrappedValue = false
+                    // Through the screen, so the keyboard's own release can be
+                    // waited for: dropping focus alone left the bar's inset held
+                    // until the system finished putting the keyboard away.
+                    collapse?()
                 } label: {
-                    controlGlyph("keyboard.chevron.compact.down")
+                    roundControl("keyboard.chevron.compact.down")
                 }
                 .buttonStyle(TomatoPressableStyle())
                 .accessibilityLabel("收起输入框")
@@ -428,65 +497,44 @@ extension ComposerView {
         }
     }
 
-    /// Separates the two groups of controls without a second fill; a full
-    /// hairline would cut the card the way a divider does.
-    private var dockDivider: some View {
-        Rectangle()
-            .fill(TomatoToken.borderL3)
-            .frame(width: 1, height: 16)
-            .padding(.horizontal, 4)
+    /// Demo `.cchip`: wash fill, wash-line outline, brand glyph, deep-red label.
+    private func cchip(icon: String, label: String) -> some View {
+        HStack(spacing: 6) {
+            Image(systemName: icon)
+                .font(.system(size: 12, weight: .medium))
+                .foregroundStyle(TomatoBrand.solid)
+            Text(label)
+                .font(.system(size: 12, weight: .semibold))
+        }
+        .foregroundStyle(TomatoBrand.deep)
+        .padding(.horizontal, 12)
+        .frame(minHeight: 34)
+        .background(TomatoGradient.softWash, in: Capsule())
+        .overlay(Capsule().strokeBorder(TomatoLine.brandSoft, lineWidth: 1))
+        .contentShape(Capsule())
+    }
+
+    /// The leading microphone shares the trailing action's 44 × 44 geometry
+    /// and bottom alignment. Busy state changes only the glyph, never the width,
+    /// so the field no longer shifts when recognition starts or finishes.
+    private var micControl: some View {
+        let busy = dictation.phase == .preparing || dictation.phase == .finishing
+        return Image(systemName: busy ? "waveform" : "mic")
+            .font(.system(size: 16, weight: .medium))
+            .foregroundStyle(busy ? TomatoToken.brandPrimary : TomatoToken.labelSecondary)
+            .frame(width: Self.controlSide, height: Self.controlSide)
+            .background(TomatoSurface.page, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+            .contentShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
             .accessibilityHidden(true)
     }
 
-    /// One toolbar control: a square glyph that shows its tint on press, at the
-    /// 44 pt touch minimum the row's spacing alone cannot give it.
-    /// - Parameter name: the SF Symbol to draw.
-    /// - Returns: the pressed glyph.
-    private func controlGlyph(_ name: String) -> some View {
+    private func roundControl(_ name: String) -> some View {
         Image(systemName: name)
             .font(.system(size: 16, weight: .regular))
             .foregroundStyle(TomatoToken.labelSecondary)
-            // A circle inset past the 32 pt square: the visible glyph stays a
-            // toolbar control, the touch area reaches 44 pt, and a neighbour
-            // 6 pt away never takes the tap.
             .frame(width: Self.controlSide, height: Self.controlSide)
-            .contentShape(Circle().inset(by: -6))
-    }
-
-    /// Two small icons where the composer used to carry a chip row: one for the
-    /// model, one for its reasoning level. Each opens its own sheet, because a
-    /// model and its reasoning depth are two separate choices.
-    @ViewBuilder
-    private var modelIcons: some View {
-        if let modelTitle, let onOpenModel {
-            Button(action: onOpenModel) {
-                controlGlyph("cpu")
-                    .overlay(alignment: .topTrailing) {
-                        if isSwitchingModel {
-                            ProgressView()
-                                .controlSize(.mini)
-                                .offset(x: 6, y: 8)
-                        }
-                    }
-            }
-            .buttonStyle(TomatoPressableStyle())
-            .accessibilityIdentifier("composer.model")
-            .accessibilityLabel("选择模型")
-            .accessibilityValue(modelTitle)
-        }
-        if let effortTitle, let onOpenReasoning {
-            Button(action: onOpenReasoning) {
-                Image(systemName: "brain")
-                    .font(.system(size: 16, weight: .regular))
-                    .foregroundStyle(effortIsActive ? TomatoToken.brandPrimary : TomatoToken.labelSecondary)
-                    .frame(width: Self.controlSide, height: Self.controlSide)
-                    .contentShape(Circle().inset(by: -6))
-            }
-            .buttonStyle(TomatoPressableStyle())
-            .accessibilityIdentifier("composer.effort")
-            .accessibilityLabel("推理等级")
-            .accessibilityValue(effortTitle)
-        }
+            .background(TomatoSurface.page, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+            .contentShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
     }
 
     /// The typed prompt; hidden while the voice bar takes its place.
@@ -514,40 +562,52 @@ extension ComposerView {
                 send()
                 return .handled
             }
-            .padding(.vertical, 7)
             .accessibilityIdentifier("composer.input")
     }
 
-    /// Send while idle, stop while a turn runs, closing the control row at
-    /// thumb height.
+    /// Icon colour on the filled brand shell: white in light, the dark warm
+    /// ink `#20100C` in dark (demo `[data-theme="dark"] .send`).
+    private var onBrandIcon: Color {
+        colorScheme == .dark
+            ? Color(red: 0x20 / 255, green: 0x10 / 255, blue: 0x0C / 255, opacity: 1)
+            : .white
+    }
+
+    /// Demo `.send`: one 44 pt rounded-square shell for both states.
+    /// Running turns show the stop control; an idle turn shows send. The
+    /// disabled idle shell drops the gradient and glow, riding the line fill
+    /// with a faint tertiary glyph.
     @ViewBuilder
     private var actionButton: some View {
-        if isRunning {
-            Button(action: onCancel) {
-                Image(systemName: "stop.fill")
-                    .font(.system(size: 12, weight: .bold))
-                    .foregroundStyle(Color.white)
-                    .frame(width: Self.controlSide, height: Self.controlSide)
-                    .background(TomatoToken.labelPrimary, in: Circle())
-                    .contentShape(Circle().inset(by: -6))
+        let active = isRunning || (transcriptDraft == nil && isReadyToSend)
+        let icon = isRunning ? "stop.fill" : "arrow.up"
+        Button {
+            if isRunning {
+                onCancel()
+            } else {
+                send()
             }
-            .buttonStyle(TomatoPressableStyle())
-            .accessibilityLabel("停止")
-            .accessibilityIdentifier("composer.stop")
-        } else {
-            Button(action: send) {
-                Image(systemName: "arrow.up")
-                    .font(.system(size: 14, weight: .bold))
-                    .foregroundStyle(isReadyToSend ? Color.white : TomatoToken.labelDimmed)
-                    .frame(width: Self.controlSide, height: Self.controlSide)
-                    .background(isReadyToSend ? TomatoToken.buttonPrimaryFill : TomatoToken.bgLayer3, in: Circle())
-                    .contentShape(Circle().inset(by: -6))
-            }
-            .buttonStyle(TomatoPressableStyle())
-            .disabled(!isReadyToSend)
-            .accessibilityLabel("发送")
-            .accessibilityIdentifier("composer.send")
+        } label: {
+            Image(systemName: icon)
+                .font(.system(size: isRunning ? 12 : 16, weight: .bold))
+                .foregroundStyle(active ? onBrandIcon : TomatoInk.tertiary)
+                .frame(width: 44, height: 44)
+                .background(
+                    active ? AnyShapeStyle(TomatoGradient.signature) : AnyShapeStyle(TomatoLine.strong),
+                    in: RoundedRectangle(cornerRadius: 14, style: .continuous)
+                )
+                .shadow(
+                    color: active ? TomatoShadow.glow.color : .clear,
+                    radius: active ? TomatoShadow.glow.radius : 0,
+                    x: 0,
+                    y: active ? TomatoShadow.glow.y : 0
+                )
+                .contentShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
         }
+        .buttonStyle(TomatoPressableStyle())
+        .disabled(!isRunning && (!isReadyToSend || transcriptDraft != nil))
+        .accessibilityLabel(isRunning ? "停止" : "发送")
+        .accessibilityIdentifier(isRunning ? "composer.stop" : "composer.send")
     }
 }
 
@@ -559,16 +619,44 @@ extension ComposerView {
         guard mode == .typing else {
             return
         }
-        invalidateRefinement()
+        discardTranscriptDraft()
         mode = .voice
         isFocused.wrappedValue = false
-        Task {
-            await dictation.prepare()
+        Task { @MainActor in
+            let authorized = await dictation.prepare()
+            await settleVoiceEntry(modeWasVoice: true, withPermission: authorized)
         }
         // Ask once per entry: a Whisper provider handles mixed Chinese-English
         // better than whatever the Host selected earlier.
         Task { @MainActor in
             speechChoice = await hub?.preferredSpeechProvider()
+        }
+    }
+
+    /// Bring the keyboard back after a voice session.
+    ///
+    /// Only when focus is really off: focusing a field that already has the
+    /// keyboard does nothing to the keyboard but makes the dock reorder itself,
+    /// which is the jump the reader saw after every sentence.
+    func returnToTyping() {
+        guard !isFocused.wrappedValue else { return }
+        isFocused.wrappedValue = true
+    }
+
+    /// After a tap on the microphone: prepare the hold-to-talk surface, or say
+    /// why it cannot open. Recording begins only when the owner holds the bar;
+    /// a tap never starts an unintended hands-free sentence.
+    /// - Parameters:
+    ///   - modeWasVoice: whether this entry chose voice mode, so a later change
+    ///     by the reader is not undone here.
+    ///   - authorized: whether the permissions were granted.
+    private func settleVoiceEntry(modeWasVoice: Bool, withPermission authorized: Bool) async {
+        guard authorized else {
+            if modeWasVoice {
+                mode = .typing
+            }
+            dictation.note("需要麦克风和语音识别权限：设置 › 隐私与安全性 › 语音识别 / 麦克风")
+            return
         }
     }
 
@@ -580,9 +668,9 @@ extension ComposerView {
         isFocused.wrappedValue = true
     }
 
-    /// Convert what was heard, then put it in the field for review. When the
-    /// Host can re-recognize the recording, its sentence replaces the live one
-    /// shortly after.
+    /// Finish the microphone session and open an editable transcription card.
+    /// The formal field stays untouched and the keyboard stays closed until the
+    /// owner confirms the intermediate sentence.
     private func finishDictation() {
         Task { @MainActor in
             let capture = await dictation.finish()
@@ -590,70 +678,75 @@ extension ComposerView {
         }
     }
 
-    /// Put one sentence at the end of the field, the way WeChat drops a
-    /// converted voice message into the input box: editable, not sent.
+    /// Stage one sentence for review. Live recognition and the Host's second
+    /// pass may replace this intermediate text; neither may rewrite `text`.
     private func commit(_ capture: VoiceDictation.Capture) {
-        let prefix = text
         let live = capture.text ?? ""
-        if !live.isEmpty {
-            text = VoiceTranscription.merged(into: prefix, live)
-            mode = .typing
-            dragUp = 0
-            focusField()
-        }
         // A second finish for the same sentence carries neither text nor audio;
-        // the first one already settled it.
-        guard capture.text != nil || capture.audio != nil else {
-            return
-        }
+        // the first one already staged it.
+        guard capture.text != nil || capture.audio != nil else { return }
+        transcriptDraft = VoiceTranscriptDraft(recognized: live)
+        mode = .typing
+        dragUp = 0
+        isFocused.wrappedValue = false
+
         guard let audio = capture.audio, let hub else {
             if live.isEmpty {
+                transcriptDraft = nil
                 dictation.note("没有听到声音，请再试一次")
             }
             return
         }
-        refine(audio, using: hub, choice: speechChoice, prefix: prefix, live: live)
+        refine(audio, using: hub, choice: speechChoice, live: live)
     }
 
-    /// Send the recording to the Host and adopt its sentence when it arrives
-    /// before the owner changes anything.
+    /// Merge the reviewed sentence only now, preserving anything typed while
+    /// the transcription card was open.
+    private func confirmTranscriptDraft() {
+        guard let draft = transcriptDraft else { return }
+        let sentence = draft.text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !sentence.isEmpty else { return }
+        text = VoiceTranscription.merged(into: text, sentence)
+        transcriptDraft = nil
+        transcriptEditorFocused = false
+        invalidateRefinement()
+        mode = .typing
+        returnToTyping()
+    }
+
+    /// Cancel only the intermediate sentence; the formal draft is not touched.
+    private func discardTranscriptDraft() {
+        transcriptDraft = nil
+        transcriptEditorFocused = false
+        invalidateRefinement()
+    }
+
+    /// Send the recording to the Host and refine the intermediate sentence if
+    /// the owner has not edited it meanwhile.
     /// - Parameters:
     ///   - audio: canonical WAV of the sentence.
     ///   - hub: paired Host.
-    ///   - prefix: field contents before this sentence.
     ///   - live: Apple's live transcript, empty when it heard nothing.
-    private func refine(_ audio: Data, using hub: HubClient, choice: SpeechProviderChoice?, prefix: String, live: String) {
+    private func refine(_ audio: Data, using hub: HubClient, choice: SpeechProviderChoice?, live: String) {
         let token = sentenceToken
-        let committed = live.isEmpty ? prefix : VoiceTranscription.merged(into: prefix, live)
         refinementTask?.cancel()
         isRefining = true
         refinementTask = Task { @MainActor in
             let refined = await Self.transcribe(audio, using: hub, choice: choice)
-            guard !Task.isCancelled else {
-                return
-            }
+            guard !Task.isCancelled else { return }
             isRefining = false
+            guard token == sentenceToken, var draft = transcriptDraft else { return }
             let sentence = (refined ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
-            guard token == sentenceToken else {
-                return
-            }
             guard !sentence.isEmpty else {
                 if live.isEmpty {
-                    dictation.note("没有听清，请再说一次")
+                    dictation.note("没有听清，可直接输入或重新录音")
                 } else {
                     dictation.note("Mac 精修未完成，已保留手机识别，可直接修改")
                 }
                 return
             }
-            // The field still holds exactly what this sentence left, so the
-            // replacement cannot overwrite anything typed meanwhile.
-            guard text == committed else {
-                return
-            }
-            text = VoiceTranscription.merged(into: prefix, sentence)
-            if live.isEmpty {
-                mode = .typing
-                focusField()
+            if draft.adoptRefinement(sentence) {
+                transcriptDraft = draft
             }
         }
     }
@@ -714,14 +807,10 @@ extension ComposerView {
         isRefining = false
     }
 
-    /// Bring the keyboard back so the sentence can be reviewed before it is sent.
-    private func focusField() {
-        Task { @MainActor in
-            isFocused.wrappedValue = true
-        }
-    }
-
     private func send() {
+        // A pending voice transcript must be confirmed or cancelled explicitly;
+        // sending the formal field must never silently discard or include it.
+        guard transcriptDraft == nil else { return }
         UIImpactFeedbackGenerator(style: .rigid).impactOccurred()
         invalidateRefinement()
         dictation.cancel()
@@ -922,6 +1011,59 @@ extension ComposerView {
 
     private func byteCount(_ bytes: Int) -> String {
         ByteCountFormatter.string(fromByteCount: Int64(bytes), countStyle: .file)
+    }
+}
+
+/// The final UIKit policy for the composer's horizontal accessory tabs.
+/// Kept as a pure application step so it can be verified without rendering a
+/// SwiftUI hierarchy or relying on a simulator's gesture timing.
+@MainActor
+enum HorizontalOnlyScrollPolicy {
+    static func apply(to scrollView: UIScrollView) {
+        scrollView.refreshControl = nil
+        scrollView.alwaysBounceVertical = false
+        if #available(iOS 17.4, *) {
+            scrollView.bouncesVertically = false
+        }
+        scrollView.showsVerticalScrollIndicator = false
+        scrollView.isDirectionalLockEnabled = true
+    }
+}
+
+/// Finds the horizontal scroll view that owns this content, after SwiftUI has
+/// attached its UIKit hierarchy. The modifier lives inside the chips content,
+/// so the first scroll-view ancestor can never be the vertical transcript.
+private struct HorizontalOnlyScrollConfiguration: UIViewRepresentable {
+    func makeUIView(context: Context) -> Anchor {
+        Anchor()
+    }
+
+    func updateUIView(_ uiView: Anchor, context: Context) {
+        uiView.configure()
+    }
+
+    final class Anchor: UIView {
+        override func didMoveToWindow() {
+            super.didMoveToWindow()
+            configure()
+        }
+
+        func configure() {
+            // SwiftUI attaches the background before the scroll view finishes
+            // its own update; applying on the next main-queue turn wins over
+            // UIKit's defaults without fighting later layout passes.
+            DispatchQueue.main.async { [weak self] in
+                guard let self else { return }
+                var ancestor = superview
+                while let view = ancestor {
+                    if let scrollView = view as? UIScrollView {
+                        HorizontalOnlyScrollPolicy.apply(to: scrollView)
+                        return
+                    }
+                    ancestor = view.superview
+                }
+            }
+        }
     }
 }
 

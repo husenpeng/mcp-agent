@@ -23,7 +23,12 @@ private enum ModelPicker: String, Identifiable {
 }
 
 struct ChatView: View {
-    @EnvironmentObject private var model: AppModel
+    /// A plain reference, not an environment object: subscribing to `AppModel`
+    /// here re-ran this entire body (transcript layout included) on every
+    /// unrelated publish, such as a six-thousand-row session-list refresh,
+    /// which blocked the main thread for tens of seconds. Liveness and host
+    /// reachability arrive through their own narrow bridges below.
+    let model: AppModel
     @EnvironmentObject private var journal: UsageJournal
     @EnvironmentObject private var interactions: InteractionCenter
     /// The paired Host's model directory, shared by every conversation.
@@ -34,6 +39,7 @@ struct ChatView: View {
     @State private var showsAgent = false
     @State private var pendingPermission: PermissionCatalogWire.Option?
     @State private var showsProgress = false
+    /// TEMP(demo-verify): guard so the acceptance hook opens the sheet once.
     @State private var showsPendings = false
     /// Which model picker the dock is showing, if any. The two are separate
     /// sheets: a model is one choice, its reasoning level is another.
@@ -67,17 +73,43 @@ struct ChatView: View {
     @State private var bottomVisible = false
     /// Laid-out heights, compared to tell a scrollable transcript from one that
     /// already fits the screen.
-    @State private var transcriptHeight: CGFloat = 0
-    @State private var viewportHeight: CGFloat = 0
-    @State private var topVisible = false
-    /// Set once the top has been off screen, so reaching it again is deliberate.
-    @State private var topSeen = false
+    /// Raw geometry is deliberately not published: every fractional layout
+    /// measurement would otherwise invalidate this view and start another pass.
+    @State private var scrollMetrics = TranscriptScrollMetrics()
+    /// Which edge the transcript aligns to for the content it holds.
+    ///
+    /// Recomputed when the content changes, never when the dock changes the
+    /// viewport height. The dock grows on every keystroke, on every phase of
+    /// dictation, and on every staged attachment; an anchor that followed that
+    /// height would re-apply itself on each of those changes, so the page jumps
+    /// to its other edge — the conversation the reader was reading is pushed out
+    /// of the transcript area, and the lazy rows the jump leaves behind are
+    /// released, so part of that area draws nothing at all.
+    @State private var contentAnchor: UnitPoint = .top
+
+    private var transcriptHeight: CGFloat {
+        get { scrollMetrics.transcriptHeight }
+        nonmutating set { scrollMetrics.transcriptHeight = newValue }
+    }
+
+    private var viewportHeight: CGFloat {
+        get { scrollMetrics.viewportHeight }
+        nonmutating set { scrollMetrics.viewportHeight = newValue }
+    }
+
+    /// Only an upward reader gesture may arm history paging. Opening layout and
+    /// the programmatic bottom anchor must not fetch an older page.
+    @State private var readerInitiatedHistoryScroll = false
+    /// The transcript's scroll proxy, kept for taps that change the transcript
+    /// outside its own update cycle.
+    @State private var scrollProxy: ScrollViewProxy?
 
     let title: String
     /// Folder the Session runs in, for the journal's project fact.
     private let project: String?
 
-    init(summary: SessionSummary, preloaded: [JSONValue] = []) {
+    init(summary: SessionSummary, preloaded: [JSONValue] = [], model: AppModel) {
+        self.model = model
         let blocked = summary.isSubagent
             ? "这是一个子代理会话，Host 只通过父会话提供它的内容。"
             : nil
@@ -118,8 +150,10 @@ struct ChatView: View {
         title: String,
         preloaded: [JSONValue] = [],
         parentSessionId: String? = nil,
-        subagentMode: String? = nil
+        subagentMode: String? = nil,
+        model: AppModel
     ) {
+        self.model = model
         _chat = StateObject(wrappedValue: ChatModel(
             sessionId: sessionId,
             agentAttached: true,
@@ -132,18 +166,14 @@ struct ChatView: View {
         project = nil
     }
 
-    /// Whether anything long-running makes the progress button worth a glance.
-    private var runningWork: Bool {
-        chat.isRunning || progress.goal?.phase == "active" || progress.jobs.contains(where: \.isRunning)
-    }
-
     var body: some View {
+        let _ = RenderProbe.count("ChatView.body")
         VStack(spacing: 0) {
             statusBar
-            permissionBar
             if let error = chat.errorMessage {
                 ErrorBanner(message: error) {
                     chat.errorMessage = nil
+                    chat.model = model
                     chat.start(hub: model.hub)
                 }
                 .padding(.horizontal, 20)
@@ -152,38 +182,37 @@ struct ChatView: View {
 
             ScrollViewReader { proxy in
                 ScrollView {
-                    LazyVStack(alignment: .leading, spacing: 18) {
-                        // Touch target that reports the reader reaching the top;
-                        // older pages load from there instead of all at once.
-                        Color.clear
-                            .frame(height: 1)
-                            .onAppear {
-                                topVisible = true
-                                Task { await autoLoadEarlier(proxy) }
-                            }
-                            .onDisappear {
-                                topVisible = false
-                                topSeen = true
-                            }
-
-                        if chat.hasEarlier {
-                            earlierControl(proxy)
+                    LazyVStack(alignment: .leading, spacing: 16) {
+                        // Paging is driven by the measured 30 pt threshold
+                        // below, not by a marker appearing during opening layout.
+                        if let error = chat.earlierError {
+                            Text(error)
+                                .font(.caption2)
+                                .foregroundStyle(TomatoToken.stateErrorPrimary)
+                                .multilineTextAlignment(.center)
+                                .frame(maxWidth: .infinity)
                         }
 
                         if chat.isLoadingInitial, chat.rows.isEmpty {
+                            // A skeleton of the conversation that is arriving,
+                            // not a spinner: the page keeps its own geometry and
+                            // shows what the first page will fill.
                             ChatSkeleton()
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                                .accessibilityIdentifier("chat.loadingInitial")
                         } else {
-                            ForEach(chat.entries) { entry in
+                            ForEach(chat.transcript.entries) { record in
                                 Group {
-                                    switch entry {
+                                    switch record.entry {
                                     case let .single(item):
-                                        row(item)
-                                    case let .process(steps, running):
-                                        ProcessGroup(steps: steps, running: running) { detail = $0 }
+                                        TranscriptItemRow(item: item) { AnyView(row($0)) }
+                                            .equatable()
+                                    case let .process(hole):
+                                        ProcessGroup(hole: hole) { reveal($0, record: record) }
                                             .equatable()
                                     }
                                 }
-                                .id(entry.id)
+                                .id(record.id)
                             }
                             if !chat.streamingText.isEmpty {
                                 AssistantRow(text: chat.streamingText, pending: true)
@@ -197,23 +226,29 @@ struct ChatView: View {
                         }
                         Color.clear
                             .frame(height: 1)
-                            .id("bottom")
+                            .id(transcriptBottomID)
                             .onAppear { bottomVisible = true }
                             .onDisappear { bottomVisible = false }
                     }
-                    .padding(.horizontal, 20)
+                    .padding(.horizontal, 18)
                     .padding(.vertical, 16)
                     .background(
                         GeometryReader { geometry in
-                            Color.clear.preference(key: TranscriptHeightKey.self, value: geometry.size.height)
+                            Color.clear
+                                .preference(key: TranscriptHeightKey.self, value: geometry.size.height)
+                                .preference(
+                                    key: TranscriptOffsetKey.self,
+                                    value: -geometry.frame(in: .named("sessionTranscriptScroll")).minY
+                                )
                         }
                     )
                 }
+                .coordinateSpace(name: "sessionTranscriptScroll")
                 // A conversation shorter than the screen reads from the top;
                 // pinning it to the bottom left a blank band above the first
                 // message. Only an overflowing transcript starts at the newest
-                // line.
-                .defaultScrollAnchor(transcriptHeight > viewportHeight + 4 ? .bottom : .top)
+                // line, and only its content decides that — see `contentAnchor`.
+                .defaultScrollAnchor(contentAnchor)
                 .background(
                     GeometryReader { geometry in
                         Color.clear.preference(key: ViewportHeightKey.self, value: geometry.size.height)
@@ -237,6 +272,7 @@ struct ChatView: View {
                                 followsBottom = false
                             }
                             anchorHolds = false
+                            readerInitiatedHistoryScroll = true
                         }
                         // A short conversation cannot scroll, so the scroll
                         // dismissal alone would leave the keyboard up; any drag
@@ -248,15 +284,46 @@ struct ChatView: View {
                         }
                 )
                 .tomatoScrollEdge()
+                // The bottom fade belongs to the transcript edge, never to the
+                // composer: a top fade on the dock washed over the model /
+                // permission chips and dimmed their top edge. On iOS 26 the
+                // system hard edge already fades the bottom, so the custom
+                // gradient stays only on older systems to avoid a double fade.
+                .overlay(alignment: .bottom) {
+                    if #unavailable(iOS 26.0) {
+                        FadeOutToPage()
+                            .frame(height: 24)
+                            .allowsHitTesting(false)
+                    }
+                }
                 .overlay(alignment: .bottomTrailing) {
                     if !followsBottom, !bottomVisible, !chat.rows.isEmpty {
                         jumpToLatest(proxy)
                     }
                 }
                 .overlay { welcomeOverlay }
+                .onSessionTranscriptOffset { offset in
+                    trackTranscriptOffset(offset, proxy: proxy)
+                }
+                // Cached rows can reach the top before the network snapshot
+                // reveals whether older pages exist. Re-evaluate that same armed
+                // reader position when either opening fact arrives.
+                .onChange(of: chat.hasEarlier) { _, _ in
+                    trackTranscriptOffset(scrollMetrics.offset, proxy: proxy)
+                }
+                .onChange(of: chat.isLoadingInitial) { _, _ in
+                    trackTranscriptOffset(scrollMetrics.offset, proxy: proxy)
+                }
                 .onChange(of: chat.rows.count) { _, _ in scheduleScroll(proxy) }
-                .onChange(of: chat.entries.count) { _, _ in scheduleScroll(proxy) }
-                .onChange(of: chat.streamingText) { _, _ in scheduleScroll(proxy) }
+                .onChange(of: chat.transcript.entries.count) { _, _ in scheduleScroll(proxy) }
+                // A tool call appended to an open group grows the page without
+                // changing either count above (the group keeps its identity);
+                // the row count already fires for it, but a result settling in
+                // place changes no count at all — follow the settled height too.
+                .onChange(of: chat.runningTool?.callId) { _, _ in scheduleScroll(proxy) }
+                // Stated as a whole value rather than a bare string so the
+                // per-chunk stream reads the same here as everywhere else.
+                .onChange(of: chat.streamingText == "") { _, _ in scheduleScroll(proxy) }
                 .onChange(of: chat.deliverables.count) { _, _ in scheduleScroll(proxy) }
                 // The turn's last update replaces the streaming text with the
                 // durable Markdown row, whose height the lazy stack measures
@@ -275,24 +342,21 @@ struct ChatView: View {
                         reanchorToBottom(proxy)
                     }
                 }
-                .onChange(of: viewportHeight) { _, _ in reanchorToBottom(proxy) }
-                .onPreferenceChange(TranscriptHeightKey.self) { transcriptHeight = $0 }
-                .onPreferenceChange(ViewportHeightKey.self) { viewportHeight = $0 }
-                .task { await anchorNewestTurn(proxy) }
-                .onAppear {
-                    AppLog.screen("对话 \(chat.sessionId.prefix(8))")
-                    AppLog.info(
-                        .ui,
-                        "打开对话 \(chat.sessionId.prefix(8))",
-                        detail: "\(chat.rows.count) 行 · \(chat.deliverables.count) 个交付物"
-                    )
-                    chat.start(hub: model.hub)
-                    // A tap can outrun the list's warm-up; take the page if it
-                    // has landed since this screen was constructed.
-                    chat.adoptPreview(model.cachedEvents(chat.sessionId))
+                .onPreferenceChange(TranscriptHeightKey.self) { height in
+                    trackTranscriptHeight(height, proxy: proxy)
                 }
-                .task { await autoscrollTranscriptIfAsked(proxy) }
-                .task { stageDebugSampleIfAsked() }
+                .onPreferenceChange(ViewportHeightKey.self) { height in
+                    trackViewportHeight(height, proxy: proxy)
+                }
+                .task { await anchorNewestTurn(proxy) }
+                .onAppear { openConversation() }
+                // Debug-only hooks: their helpers compile out of a release
+                // build, so the call sites must be guarded too.
+                #if DEBUG
+                    // One entry point: six chained `.task` modifiers pushed this
+                    // view past the type-checker's budget.
+                    .task { await runDebugHooks(proxy) }
+                #endif
             }
             // The composer sits on the screen's own bottom safe area. That
             // inset is the home indicator and nothing else once the tab bar is
@@ -302,12 +366,7 @@ struct ChatView: View {
             // the transcript on its own soft shadow instead.
             composer
                 .background {
-                    TomatoToken.bgBase.ignoresSafeArea(edges: .bottom)
-                }
-                .overlay(alignment: .top) {
-                    FadeOutToPage()
-                        .frame(height: 24)
-                        .allowsHitTesting(false)
+                    TomatoSurface.page.ignoresSafeArea(edges: .bottom)
                 }
         }
         .background(TomatoSurface.page)
@@ -320,18 +379,6 @@ struct ChatView: View {
         // and the destination control stays on the root list behind it.
         .toolbar(.hidden, for: .tabBar)
         .toolbar {
-            ToolbarItemGroup(placement: .topBarTrailing) {
-                Button { showsProgress = true } label: {
-                    // The filled icon already says a turn is running; a
-                    // perpetual pulse kept the display link busy for nothing.
-                    Image(systemName: runningWork ? "bolt.horizontal.circle.fill" : "bolt.horizontal.circle")
-                }
-                .accessibilityLabel("进度")
-                Button { showsAgent = true } label: {
-                    Image(systemName: "person.crop.circle")
-                }
-                .accessibilityLabel("Agent 信息")
-            }
             ToolbarItemGroup(placement: .keyboard) {
                 Spacer()
                 Button("收起") { composerFocused = false }
@@ -354,30 +401,33 @@ struct ChatView: View {
             )
             .tomatoSheet()
         }
-        .confirmationDialog(
-            pendingPermission.map { PermissionPresentation.confirmationTitle($0.value) } ?? "确认切换权限？",
-            isPresented: Binding(
-                get: { pendingPermission != nil },
-                set: {
-                    if !$0 {
+        // A centered modal card rather than the system dialog or an anchored
+        // popover: the system drew one filled destructive button where two
+        // actions belong, and the popover hung below the navigation bar over
+        // the transcript's first rows. The scrim makes the question the
+        // screen's own focus; a tap outside the card cancels.
+        .overlay {
+            if let option = pendingPermission {
+                ZStack {
+                    Color.black.opacity(0.25)
+                        .onTapGesture { pendingPermission = nil }
+                    PermissionConfirmCard(
+                        title: PermissionPresentation.confirmationTitle(option.value),
+                        message: PermissionPresentation.confirmationMessage(option),
+                        confirmTitle: "启用\(PermissionPresentation.label(option))"
+                    ) {
+                        pendingPermission = nil
+                        Task { await chat.setPermission(option.value) }
+                    } onCancel: {
                         pendingPermission = nil
                     }
                 }
-            ),
-            titleVisibility: .visible
-        ) {
-            if let option = pendingPermission {
-                Button("启用\(PermissionPresentation.label(option))", role: .destructive) {
-                    pendingPermission = nil
-                    Task { await chat.setPermission(option.value) }
-                }
-            }
-            Button("取消", role: .cancel) { pendingPermission = nil }
-        } message: {
-            if let option = pendingPermission {
-                Text(PermissionPresentation.confirmationMessage(option))
+                .ignoresSafeArea()
+                .transition(.opacity)
+                .accessibilityAddTraits(.isModal)
             }
         }
+        .animation(.easeOut(duration: 0.18), value: pendingPermission != nil)
         .sheet(isPresented: $showsProgress) {
             ProgressSheet(progress: progress)
                 .tomatoSheet([.large])
@@ -407,10 +457,10 @@ struct ChatView: View {
         }
         // The list's repair read is the only traffic left when the Host goes
         // away. A read that succeeds after failures means it answers again, so a
-        // conversation left "离线" rejoins without the reader reopening it.
-        .onChange(of: model.hostReachableTick) { _, _ in
-            chat.resume(hub: model.hub)
-        }
+        // conversation left "离线" rejoins without the reader reopening it. The
+        // observation lives in a zero-size bridge: this body no longer subscribes
+        // to `AppModel`, so the tick cannot be observed here directly.
+        .background(ChatHostBridge(chat: chat))
         // The list follows the Host's own notifications, so the conversation
         // takes its liveness from there: a turn that starts after this screen
         // opened, or before it in a page that begins mid-turn, is the same fact.
@@ -430,6 +480,9 @@ struct ChatView: View {
             UINotificationFeedbackGenerator().notificationOccurred(.warning)
         }
         .onDisappear {
+            // The edge swipe leaves this screen before the keyboard reacts; let
+            // go of it here so the list does not open with the dock's inset.
+            composerFocused = false
             chat.stop()
             Task { await live.end() }
         }
@@ -439,7 +492,15 @@ struct ChatView: View {
         // One catalog read for the whole Host; the composer's chips read names
         // and levels from it, and a failure stays in the sheet.
         .task { await models.load(hub: model.hub) }
+        .task { await adoptCachedPreview() }
         .task { await chat.loadPermissions(hub: model.hub) }
+    }
+
+    /// Paint the buffered page without decoding it on the main actor; the
+    /// network opening page still replaces it once it lands.
+    private func adoptCachedPreview() async {
+        let warm = await model.cachedEventsAsync(chat.sessionId)
+        chat.adoptPreview(warm)
     }
 
     /// Open one link a message carried.
@@ -474,18 +535,28 @@ struct ChatView: View {
 extension ChatView {
     // MARK: - Status
 
-    /// The liveness facts the list currently holds for this conversation.
-    private struct Liveness: Equatable {
-        let running: Bool
-        let agentAttached: Bool
+    /// Rejoins the conversation when the Host answers again, without subscribing
+    /// this transcript's body to every `AppModel` publish.
+    private struct ChatHostBridge: View {
+        @EnvironmentObject private var model: AppModel
+        let chat: ChatModel
+
+        var body: some View {
+            Color.clear
+                .frame(width: 0, height: 0)
+                .allowsHitTesting(false)
+                .onChange(of: model.hostReachableTick) { _, _ in
+                    chat.resume(hub: model.hub)
+                }
+        }
     }
 
-    /// Forwards the list's liveness facts into the conversation model.
+    /// Forwards the published liveness of this one conversation into its model.
     ///
-    /// Reading `AppModel.sessions` subscribes whichever view's body reads it, and
-    /// every Host list event republishes that array. Keeping the read in this
-    /// empty bridge stops a status change in any Session from re-rendering the
-    /// whole transcript.
+    /// It reads the single value `AppModel.liveness(of:)` returns from the
+    /// published list, not an array or a collection, so the owner is woken by a
+    /// list change but SwiftUI compares one value: only a change to this
+    /// conversation's own turn or Agent facts redraws this transcript.
     private struct LivenessBridge: View {
         @EnvironmentObject private var model: AppModel
         let sessionId: String
@@ -495,21 +566,10 @@ extension ChatView {
             Color.clear
                 .frame(width: 0, height: 0)
                 .allowsHitTesting(false)
-                .onChange(of: current) { _, next in
+                .onChange(of: model.liveness(of: sessionId)) { _, next in
                     guard let next else { return }
                     chat.adopt(running: next.running, agentAttached: next.agentAttached)
                 }
-        }
-
-        /// What the Host last said about this Session, while the list still holds
-        /// it.
-        ///
-        /// A child Session and a just-created one may have no row; this screen then
-        /// keeps what it opened with and follows its own events.
-        private var current: Liveness? {
-            guard let summary = model.sessions.first(where: { $0.sessionId == sessionId })
-            else { return nil }
-            return Liveness(running: summary.running, agentAttached: summary.agentAvailable)
         }
     }
 
@@ -522,24 +582,21 @@ extension ChatView {
             startedAt: activityStartedAt,
             note: restingNote,
             onAnswer: { showsPendings = true },
-            onRetry: { chat.resume(hub: model.hub) }
+            onRetry: { chat.resume(hub: model.hub) },
+            onOpenProgress: { showsProgress = true },
+            onOpenAgent: { showsAgent = true }
         )
     }
 
     /// The Session's permission preset: what the Agent may do on this Mac.
-    private var permissionBar: some View {
-        PermissionBar(
-            current: chat.currentPermission,
-            options: chat.permissionOptions,
-            isBusy: chat.isChangingPermission,
-            error: chat.permissionError
-        ) { option in
-            guard option.value != chat.currentPermission else { return }
-            if PermissionPresentation.needsConfirmation(option.value) {
-                pendingPermission = option
-            } else {
-                Task { await chat.setPermission(option.value) }
-            }
+    /// The chip now sits in the composer's `.cchip` row; this handler keeps the
+    /// same confirmation gate for full access and Auto review.
+    private func pickPermission(_ option: PermissionCatalogWire.Option) {
+        guard option.value != chat.currentPermission else { return }
+        if PermissionPresentation.needsConfirmation(option.value) {
+            pendingPermission = option
+        } else {
+            Task { await chat.setPermission(option.value) }
         }
     }
 
@@ -611,7 +668,10 @@ extension ChatView {
     }
 
     private var restingNote: String? {
-        switch chat.link {
+        if chat.isOpening {
+            return "正在读取最新消息，稍后可发送"
+        }
+        return switch chat.link {
         case .connecting:
             chat.isLoadingInitial ? "正在加载对话…" : "正在连接 Host…"
         case .live:
@@ -679,49 +739,26 @@ extension ChatView {
             .equatable()
             .opacity(item.pending ? 0.7 : 1)
         case .assistant:
-            AssistantRow(text: item.text, pending: item.pending)
+            AssistantRow(text: item.text, pending: item.pending, truncated: item.storedTruncated, cacheKey: item.id)
                 .equatable()
         case .tool:
             if let tool = item.tool {
-                ToolCard(tool: tool) { detail = item }
-                    .equatable()
+                HStack(alignment: .top, spacing: 10) {
+                    ChatTurnRail(icon: "cpu")
+                    ToolCard(tool: tool) { detail = item }
+                        .equatable()
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                }
             }
         case .context:
-            ContextRow(label: item.label ?? "上下文注入", text: item.text)
+            // Injected context no longer reaches the transcript; the fold drops
+            // it, so this branch stays only to keep the row kinds exhaustive.
+            EmptyView()
         case .notice:
             Text(item.text)
                 .font(.caption)
                 .foregroundStyle(TomatoToken.labelDimmed)
                 .frame(maxWidth: .infinity)
-        }
-    }
-
-    /// Older history: one page per request, anchored so the rows on screen do
-    /// not jump when the page lands above them.
-    private func earlierControl(_ proxy: ScrollViewProxy) -> some View {
-        VStack(spacing: 4) {
-            Button {
-                loadEarlier(proxy)
-            } label: {
-                HStack(spacing: 6) {
-                    if chat.isLoadingEarlier {
-                        ProgressView().controlSize(.small)
-                    }
-                    Text(chat.isLoadingEarlier ? "加载中…" : "加载更早的消息")
-                        .font(.footnote)
-                }
-                .frame(maxWidth: .infinity)
-                .padding(.vertical, 8)
-            }
-            .buttonStyle(TomatoPressableStyle())
-            .foregroundStyle(TomatoToken.labelCaption)
-            .accessibilityIdentifier("chat.loadEarlier")
-            if let error = chat.earlierError {
-                Text(error)
-                    .font(.caption2)
-                    .foregroundStyle(TomatoToken.stateErrorPrimary)
-                    .multilineTextAlignment(.center)
-            }
         }
     }
 
@@ -774,7 +811,9 @@ extension ChatView {
             ComposerView(
                 isFocused: $composerFocused,
                 isRunning: chat.isRunning,
-                canSend: model.hub != nil,
+                // A prompt sent before the newest history lands would be
+                // answered against a log this screen has not seen yet.
+                canSend: model.hub != nil && !chat.isOpening,
                 hub: model.hub,
                 onSend: { outgoing, images in
                     let receipt = staged?.receiptId
@@ -803,7 +842,14 @@ extension ChatView {
                 effortIsActive: effortIsActive,
                 isSwitchingModel: chat.isSwitchingModel,
                 onOpenModel: { picker = .model },
-                onOpenReasoning: { picker = .reasoning }
+                onOpenReasoning: { picker = .reasoning },
+                permissionCurrent: chat.currentPermission,
+                permissionOptions: chat.permissionOptions,
+                permissionBusy: chat.isChangingPermission,
+                permissionError: chat.permissionError,
+                onPickPermission: pickPermission,
+                collapse: { collapseComposer() },
+                lowerKeyboard: { composerFocused = false }
             )
             .sheet(item: $picker) { which in
                 pickerSheet(which)
@@ -884,7 +930,116 @@ extension ChatView {
 
     // MARK: - Scrolling
 
+    /// Record one laid-out height and coalesce the follow needed after a shrink.
+    ///
+    /// Never scroll directly from this preference callback: scrolling changes
+    /// the lazy stack's layout, which reports another height and can recursively
+    /// re-enter this callback thousands of times. The normal scroll queue breaks
+    /// that feedback loop and keeps the end anchored after the layout settles.
+    /// - Parameters:
+    ///   - height: the transcript's content height now.
+    ///   - proxy: the transcript's scroll proxy.
+    private func trackTranscriptHeight(_ height: CGFloat, proxy: ScrollViewProxy) {
+        RenderProbe.count("ChatView.trackHeight")
+        guard let update = transcriptHeightUpdate(
+            previousHeight: transcriptHeight,
+            nextHeight: height,
+            followsBottom: followsBottom
+        ) else { return }
+        transcriptHeight = update.height
+        updateContentAnchor()
+        if update.shouldFollowBottom {
+            scheduleScroll(proxy)
+        }
+    }
+
+    /// Start a page only after the reader has dragged toward older messages and
+    /// the laid-out transcript reaches 30 pt from the scrollport's top.
+    private func trackTranscriptOffset(_ offset: CGFloat, proxy: ScrollViewProxy) {
+        scrollMetrics.offset = offset
+        guard shouldLoadEarlier(
+            scrollOffset: offset,
+            readerInitiated: readerInitiatedHistoryScroll,
+            hasEarlier: chat.hasEarlier || chat.hiddenRowCount > 0,
+            isLoading: chat.isLoadingInitial || chat.isLoadingEarlier
+        ) else { return }
+        readerInitiatedHistoryScroll = false
+        Task { await autoLoadEarlier(proxy) }
+    }
+
+    /// Record viewport geometry without publishing every measurement.
+    ///
+    /// A dock that grows or shrinks moves this edge on every keystroke, so the
+    /// page is only re-anchored when it already had somewhere to scroll to: a
+    /// conversation that still fits the screen keeps its rows exactly where the
+    /// reader is reading them.
+    private func trackViewportHeight(_ height: CGFloat, proxy: ScrollViewProxy) {
+        RenderProbe.count("ChatView.trackViewportHeight")
+        guard height.isFinite, viewportHeight != height else { return }
+        let wasScrollable = transcriptOverflowsViewport(
+            contentHeight: transcriptHeight,
+            viewportHeight: viewportHeight
+        )
+        viewportHeight = height
+        guard wasScrollable else { return }
+        reanchorToBottom(proxy)
+    }
+
+    /// Point the transcript at the edge its content needs now.
+    ///
+    /// Called for the content's own height changes only; the dock's height
+    /// changes arrive through `trackViewportHeight` and must leave the anchor
+    /// alone. Publishing only a different value keeps a streaming answer, which
+    /// measures a new height several times a second, from invalidating the view
+    /// for nothing.
+    private func updateContentAnchor() {
+        guard viewportHeight > 0, transcriptHeight > 0 else { return }
+        let anchor = transcriptContentAnchor(contentHeight: transcriptHeight, viewportHeight: viewportHeight)
+        guard anchor != contentAnchor else { return }
+        contentAnchor = anchor
+    }
+
     #if DEBUG
+        /// Run every debug-only hook this screen offers.
+        /// - Parameter proxy: the transcript's scroll proxy.
+        @MainActor
+        private func runDebugHooks(_ proxy: ScrollViewProxy) async {
+            await scaleBenchIfAsked()
+            await autoscrollTranscriptIfAsked(proxy)
+            await pageBackIfAsked()
+            stageDebugSampleIfAsked()
+        }
+
+        /// Run the ten-thousand-message scale run once, then leave the screen
+        /// alone. Present only with `-TOMATO_SCALE_BENCH`.
+        @MainActor
+        private func scaleBenchIfAsked() async {
+            guard ProcessInfo.processInfo.arguments.contains("-TOMATO_SCALE_BENCH") else { return }
+            try? await Task.sleep(nanoseconds: 1_500_000_000)
+            await chat.runScaleBenchmark()
+        }
+
+        /// Page backwards a fixed number of times without XCUITest, so the log
+        /// records each earlier page's cost. Present only with
+        /// `-TOMATO_PAGE_BACK <n>`.
+        @MainActor
+        private func pageBackIfAsked() async {
+            let arguments = ProcessInfo.processInfo.arguments
+            guard let index = arguments.firstIndex(of: "-TOMATO_PAGE_BACK"),
+                  arguments.indices.contains(index + 1),
+                  let count = Int(arguments[index + 1]), count > 0
+            else { return }
+            try? await Task.sleep(nanoseconds: 2_500_000_000)
+            AppLog.mark("分页测量开始")
+            for step in 0 ..< count {
+                guard chat.hasEarlier else { break }
+                await chat.loadEarlier()
+                try? await Task.sleep(nanoseconds: 600_000_000)
+                AppLog.info(.ui, "分页测量 \(step + 1) / \(count)", detail: "\(chat.rows.count) 行")
+            }
+            AppLog.mark("分页测量结束")
+        }
+
         /// Step through a long transcript without XCUITest, so the frame log
         /// measures the Markdown rows themselves. Present only with
         /// `-TOMATO_AUTOSCROLL_CHAT`.
@@ -895,7 +1050,7 @@ extension ChatView {
 
             var ids: [String] = []
             for _ in 0 ..< 30 {
-                ids = chat.entries.map(\.id)
+                ids = chat.transcript.entries.map(\.id)
                 if ids.count > 10 {
                     break
                 }
@@ -959,68 +1114,270 @@ extension ChatView {
     ///
     /// The keyboard appearing or the dock growing changes the viewport after
     /// the scroll position was already clamped, and a lazy stack keeps drawing
-    /// nothing where the rows no longer reach. Waiting one runloop lets the new
-    /// height settle before the anchor is applied.
+    /// nothing where the rows no longer reach. The dock animates to its new
+    /// height, so the viewport keeps shrinking for the whole animation: one
+    /// attempt at a fixed delay lands mid-way, and the page then stops above the
+    /// newest line with the dock's band empty under it. Retry until the end of
+    /// the page is on screen again, then stop.
     /// - Parameter proxy: the transcript's scroll proxy.
     private func reanchorToBottom(_ proxy: ScrollViewProxy) {
         guard followsBottom else { return }
         Task { @MainActor in
-            try? await Task.sleep(nanoseconds: 120_000_000)
-            guard followsBottom, transcriptHeight > viewportHeight + 4 else { return }
-            proxy.scrollTo("bottom", anchor: .bottom)
+            for _ in 0 ..< 5 {
+                try? await Task.sleep(nanoseconds: 90_000_000)
+                // Every attempt reads the state the previous layout left behind:
+                // the animation may have taken the last line off screen again.
+                guard followsBottom, transcriptHeight > viewportHeight + 4, !bottomVisible else { return }
+                scrollTranscript(proxy, plan: followPlan(), force: false, animated: false)
+            }
         }
     }
 
-    /// Scroll once per burst: streaming text changes many times per second and
-    /// a `scrollTo` per chunk makes the thread stutter.
+    /// Where a followed transcript keeps the newest text right now.
     ///
-    /// After the burst goes quiet one more pass lands: the change that ends a
-    /// turn swaps the streaming text for the durable Markdown row, and the lazy
-    /// stack measures that row after the scroll already ran. Without the second
-    /// pass the finished answer sits below the viewport until a manual pull.
+    /// The end of the page, not a row's top edge: an answer that outgrows the
+    /// screen would otherwise be pinned above its last line and pulled back on
+    /// the next chunk, which is the shake a followed transcript showed on every
+    /// burst.
+    /// - Returns: the plan for the current stream and entry list.
+    private func followPlan() -> TranscriptScrollPlan {
+        transcriptScrollPlan(
+            streamingID: chat.streamingText.isEmpty ? nil : "streaming",
+            entries: chat.transcript.entries.map(\.id),
+            bottomID: transcriptBottomID
+        )
+    }
+
+    /// Keep a followed transcript on its newest line.
+    ///
+    /// The move is not animated. A streamed answer grows several times a second,
+    /// and an animated `scrollTo` on a page that is already being laid out
+    /// restarts from the offset the previous one had reached: the page drifts up
+    /// and snaps back frame after frame. Jumping to the end once per burst shows
+    /// the same latest text, without that fight. A move only when the page fits
+    /// the screen still asks for nothing.
+    ///
+    /// The task lives until the transcript stops changing rather than ending
+    /// after one quiet pass: a chunk that arrived while the task slept used to
+    /// be dropped, and the answer then left the page for good. It also ends as
+    /// soon as the reader takes the scroll.
+    /// - Parameter proxy: the transcript's scroll proxy.
     private func scheduleScroll(_ proxy: ScrollViewProxy) {
-        scrollWanted = true
+        RenderProbe.count("ChatView.scheduleScroll")
+        if !scrollWanted {
+            scrollWanted = true
+        }
         guard scrollTask == nil else { return }
         scrollTask = Task { @MainActor in
             while true {
                 while scrollWanted {
                     scrollWanted = false
-                    try? await Task.sleep(nanoseconds: 100_000_000)
-                    if followsBottom, transcriptHeight > viewportHeight + 4 {
-                        withAnimation(.easeOut(duration: 0.18)) {
-                            proxy.scrollTo("bottom", anchor: .bottom)
-                        }
-                    }
+                    try? await Task.sleep(nanoseconds: 60_000_000)
+                    guard followsBottom, transcriptHeight > viewportHeight + 4 else { continue }
+                    scrollTranscript(proxy, plan: followPlan(), force: false, animated: false)
                 }
-                try? await Task.sleep(nanoseconds: 350_000_000)
-                // A new burst during the wait belongs to the loop above.
-                if scrollWanted {
+                try? await Task.sleep(nanoseconds: 2_000_000_000)
+                // A new burst, a finished turn, or the reader's own scroll ends
+                // the wait so the next update follows immediately.
+                if scrollWanted || !followsBottom {
+                    if !followsBottom {
+                        scrollTask = nil
+                        return
+                    }
                     continue
                 }
-                if followsBottom, transcriptHeight > viewportHeight + 4 {
-                    proxy.scrollTo("bottom", anchor: .bottom)
-                }
-                break
+                scrollTask = nil
+                return
             }
-            scrollTask = nil
         }
     }
 
-    /// Load the next older page when the reader scrolls back to the top; the
-    /// opening layout alone does not fetch pages nobody asked for.
+    /// Put the keyboard away from the dock's own key.
+    ///
+    /// Dropping focus is enough: the field owns the focus binding, so it lets go
+    /// of the keyboard itself and the transcript's inset follows in the same
+    /// update instead of waiting out a second animation.
+    private func collapseComposer() {
+        composerFocused = false
+    }
+
+    /// Start following the conversation on screen: keep its newest pages, let
+    /// the screen's list teach it how old a reading can be, and paint a page
+    /// the list warmed before this screen opened.
+    private func openConversation() {
+        let id = chat.sessionId
+        AppLog.screen("对话 \(id.prefix(8))")
+        AppLog.info(
+            .ui,
+            "打开对话 \(id.prefix(8))",
+            detail: "\(chat.rows.count) 行 · \(chat.deliverables.count) 个交付物"
+        )
+        let warm = model.previews.page(for: id) ?? []
+        chat.onTranscriptRead = { events in
+            model.cacheTranscript(events, sessionId: id)
+        }
+        chat.model = model
+        chat.start(hub: model.hub)
+        chat.adoptPreview(warm)
+    }
+
+    /// Apply one scroll plan.
+    /// - Parameters:
+    ///   - proxy: the transcript's scroll proxy.
+    ///   - plan: the row to pin.
+    ///   - force: move even when the transcript fits the screen.
+    ///   - animated: animate the move; the per-burst follow never does.
+    private func scrollTranscript(
+        _ proxy: ScrollViewProxy,
+        plan: TranscriptScrollPlan,
+        force: Bool,
+        animated: Bool
+    ) {
+        RenderProbe.count("ChatView.scrollTranscript")
+        guard let anchor = plan.anchor else { return }
+        if animated || force {
+            withAnimation(.easeOut(duration: 0.18)) { proxy.scrollTo(anchor, anchor: .bottom) }
+        } else {
+            proxy.scrollTo(anchor, anchor: .bottom)
+        }
+    }
+
+    /// Open or close one turn's tool calls from a tap on their line.
+    ///
+    /// The fold is the transcript's state rather than each group's own, so the
+    /// height change and the scroll that keeps the newest text in view are one
+    /// transaction: the line opens and the page settles without a jump.
+    /// - Parameters:
+    ///   - anchor: the step the tap would show.
+    ///   - record: the position whose line was tapped.
+    private func reveal(_ anchor: ChatItem, record: TranscriptRecord) {
+        let entry = record.entry
+        guard case let .process(hole) = entry, !hole.steps.isEmpty else { return }
+        let records = chat.transcript.entries
+        guard let index = records.firstIndex(where: { $0.id == entry.id }) else { return }
+        let opens = !hole.open
+        if hole.running, !opens, chat.streamingText.isEmpty {
+            // A live turn whose work the reader folded by hand, with no answer
+            // written yet: the step itself is what they asked to see.
+            detail = anchor
+            return
+        }
+        followsBottom = true
+        withAnimation(.easeOut(duration: 0.18)) {
+            // The model remembers the choice: another publish regroups the
+            // window, and a fold kept only in the published array would snap
+            // back shut on the next frame.
+            chat.setFold(entry.id, open: opens)
+        }
+        // The proxy is held rather than captured by the scroll handlers, which
+        // run beside the render pass; the move needs a proxy of its own.
+        if let proxy = scrollProxy {
+            // Unanimated for the same reason the follow is: the list is being
+            // laid out at the new height while this runs.
+            let anchor = records.indices.contains(index + 1) ? records[index + 1].id : transcriptBottomID
+            scrollTranscript(proxy, plan: .follow(id: anchor), force: true, animated: false)
+        }
+    }
+
+    /// Load the next older page after the measured, reader-driven 30 pt trigger.
+    /// The opening layout alone does not fetch pages nobody asked for.
     private func autoLoadEarlier(_ proxy: ScrollViewProxy) async {
-        guard topVisible, topSeen, chat.hasEarlier, !chat.isLoadingEarlier else { return }
+        guard !chat.isLoadingInitial, !chat.rows.isEmpty,
+              chat.hasEarlier || chat.hiddenRowCount > 0,
+              !chat.isLoadingEarlier else { return }
+        let anchor = transcriptHistoryAnchorID(entries: chat.transcript.entries)
+        // Older rows this screen already holds cost nothing: draw them first,
+        // and only ask the Host once the held log is fully on screen.
+        if chat.hiddenRowCount > 0 {
+            chat.showOlderWindow()
+            restoreHistoryAnchor(anchor, proxy: proxy)
+            return
+        }
         loadEarlier(proxy)
     }
 
     private func loadEarlier(_ proxy: ScrollViewProxy) {
-        let anchor = chat.rows.first?.id
+        // LazyVStack identifies a message as `row-<id>` (and a folded process as
+        // `process-<id>`). Scrolling to a raw ChatItem id matched no rendered
+        // view, so a prepended page pushed the reader's viewport downward.
+        let anchor = transcriptHistoryAnchorID(entries: chat.transcript.entries)
         Task {
             await chat.loadEarlier()
-            if let anchor {
-                proxy.scrollTo(anchor, anchor: .top)
+            restoreHistoryAnchor(anchor, proxy: proxy)
+        }
+    }
+
+    /// Restore after the prepended records have completed a layout pass. No
+    /// animation: this is a viewport compensation, not a reader-requested jump.
+    private func restoreHistoryAnchor(_ anchor: String?, proxy: ScrollViewProxy) {
+        guard let anchor else { return }
+        Task { @MainActor in
+            await Task.yield()
+            proxy.scrollTo(anchor, anchor: .top)
+        }
+    }
+}
+
+/// The confirmation a permission escalation needs, drawn as a card.
+///
+/// Two actions with different weight: 取消 returns the reader to where they
+/// were, and the escalation is the one they asked for, filled and labelled with
+/// the preset it grants. Both buttons close it through the caller's closures;
+/// the caller's scrim cancels on a tap outside the card.
+private struct PermissionConfirmCard: View {
+    let title: String
+    let message: String
+    let confirmTitle: String
+    let confirm: () -> Void
+    let onCancel: () -> Void
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            VStack(alignment: .leading, spacing: 6) {
+                Text(title)
+                    .font(.headline)
+                    .foregroundStyle(TomatoInk.primary)
+                    .fixedSize(horizontal: false, vertical: true)
+                Text(message)
+                    .font(.footnote)
+                    .foregroundStyle(TomatoToken.labelCaption)
+                    .lineSpacing(2)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            .accessibilityElement(children: .combine)
+            HStack(spacing: 10) {
+                Button(action: onCancel) {
+                    Text("取消")
+                        .font(.subheadline.weight(.medium))
+                        .foregroundStyle(TomatoToken.labelPrimary)
+                        .frame(maxWidth: .infinity)
+                        .frame(height: 44)
+                        .background(TomatoSurface.variant, in: Capsule(style: .continuous))
+                }
+                .buttonStyle(TomatoPressableStyle())
+                .accessibilityIdentifier("permission.cancel")
+                Button(action: confirm) {
+                    Text(confirmTitle)
+                        .font(.subheadline.weight(.semibold))
+                        .foregroundStyle(.white)
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.85)
+                        .padding(.horizontal, 6)
+                        .frame(maxWidth: .infinity)
+                        .frame(height: 44)
+                        .background(TomatoToken.brandPrimary, in: Capsule(style: .continuous))
+                }
+                .buttonStyle(TomatoPressableStyle())
+                .accessibilityIdentifier("permission.confirm")
             }
         }
+        .padding(16)
+        .frame(width: 300)
+        .background(TomatoSurface.card)
+        .clipShape(RoundedRectangle(cornerRadius: TomatoCorner.card, style: .continuous))
+        .shadow(color: .black.opacity(0.12), radius: 24, y: 8)
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("permission.confirmCard")
     }
 }
 
@@ -1079,7 +1436,7 @@ private struct ToolDetailSheet: View {
                 .textSelection(.enabled)
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .padding(12)
-                .background(TomatoToken.bgLayer2)
+                .background(TomatoSurface.variant)
                 .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
         }
     }
@@ -1180,7 +1537,7 @@ private struct AgentIdentity: View {
                         .foregroundStyle(TomatoToken.labelCaption)
                         .padding(.horizontal, 10)
                         .padding(.vertical, 4)
-                        .background(TomatoToken.bgLayer2, in: Capsule())
+                        .background(TomatoSurface.variant, in: Capsule())
                         // The pill is caption-sized; the touch target is not.
                         .frame(minHeight: 44)
                         .contentShape(Rectangle())
@@ -1206,12 +1563,50 @@ func formatTokens(_ value: Int) -> String {
 
 // MARK: - Layout measurements
 
+/// One conversation's geometry box. It is intentionally not an ObservableObject:
+/// SwiftUI owns the box through @State, while only the derived overflow boolean
+/// is allowed to invalidate the view.
+@MainActor
+private final class TranscriptScrollMetrics {
+    var transcriptHeight: CGFloat = 0
+    var viewportHeight: CGFloat = 0
+    var offset: CGFloat = 0
+}
+
 /// Height of the transcript's content, reported by its own layout.
 private struct TranscriptHeightKey: PreferenceKey {
     static var defaultValue: CGFloat = 0
 
     static func reduce(value: inout CGFloat, nextValue: () -> CGFloat) {
         value = max(value, nextValue())
+    }
+}
+
+private extension View {
+    /// Use UIKit-backed scroll geometry where the OS provides it. The named
+    /// coordinate-space preference remains the iOS 17 fallback.
+    @ViewBuilder
+    func onSessionTranscriptOffset(_ action: @escaping (CGFloat) -> Void) -> some View {
+        if #available(iOS 18.0, *) {
+            onScrollGeometryChange(
+                for: CGFloat.self,
+                of: { geometry in
+                    geometry.contentOffset.y + geometry.contentInsets.top
+                },
+                action: { _, offset in action(offset) }
+            )
+        } else {
+            onPreferenceChange(TranscriptOffsetKey.self, perform: action)
+        }
+    }
+}
+
+/// Transcript distance from the top of its named scroll coordinate space.
+private struct TranscriptOffsetKey: PreferenceKey {
+    static var defaultValue: CGFloat = 0
+
+    static func reduce(value: inout CGFloat, nextValue: () -> CGFloat) {
+        value = nextValue()
     }
 }
 
@@ -1231,7 +1626,7 @@ private struct FadeOutToPage: View {
         Rectangle()
             .fill(
                 LinearGradient(
-                    colors: [TomatoToken.bgBase.opacity(0), TomatoToken.bgBase],
+                    colors: [TomatoSurface.page.opacity(0), TomatoSurface.page],
                     startPoint: .top,
                     endPoint: .bottom
                 )

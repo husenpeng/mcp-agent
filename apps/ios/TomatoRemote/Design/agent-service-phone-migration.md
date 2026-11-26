@@ -234,9 +234,22 @@ SSE 帧（沿用现有）：`connected`、`assistant/message`、`tool/call`、`t
 - 断线按 `afterSeq` 续播，最多重连两次；轮结束刷新会话列表。
 - 切换后端时：进服务端开新会话（本地旧transcript 不假装已上传），回本机重读本地历史。
 
+404 语义（2026-11-21）：
+
+- BFF 对未挂载的 `/api/agent-v2/*` 路由回 Next 的 HTML 404 页；上游对未匹配路径回裸 `{"detail":"Not Found"}`。两者都译成 `AgentServiceError.notDeployed`（「对话服务尚未部署到这个环境」），不再报「回应无法解析」。
+- 带信封的 404（如 `40401 SESSION_NOT_FOUND`）保持 `rejected(code, message)`：发轮前的 head 读遇到 40401 即丢弃失效会话钉并重建一次；打开历史行遇到 40401 则移除该行并刷新列表。
+- 部署前提：BFF 需要 `AGENT_SERVICE_API_BASE_URL`（`env/.dev.env` 已补 `http://14.103.39.34:8014`）；test 域名部署的构建须包含 agent-v2 路由族，否则登录后的每个调用都是 HTML 404。
+
+test 环境打通（2026-11-23，`feature/assistant-floating-ball` 分支已部署）：
+
+test.tomatoai.vip 现部署 `origin/feature/assistant-floating-ball`（fa0d3303）：全站挂载悬浮助手 AssistantDock，四份 env 补齐 `AGENT_SERVICE_API_BASE_URL`（test 走 `http://14.103.39.34:8014`）。`/api/agent-v2/*` 路由族已上线，契约与 `42e49910` 完全一致——手机端沿用 agent-v2 路径（`AgentServiceClient`），无需改协议：
+
+- 鉴权：手机飞书登录拿 BFF `session_id` cookie → BFF 登录墙回源 auth_service 校验 → 代理注入 `X-User-Id` + `X-Client-Id: web`（+ 可选 `X-Internal-Token`）→ agent_service（test 为 dev_headers 模式）信任网关头。手机不直连 agent_service，不持有内部令牌。
+- 曾短暂切到 agent-hub 协议（desktop-claw-spike 血统），floating-ball 部署后已回退；hub 客户端与测试存档在 `.derived-nf/hub-archive/`，不在构建内。
+- 404 语义、失效会话重建、续流、纯附件历史行等前述修复全部保留。
+
 未完成 / 依赖：
 
-- BFF：`/api/agent-v2/attachments`、`/approvals/*`、`client-skills`、`DELETE`、`/models` 五个路由（S3）。
-- 服务端：`DELETE`、`client-skills`、`modelRoute`、`web_search/fetch_url`（任务单 S1/S2）。
-- 手机端：历史分页（现在只取 50 条）、附件在历史里的图片展示、跨设备实时刷新（需轮询或推送）、
-  服务端会话 id 与本地会话 id 的归并（当前本地起始的会话在刷新后以服务端 id 另起一行）。
+- 手机端：历史分页 UI、跨设备附件原件预览、跨设备实时刷新（需轮询或推送）、
+  服务端会话 id 与本地会话 id 的归并（当前本地起始的会话在刷新后以服务端 id 另起一行）、卡片（card）填写 UI。
+- 生产前：agent_service 需从 dev_headers 切 gateway_headers/auth_service 并注册 client（prod env 已预置 gateway_headers + CLIENT_REGISTRY_ENFORCED=true）。

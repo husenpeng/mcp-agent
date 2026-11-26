@@ -103,7 +103,7 @@ struct DesktopStatusView: View {
                                 .autocorrectionDisabled()
                                 .font(.footnote.monospaced())
                                 .padding(8)
-                                .background(TomatoToken.bgLayer2)
+                                .background(TomatoSurface.variant)
                                 .clipShape(RoundedRectangle(cornerRadius: TomatoRadius.sm, style: .continuous))
                             if let tokenError {
                                 Text(tokenError)
@@ -127,7 +127,7 @@ struct DesktopStatusView: View {
             .padding(.horizontal, 20)
             .padding(.bottom, 28)
         }
-        .background(TomatoToken.bgBase)
+        .background(TomatoSurface.page)
         .tomatoPageTitle("桌面", caption: "Watchdog 独立于 Desktop 运行，所以 Host 挂死时这里仍能重启它。")
         .navigationBarTitleDisplayMode(.large)
         .tomatoScrollEdge()

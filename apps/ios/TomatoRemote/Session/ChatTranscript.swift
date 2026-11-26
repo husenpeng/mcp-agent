@@ -7,6 +7,7 @@
 //
 
 import Foundation
+import SwiftUI
 
 // MARK: - Rendered model
 
@@ -37,9 +38,153 @@ struct ChatItem: Identifiable, Equatable {
     /// Short label for a context row, taken from the producer that injected it.
     var label: String?
     var tool: ToolDetail?
+    /// The stored text was bounded because the wire answer was a multi-megabyte
+    /// dump; the head is kept and the rest is not resident in memory.
+    var storedTruncated = false
     /// Prompt identity this phone chose; set only on a local echo, so the row
     /// steps aside once the durable message carrying the same `rpcId` arrives.
     var requestId: String?
+}
+
+/// The transcript as records grouped once.
+///
+/// Each record is one drawn position, and its identity is the position's. A
+/// publish carries over every record whose entry is unchanged — the same value,
+/// not an equal copy — so the transcript hands those positions back to SwiftUI
+/// as unchanged and only the record a new event rewrote is evaluated again.
+struct TranscriptRecords: Equatable {
+    /// The records, in display order.
+    var entries: [TranscriptRecord] = []
+
+    /// Every record of a publish that starts over.
+    static let empty = TranscriptRecords()
+
+    /// Records built from a freshly grouped window.
+    /// - Parameter entries: the entries the grouping produced.
+    /// - Returns: one record per entry.
+    static func grouped(_ entries: [TranscriptEntry]) -> TranscriptRecords {
+        TranscriptRecords(entries: entries.map { TranscriptRecord(entry: $0) })
+    }
+
+    /// The records with duplicate identities collapsed, keeping the newest.
+    ///
+    /// A prefix carried from the previous grouping and a freshly grouped tail
+    /// can name the same position twice when the window's row composition
+    /// shifts; two children sharing one `LazyVStack` identity is undefined
+    /// behaviour and forces SwiftUI to re-lay the stack, so the publish path
+    /// guarantees unique identities.
+    /// - Returns: records with one entry per identity, newest wins.
+    func deduped() -> TranscriptRecords {
+        var seen = Set<String>()
+        var keep = [TranscriptRecord]()
+        keep.reserveCapacity(entries.count)
+        for record in entries.reversed() {
+            if seen.insert(record.id).inserted {
+                keep.append(record)
+            }
+        }
+        return TranscriptRecords(entries: keep.reversed())
+    }
+
+    /// Records after a change, keeping the record every unchanged position drew.
+    /// - Parameter next: the entries after the change.
+    /// - Returns: the records to draw.
+    func carried(over next: [TranscriptEntry]) -> TranscriptRecords {
+        guard !entries.isEmpty else { return .grouped(next) }
+        var before: [String: TranscriptRecord] = [:]
+        before.reserveCapacity(entries.count)
+        for record in entries {
+            before[record.id] = record
+        }
+        return TranscriptRecords(entries: next.map { entry in
+            if let kept = before[entry.id], kept.entry.sameContent(as: entry) {
+                return kept
+            }
+            return TranscriptRecord(entry: entry)
+        })
+    }
+}
+
+/// One identity a drawn transcript position keeps across publishes.
+struct TranscriptRecord: Identifiable, Equatable {
+    let entry: TranscriptEntry
+
+    var id: String {
+        entry.id
+    }
+
+    static func == (lhs: TranscriptRecord, rhs: TranscriptRecord) -> Bool {
+        lhs.entry.sameContent(as: rhs.entry)
+    }
+}
+
+extension ChatItem {
+    /// Cheap content identity for the publish hot path.
+    ///
+    /// A row's text and images are fixed when it is created; only its tool
+    /// detail settles afterwards, and settlement always moves `status` and
+    /// `finishedAt`. Comparing identity plus those two fields therefore decides
+    /// "unchanged" in O(1). Any touch of the text/result strings — even
+    /// `String.count` or `==` on a foreign (JSON-decoded) string — walks
+    /// megabytes and blocked the main thread for seconds on large dumps.
+    /// - Parameter other: the row to compare against.
+    /// - Returns: true when the row would draw unchanged.
+    func sameContent(as other: ChatItem) -> Bool {
+        id == other.id
+            && pending == other.pending
+            && tool?.status == other.tool?.status
+            && tool?.finishedAt == other.tool?.finishedAt
+    }
+}
+
+extension ProcessHole {
+    /// Cheap content identity: the fold state plus each owned row's identity.
+    /// - Parameter other: the hole to compare against.
+    /// - Returns: true when the group would draw unchanged.
+    func sameContent(as other: ProcessHole) -> Bool {
+        guard running == other.running, open == other.open,
+              notes.count == other.notes.count, steps.count == other.steps.count
+        else { return false }
+        for (a, b) in zip(notes, other.notes) where !a.sameContent(as: b) {
+            return false
+        }
+        for (a, b) in zip(steps, other.steps) where !a.sameContent(as: b) {
+            return false
+        }
+        return true
+    }
+}
+
+extension TranscriptEntry {
+    /// Cheap content identity used to carry unchanged positions across publishes.
+    /// - Parameter other: the entry to compare against.
+    /// - Returns: true when the position would draw unchanged.
+    func sameContent(as other: TranscriptEntry) -> Bool {
+        switch (self, other) {
+        case let (.single(a), .single(b)): a.sameContent(as: b)
+        case let (.process(a), .process(b)): a.sameContent(as: b)
+        default: false
+        }
+    }
+}
+
+/// One transcript row behind a cheap content identity.
+///
+/// Wrapping the row build lets SwiftUI skip an unchanged row entirely — its
+/// body, and the deep text equality of the inner markdown/tool views, never run
+/// on a publish that did not touch it.
+struct TranscriptItemRow: View, Equatable {
+    let item: ChatItem
+    let build: (ChatItem) -> AnyView
+
+    static func == (lhs: TranscriptItemRow, rhs: TranscriptItemRow) -> Bool {
+        lhs.item.sameContent(as: rhs.item)
+    }
+
+    var body: some View {
+        let _ = RenderProbe.count("TranscriptItemRow.body")
+        build(item)
+    }
 }
 
 /// One photo inside one of the person's messages.
@@ -175,6 +320,20 @@ struct TokenTotals: Equatable {
 
     var isEmpty: Bool {
         input == 0 && output == 0 && cacheRead == 0 && cacheWrite == 0
+    }
+
+    /// This total plus another, field by field. Paging folds one older page on
+    /// its own and adds the result to what the screen already showed.
+    /// - Parameter other: the totals to add.
+    /// - Returns: the combined totals.
+    func adding(_ other: TokenTotals) -> TokenTotals {
+        var sum = self
+        sum.input += other.input
+        sum.output += other.output
+        sum.cacheRead += other.cacheRead
+        sum.cacheWrite += other.cacheWrite
+        sum.toolCalls += other.toolCalls
+        return sum
     }
 
     mutating func add(usage: JSONValue?) {

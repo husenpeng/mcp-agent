@@ -37,7 +37,7 @@ struct InteractionSheet: View {
                 .padding(.horizontal, 20)
                 .padding(.bottom, 24)
             }
-            .background(TomatoToken.bgBase)
+            .background(TomatoSurface.page)
             // A typed custom answer puts the keyboard over the cards below;
             // dragging the sheet down would discard the draft instead of the
             // keyboard, so the scroll itself dismisses.

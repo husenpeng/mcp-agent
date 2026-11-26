@@ -20,10 +20,13 @@ final class PhoneCapabilityTests: XCTestCase {
         ]
         app.launch()
 
-        let market = app.buttons["phone.segment.1"]
-        XCTAssertTrue(market.waitForExistence(timeout: 20), "the market segment is missing")
-        market.tap()
+        // The entry page carries the catalogue inline; the old segment control
+        // is gone, so scroll the section into reach.
         let skillTab = app.buttons["market.kind.skill"]
+        for _ in 0 ..< 4 where !skillTab.exists {
+            app.swipeUp()
+        }
+        XCTAssertTrue(skillTab.waitForExistence(timeout: 20), "the skill market tab is missing")
         XCTAssertTrue(skillTab.waitForExistence(timeout: 10), "the skill market tab is missing")
         skillTab.tap()
 

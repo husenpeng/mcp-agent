@@ -38,11 +38,14 @@ struct PermissionChip: View {
                 }
             }
         } label: {
-            HStack(spacing: 5) {
+            // Demo `.cchip`: wash fill with the wash-line outline, a brand
+            // glyph, the name in deep red; elevated presets keep their warning
+            // tint so full access / Auto review still read as a change.
+            HStack(spacing: 6) {
                 Image(systemName: PermissionPresentation.icon(current))
-                    .font(.caption2.weight(.semibold))
+                    .font(.system(size: 12, weight: .medium))
                 Text(PermissionPresentation.label(current: current, options: options))
-                    .font(.caption.weight(.medium))
+                    .font(.system(size: 12, weight: .semibold))
                     .lineLimit(1)
                 if isBusy {
                     ProgressView()
@@ -50,19 +53,33 @@ struct PermissionChip: View {
                 } else {
                     Image(systemName: "chevron.down")
                         .font(.system(size: 8, weight: .semibold))
+                        .foregroundStyle(TomatoInk.tertiary)
                 }
             }
-            .foregroundStyle(PermissionPresentation.tint(current))
-            .padding(.horizontal, 9)
-            .padding(.vertical, 5)
-            .background(PermissionPresentation.background(current), in: Capsule())
-            .overlay(Capsule().strokeBorder(PermissionPresentation.border(current), lineWidth: 0.5))
+            .foregroundStyle(isElevated ? PermissionPresentation.tint(current) : TomatoBrand.deep)
+            .padding(.horizontal, 12)
+            .frame(minHeight: 34)
+            .background(
+                isElevated ? AnyShapeStyle(PermissionPresentation.background(current)) : AnyShapeStyle(TomatoGradient.softWash),
+                in: Capsule()
+            )
+            .overlay(
+                Capsule().strokeBorder(
+                    isElevated ? PermissionPresentation.border(current) : TomatoLine.brandSoft,
+                    lineWidth: 1
+                )
+            )
             .contentShape(Capsule())
         }
         .buttonStyle(.plain)
         .accessibilityIdentifier("chat.permission")
         .accessibilityLabel("工作范围")
         .accessibilityValue(PermissionPresentation.label(current: current, options: options))
+    }
+
+    /// Whether the preset leaves the confined sandbox and keeps its warning tint.
+    private var isElevated: Bool {
+        PermissionPresentation.needsConfirmation(current)
     }
 }
 
@@ -116,7 +133,7 @@ enum PermissionPresentation {
     static func background(_ value: String) -> Color {
         switch value {
         case "danger-full-access", "auto": TomatoToken.stateWarnPrimary.opacity(0.10)
-        default: TomatoToken.bgLayer2
+        default: TomatoSurface.variant
         }
     }
 

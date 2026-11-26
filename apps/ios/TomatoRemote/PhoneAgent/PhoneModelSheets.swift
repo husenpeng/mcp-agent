@@ -53,16 +53,9 @@ struct PhoneServiceModelSheet: View {
                         ProgressView()
                             .frame(maxWidth: .infinity)
                     }
-                    TomatoCard(padding: 0) {
-                        VStack(spacing: 0) {
-                            ForEach(Array(catalog.models.enumerated()), id: \.element.id) { index, model in
-                                row(model)
-                                if index < catalog.models.count - 1 {
-                                    Divider()
-                                        .overlay(TomatoToken.borderL1)
-                                        .padding(.leading, 14)
-                                }
-                            }
+                    VStack(spacing: 8) {
+                        ForEach(Array(catalog.models.enumerated()), id: \.element.id) { _, model in
+                            row(model)
                         }
                     }
                     Text("推理档位")
@@ -107,15 +100,10 @@ struct PhoneServiceModelSheet: View {
                     .foregroundStyle(AgentTheme.inkSecondary)
                     .fixedSize(horizontal: false, vertical: true)
             } else {
-                TomatoCard(padding: 0) {
-                    VStack(spacing: 0) {
-                        thinkingRow(title: "服务端默认", detail: routeDefaultDetail(model), level: nil)
-                        ForEach(levels, id: \.self) { level in
-                            Divider()
-                                .overlay(TomatoToken.borderL1)
-                                .padding(.leading, 14)
-                            thinkingRow(title: title(for: level), level: level)
-                        }
+                VStack(spacing: 8) {
+                    thinkingRow(title: "服务端默认", detail: routeDefaultDetail(model), level: nil)
+                    ForEach(levels, id: \.self) { level in
+                        thinkingRow(title: title(for: level), level: level)
                     }
                 }
             }
@@ -173,71 +161,43 @@ struct PhoneServiceModelSheet: View {
     ///   - level: stored value, nil for the route default.
     private func thinkingRow(title: String, detail: String? = nil, level: String?) -> some View {
         let selected = pickedLevel == level
-        return Button {
+        return CloudOptionRow(title: title, detail: detail, selected: selected) {
             pickedLevel = level
             agent.selectServiceThinkingLevel(level)
-        } label: {
-            HStack {
-                VStack(alignment: .leading, spacing: 3) {
-                    Text(title)
-                        .font(.subheadline.weight(.medium))
-                        .foregroundStyle(selected ? AgentTheme.accent : AgentTheme.ink)
-                    if let detail {
-                        Text(detail)
-                            .font(.caption)
-                            .foregroundStyle(AgentTheme.inkSecondary)
-                    }
-                }
-                Spacer(minLength: 8)
-                Image(systemName: selected ? "checkmark.circle.fill" : "circle")
-                    .foregroundStyle(selected ? AgentTheme.accent : AgentTheme.inkSecondary)
-            }
-            .padding(.horizontal, 14)
-            .padding(.vertical, 12)
-            .contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
         .accessibilityIdentifier("phone.service.thinking.\(level ?? "default")")
     }
 
-    /// Vendor plus the thinking depth the route carries.
+    /// Wire protocol plus the thinking depth the route carries.
+    ///
+    /// `provider` is the wire protocol (openai / anthropic), not the model
+    /// vendor: the relay serves every model over both wires and the service
+    /// picks anthropic for dual-protocol models. Labeling it as such keeps
+    /// "anthropic" from reading as "every model is Claude".
     /// - Parameter model: route the service offers.
     /// - Returns: one supporting line.
     private func subtitle(for model: AgentServiceModel) -> String {
-        let vendor = model.provider ?? model.name
-        guard let level = model.thinkingLevel, !level.isEmpty else { return vendor }
-        return "\(vendor) · 默认推理 \(level)"
+        let wire: String = switch model.provider {
+        case "anthropic": "Anthropic 协议"
+        case "openai": "OpenAI 协议"
+        default: model.provider ?? model.name
+        }
+        guard let level = model.thinkingLevel, !level.isEmpty else { return wire }
+        return "\(wire) · 默认推理 \(level)"
     }
 
     /// One route row; the stored choice carries a check.
     /// - Parameter model: route the service offers.
     private func row(_ model: AgentServiceModel) -> some View {
         let selected = AgentBackendStore.serviceModelRoute == model.name
-        return Button {
+        return CloudOptionRow(
+            title: model.model ?? model.name,
+            detail: subtitle(for: model),
+            selected: selected
+        ) {
             agent.selectServiceModel(model)
             dismiss()
-        } label: {
-            HStack(spacing: 12) {
-                VStack(alignment: .leading, spacing: 3) {
-                    Text(model.model ?? model.name)
-                        .font(.subheadline.weight(.medium))
-                        .foregroundStyle(selected ? AgentTheme.accent : AgentTheme.ink)
-                        .lineLimit(2)
-                        .multilineTextAlignment(.leading)
-                    Text(subtitle(for: model))
-                        .font(.caption)
-                        .foregroundStyle(AgentTheme.inkSecondary)
-                }
-                Spacer(minLength: 8)
-                Image(systemName: selected ? "checkmark.circle.fill" : "circle")
-                    .font(.body)
-                    .foregroundStyle(selected ? AgentTheme.accent : AgentTheme.inkSecondary)
-            }
-            .padding(.horizontal, 14)
-            .padding(.vertical, 12)
-            .contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
         .accessibilityIdentifier("phone.service.model.\(model.name)")
     }
 }
@@ -261,16 +221,9 @@ struct PhoneModelSheet: View {
             ScrollView {
                 VStack(alignment: .leading, spacing: 18) {
                     InfoRow(label: "当前模型", value: config.model)
-                    TomatoCard(padding: 0) {
-                        VStack(spacing: 0) {
-                            ForEach(Array(CacheableModels.all.enumerated()), id: \.element.id) { index, entry in
-                                row(entry)
-                                if index < CacheableModels.all.count - 1 {
-                                    Divider()
-                                        .overlay(TomatoToken.borderL1)
-                                        .padding(.leading, 14)
-                                }
-                            }
+                    VStack(spacing: 8) {
+                        ForEach(Array(CacheableModels.all.enumerated()), id: \.element.id) { _, entry in
+                            row(entry)
                         }
                     }
                     Text("影像输入需要模型支持图片；不支持时请去掉照片再发送。")
@@ -283,7 +236,7 @@ struct PhoneModelSheet: View {
                 .padding(.top, 4)
             }
         }
-        .background(TomatoToken.bgBase)
+        .background(TomatoSurface.page)
         .accessibilityIdentifier("phone.model.sheet")
     }
 
@@ -291,30 +244,9 @@ struct PhoneModelSheet: View {
     /// - Parameter entry: measured cacheable model.
     private func row(_ entry: CacheableModel) -> some View {
         let selected = entry.id == config.model
-        return Button {
+        return CloudOptionRow(title: entry.id, detail: entry.vendor, selected: selected) {
             choose(entry)
-        } label: {
-            HStack(spacing: 12) {
-                VStack(alignment: .leading, spacing: 3) {
-                    Text(entry.id)
-                        .font(.subheadline.weight(.medium))
-                        .foregroundStyle(selected ? TomatoToken.brandPrimary : TomatoToken.labelPrimary)
-                        .lineLimit(2)
-                        .multilineTextAlignment(.leading)
-                    Text(entry.vendor)
-                        .font(.caption)
-                        .foregroundStyle(TomatoToken.labelCaption)
-                }
-                Spacer(minLength: 8)
-                Image(systemName: selected ? "checkmark.circle.fill" : "circle")
-                    .font(.body)
-                    .foregroundStyle(selected ? TomatoToken.brandPrimary : TomatoToken.labelDimmed)
-            }
-            .padding(.horizontal, 14)
-            .padding(.vertical, 12)
-            .contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
         .accessibilityIdentifier("phone.model.\(entry.id)")
     }
 
@@ -349,15 +281,10 @@ struct PhoneReasoningSheet: View {
             ScrollView {
                 VStack(alignment: .leading, spacing: 18) {
                     InfoRow(label: "当前模型", value: config.model)
-                    TomatoCard(padding: 0) {
-                        VStack(spacing: 0) {
-                            row(effort: nil, name: "自动", detail: "由模型自己决定是否推理、推理多深。")
-                            ForEach(AgentReasoningLevel.allCases) { level in
-                                Divider()
-                                    .overlay(TomatoToken.borderL1)
-                                    .padding(.leading, 14)
-                                row(effort: level.rawValue, name: level.title, detail: level.detail)
-                            }
+                    VStack(spacing: 8) {
+                        row(effort: nil, name: "自动", detail: "由模型自己决定是否推理、推理多深。")
+                        ForEach(AgentReasoningLevel.allCases) { level in
+                            row(effort: level.rawValue, name: level.title, detail: level.detail)
                         }
                     }
                     Text("等级只作用于这段对话之后的消息；已经完成的消息不会重新计算。")
@@ -370,7 +297,7 @@ struct PhoneReasoningSheet: View {
                 .padding(.top, 4)
             }
         }
-        .background(TomatoToken.bgBase)
+        .background(TomatoSurface.page)
         .accessibilityIdentifier("phone.reasoning.sheet")
     }
 
@@ -381,7 +308,7 @@ struct PhoneReasoningSheet: View {
     ///   - detail: what the level spends.
     private func row(effort: String?, name: String, detail: String) -> some View {
         let selected = config.reasoningEffort == effort
-        return Button {
+        return CloudOptionRow(title: name, detail: detail, selected: selected) {
             // Start from the stored configuration so a model or depth chosen
             // elsewhere is kept instead of being overwritten by this snapshot.
             var saved = AgentConfigStore.load()
@@ -389,27 +316,7 @@ struct PhoneReasoningSheet: View {
             AgentConfigStore.save(saved)
             config = saved
             dismiss()
-        } label: {
-            HStack(alignment: .center, spacing: 12) {
-                VStack(alignment: .leading, spacing: 3) {
-                    Text(name)
-                        .font(.subheadline.weight(.medium))
-                        .foregroundStyle(selected ? TomatoToken.brandPrimary : TomatoToken.labelPrimary)
-                    Text(detail)
-                        .font(.caption)
-                        .foregroundStyle(TomatoToken.labelCaption)
-                        .multilineTextAlignment(.leading)
-                }
-                Spacer(minLength: 8)
-                Image(systemName: selected ? "checkmark.circle.fill" : "circle")
-                    .font(.body)
-                    .foregroundStyle(selected ? TomatoToken.brandPrimary : TomatoToken.labelDimmed)
-            }
-            .padding(.horizontal, 14)
-            .padding(.vertical, 12)
-            .contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
         .accessibilityIdentifier("phone.reasoning.\(effort ?? "auto")")
     }
 }

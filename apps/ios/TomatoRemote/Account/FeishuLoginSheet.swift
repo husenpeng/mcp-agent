@@ -49,7 +49,7 @@ struct FeishuLoginSheet: View {
                 }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
-            .background(TomatoToken.bgBase)
+            .background(TomatoSurface.page)
             .navigationTitle("飞书登录")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
@@ -169,7 +169,7 @@ struct FeishuLoginSheet: View {
                     ProgressView()
                         .controlSize(.small)
                         .padding(8)
-                        .background(TomatoToken.bgLayer2, in: Capsule())
+                        .background(TomatoSurface.variant, in: Capsule())
                         .padding(.top, 8)
                 }
             }
@@ -178,7 +178,7 @@ struct FeishuLoginSheet: View {
                 .foregroundStyle(TomatoToken.labelDimmed)
                 .padding(.vertical, 10)
                 .frame(maxWidth: .infinity)
-                .background(TomatoToken.bgBase)
+                .background(TomatoSurface.page)
         }
     }
 

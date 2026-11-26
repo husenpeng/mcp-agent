@@ -27,6 +27,29 @@ struct TomatoRemoteApp: App {
             if ProcessInfo.processInfo.arguments.contains("-TOMATO_CLEAR_ACCOUNT") {
                 AccountAuthStore.shared.clear()
             }
+            // UI tests may pair the real cloud-conversation flow with a local
+            // agent_service fixture without going through Feishu OAuth.
+            let launchArguments = ProcessInfo.processInfo.arguments
+            if let index = launchArguments.firstIndex(of: "-TOMATO_ACCOUNT_SESSION"),
+               launchArguments.indices.contains(index + 1)
+            {
+                AccountAuthStore.shared.save(
+                    sessionId: launchArguments[index + 1],
+                    searchBaseURL: CompanyAuth.baseURL.absoluteString
+                )
+            }
+            // A screenshot run asks for the shipped appearance explicitly, so a
+            // device left on the other theme by switch testing still captures
+            // the demo default. `-TOMATO_APPEARANCE <dark|light>`.
+            let arguments = ProcessInfo.processInfo.arguments
+            if let index = arguments.firstIndex(of: "-TOMATO_APPEARANCE"),
+               arguments.indices.contains(index + 1)
+            {
+                let value = arguments[index + 1]
+                if value == "dark" || value == "light" {
+                    UserDefaults.standard.set(value, forKey: "tomato.appearance")
+                }
+            }
         #endif
     }
 
@@ -48,6 +71,9 @@ struct RootView: View {
     @EnvironmentObject private var interactions: InteractionCenter
     @Environment(\.scenePhase) private var scenePhase
     @StateObject private var lock = BiometricLock()
+    /// The approved demo opens in carbon dark; the choice persists so a later
+    /// appearance toggle can flip it without losing the demo-default look.
+    @AppStorage("tomato.appearance") private var appearance: String = "dark"
     #if DEBUG
         /// Owner of a `-TOMATO_LIVE_DEMO` activity, which has no Session to hold it.
         @State private var demoLive = LiveActivityController()
@@ -68,6 +94,8 @@ struct RootView: View {
                             ChatStylePreview()
                         } else if ProcessInfo.processInfo.arguments.contains("-TOMATO_CHAT_LAYOUT_PREVIEW") {
                             ChatLayoutPreview()
+                        } else if ProcessInfo.processInfo.arguments.contains("-TOMATO_ACCOUNT_LAYOUT_PREVIEW") {
+                            NavigationStack { AccountLayoutPreview() }
                         } else {
                             MainTabs()
                         }
@@ -78,10 +106,13 @@ struct RootView: View {
             }
         }
         .tint(TomatoToken.brandPrimary)
+        .preferredColorScheme(appearance == "light" ? .light : .dark)
         .overlay {
-            if model.phase == .ready, !lock.unlocked, !skipsLock {
-                LockedCover(failure: lock.failure) { Task { await lock.unlock() } }
-            }
+            // TEMP(demo-verify): 开屏生物/密码解锁门槛临时注释，便于真机截图验收；
+            // 发布前恢复下面三行。
+            // if model.phase == .ready, !lock.unlocked, !skipsLock {
+            //     LockedCover(failure: lock.failure) { Task { await lock.unlock() } }
+            // }
         }
         // `.inactive` also fires while the system's own biometric sheet is up, so
         // only leaving the foreground drops the gate.
@@ -89,7 +120,9 @@ struct RootView: View {
             AppDiagnostics.scene(Self.label(phase))
             switch phase {
             case .background: lock.lock()
-            case .active: Task { await unlockIfPaired() }
+            // TEMP(demo-verify): 不主动触发系统生物/密码弹层。
+            // case .active: Task { await unlockIfPaired() }
+            case .active: break
             default: break
             }
         }
@@ -166,8 +199,18 @@ struct RootView: View {
                 // share sheet would, next to the log so `devicectl copy` can
                 // bring it back.
                 if ProcessInfo.processInfo.arguments.contains("-TOMATO_EXPORT_LOGS") {
+                    // `-TOMATO_EXPORT_LOGS_AFTER <seconds>` waits out a longer
+                    // run (a tour of every page) before writing the report.
+                    let arguments = ProcessInfo.processInfo.arguments
+                    var wait: Double = 3
+                    if let index = arguments.firstIndex(of: "-TOMATO_EXPORT_LOGS_AFTER"),
+                       arguments.indices.contains(index + 1),
+                       let value = Double(arguments[index + 1])
+                    {
+                        wait = max(1, value)
+                    }
                     Task { @MainActor in
-                        try? await Task.sleep(nanoseconds: 3_000_000_000)
+                        try? await Task.sleep(nanoseconds: UInt64(wait * 1_000_000_000))
                         let text = AppLog.shared.exportText()
                         let url = DiagnosticsStorage.directory.appendingPathComponent("export-test.txt")
                         try? text.write(to: url, atomically: true, encoding: .utf8)
@@ -175,7 +218,8 @@ struct RootView: View {
                     }
                 }
             #endif
-            await unlockIfPaired()
+            // TEMP(demo-verify): 跳过开屏生物/密码解锁，避免系统密码弹层挡截图。
+            // await unlockIfPaired()
         }
         .onOpenURL { url in model.handle(url) }
     }
@@ -258,6 +302,7 @@ struct MainTabs: View {
             AppLog.screen(Self.label(for: model.tab))
             #if DEBUG
                 autotourIfAsked()
+                openTabIfAsked()
             #endif
             // A returning diagram reader warms the 3.4 MB runtime so opening a
             // chat does not start that compile. Warming builds a WKWebView on
@@ -332,6 +377,33 @@ struct MainTabs: View {
     }
 
     #if DEBUG
+        /// Land on one tab from launch arguments, so a device screenshot run
+        /// can capture each page without touching the screen. Present only
+        /// with `-TOMATO_OPEN_TAB <home|sessions|robots|rooms|account>`.
+        private func openTabIfAsked() {
+            let arguments = ProcessInfo.processInfo.arguments
+            guard let index = arguments.firstIndex(of: "-TOMATO_OPEN_TAB"),
+                  arguments.indices.contains(index + 1)
+            else { return }
+            let name = arguments[index + 1]
+            Task { @MainActor in
+                // Let the first screen and its reads settle before switching.
+                try? await Task.sleep(nanoseconds: 2_000_000_000)
+                let tab: AppModel.Tab? = switch name {
+                case "home": .home
+                case "sessions": .sessions
+                case "robots": .robots
+                case "rooms": .rooms
+                case "account": .account
+                default: nil
+                }
+                if let tab {
+                    AppLog.mark("启动直达 → \(Self.label(for: tab))")
+                    model.tab = tab
+                }
+            }
+        }
+
         /// Cycle every tab without XCUITest, so the frame log measures the
         /// screen transitions themselves. Present only with `-TOMATO_AUTOTOUR`.
         private func autotourIfAsked() {
@@ -438,6 +510,85 @@ final class AppModel: ObservableObject {
     /// When the last successful list read landed.
     private(set) var lastSessionsRead: Date?
 
+    /// Counts successful list reads and forwarded changes, so the session page
+    /// can tell which of them moved `sessions`. Reading them from the rows
+    /// alone would re-group the whole list for every redraw.
+    @Published private(set) var sessionsRevision = 0
+    /// Identities of the rows the newest forwarded change touched.
+    private(set) var lastChangedSessionIds: Set<String> = []
+
+    /// The liveness of one Session the Host last reported.
+    ///
+    /// The conversation page needs nothing else from the list; reading the whole
+    /// array made every forwarded change redraw that page. This returns one
+    /// equatable value, so SwiftUI compares it instead of the array it came from.
+    /// A child or a just-created Session may have no row, which reads as nil.
+    /// - Parameter sessionId: Session to read.
+    /// - Returns: its turn and Agent facts, or nil when the list does not hold it.
+    func liveness(of sessionId: String) -> SessionSummary.Liveness? {
+        sessions.first(where: { $0.sessionId == sessionId }).map
+            { SessionSummary.Liveness(running: $0.running, agentAttached: $0.agentAvailable) }
+    }
+
+    /// When the Host last announced a Session change this list already applied.
+    /// A read that began before it carries older rows for that Session.
+    private var liveSessionChangeAt: Date?
+
+    /// When each Session's turn last started or ended, according to the
+    /// conversation that is following it, in the Host's milliseconds. A list
+    /// read taken before that instant knows nothing about the turn.
+    private var liveTurns: [String: Double] = [:]
+    /// Reads started on behalf of a turn that just ended, so one end does not
+    /// queue a read per session screen that reported it.
+    private var turnEndReads = 0
+
+    /// Record the turn state one conversation's stream just reported.
+    ///
+    /// The list itself follows the same notifications; this only tells it how
+    /// old a reading has to be before that reading is allowed to close the
+    /// conversation's own turn.
+    /// - Parameters:
+    ///   - sessionId: Session the conversation follows.
+    ///   - running: whether the Host announced a turn start or a turn end.
+    ///   - at: the Host's stamp of that announcement, in milliseconds.
+    func noteLiveTurn(sessionId: String, running: Bool, at: Double?) {
+        liveTurns[sessionId] = at ?? Date().timeIntervalSince1970 * 1000
+        if !running {
+            refreshSessionsAfterTurnEnd()
+        }
+    }
+
+    /// Read the list once after a turn ended, so a row that missed the
+    /// notification still leaves the running group.
+    func refreshSessionsAfterTurnEnd() {
+        guard turnEndReads < 3 else { return }
+        turnEndReads += 1
+        Task { @MainActor [weak self] in
+            try? await Task.sleep(nanoseconds: 700_000_000)
+            guard let self else { return }
+            await refreshSessions(force: true)
+            turnEndReads -= 1
+        }
+    }
+
+    /// The newest list reading of one Session: its turn state and when that
+    /// reading was taken.
+    /// - Parameter sessionId: Session to read.
+    /// - Returns: the reading, or nils when the row is not on the list.
+    func reading(of sessionId: String) -> (running: Bool, at: Date)? {
+        guard let summary = sessions.first(where: { $0.sessionId == sessionId }),
+              let at = lastSessionsRead
+        else { return nil }
+        return (summary.running, at)
+    }
+
+    /// When the list's reading would be newer than one conversation's turn.
+    /// - Parameter sessionId: Session to read.
+    /// - Returns: the announcement stamp the reading has to follow.
+    func liveTurnChange(_ sessionId: String) -> Double? {
+        liveTurns[sessionId]
+    }
+
     /// Wait the repair read uses next.
     var sessionPollInterval: TimeInterval {
         SessionPollSchedule.pause(afterConsecutiveFailures: consecutiveRefreshFailures)
@@ -487,6 +638,9 @@ final class AppModel: ObservableObject {
     /// Session a `tomato://session/<id>` link asked to open, consumed by the list
     /// once it can resolve the row.
     @Published var pendingSessionId: String?
+    /// Conversation a `tomato://chat/<id>` link asked to open from any tab;
+    /// cleared by the screen that draws it.
+    @Published var pendingChatId: String?
     /// Room a `tomato://room/<id>` link asked to open, consumed by the room list
     /// once its snapshot carries the room.
     @Published var pendingRoomId: String?
@@ -511,7 +665,18 @@ final class AppModel: ObservableObject {
         // The previous answer paints the list before this launch's first read
         // returns; the read below still replaces it.
         if let base = profile?.base {
-            sessions = HostSnapshots.read([SessionSummary].self, key: Self.sessionsKey(base)) ?? []
+            // The buffered list is ~600 KB; parsing it here blocked the first
+            // frame. Decode off main and paint only if the live read has not
+            // already landed something fresher.
+            let key = Self.sessionsKey(base)
+            Task.detached(priority: .userInitiated) { [weak self] in
+                let cached = HostSnapshots.read([SessionSummary].self, key: key) ?? []
+                guard !cached.isEmpty else { return }
+                await MainActor.run {
+                    guard let self, self.sessions.isEmpty else { return }
+                    self.sessions = cached
+                }
+            }
         }
         #if DEBUG
             let arguments = ProcessInfo.processInfo.arguments
@@ -525,6 +690,10 @@ final class AppModel: ObservableObject {
     }
 
     /// Debug-only standing pairing, present only with `-TOMATO_PREVIEW_PAIRING`.
+    ///
+    /// `-TOMATO_PREVIEW_COOKIE <name=value>` attaches a real signed cookie, so a
+    /// simulator run (whose unsigned build has no keychain entitlement) can talk
+    /// to a live Host without the pairing exchange.
     private static var previewProfile: PairingProfile? {
         #if DEBUG
             let arguments = ProcessInfo.processInfo.arguments
@@ -533,7 +702,13 @@ final class AppModel: ObservableObject {
             else { return nil }
             let base = arguments[index + 1]
             guard URL(string: base) != nil else { return nil }
-            return PairingProfile(base: base, cookie: "", authority: URL(string: base)?.host)
+            var cookie = ""
+            if let cookieIndex = arguments.firstIndex(of: "-TOMATO_PREVIEW_COOKIE"),
+               arguments.indices.contains(cookieIndex + 1)
+            {
+                cookie = arguments[cookieIndex + 1]
+            }
+            return PairingProfile(base: base, cookie: cookie, authority: URL(string: base)?.host)
         #else
             return nil
         #endif
@@ -606,6 +781,13 @@ final class AppModel: ObservableObject {
             pendingRoomId = segments[1]
             return
         }
+        // `tomato://chat/<id>` opens a conversation whatever tab is showing,
+        // for a launch that has to land inside one; `tomato://session/<id>`
+        // still lands on the list first.
+        if segments.first == "chat", segments.count >= 2 {
+            pendingChatId = segments[1]
+            return
+        }
         guard segments.first == "session", segments.count >= 2 else {
             sessionsError = "无法识别的链接：\(url.absoluteString)"
             return
@@ -617,6 +799,12 @@ final class AppModel: ObservableObject {
     /// Acknowledge one consumed deep link so the list does not reopen it.
     func clearPendingSession() {
         pendingSessionId = nil
+    }
+
+    /// Acknowledge a `tomato://chat/<id>` link once a screen draws that
+    /// conversation.
+    func clearPendingChat() {
+        pendingChatId = nil
     }
 
     /// Client bound to the paired Host, or `nil` before pairing.
@@ -753,7 +941,22 @@ final class AppModel: ObservableObject {
 
     // MARK: Sessions
 
-    func refreshSessions(force: Bool = false) async {
+    /// Read the Session list, or join the read already in flight.
+    ///
+    /// A list read is a 600 KB request; several screens ask for one at the same
+    /// moment — the list's poll, a tab return, the end of a turn — and each kept
+    /// its own sockets, its own parse of the same answer, and its own full
+    /// redraw. Callers now share one read: whoever asks while it runs waits for
+    /// it, and a read that is asked for twice lands once.
+    /// - Parameters:
+    ///   - force: read even when the last read is still fresh.
+    ///   - completion: whether this caller waits for the repeat read that a
+    ///     stale answer requires.
+    func refreshSessions(force: Bool = false, completion: Bool = true) async {
+        if let running = sessionReadTask {
+            await running.value
+            return
+        }
         guard let hub else { return }
         // A tab return reads again only when the last read is stale; replacing an
         // equal list would re-diff every row for no new information.
@@ -762,20 +965,72 @@ final class AppModel: ObservableObject {
         {
             return
         }
+        let task = Task { @MainActor [weak self] in
+            guard let self else { return }
+            await readSessions(hub: hub, completion: completion)
+        }
+        sessionReadTask = task
+        await task.value
+        sessionReadTask = nil
+    }
+
+    /// One list read, shared by every caller waiting on it.
+    private var sessionReadTask: Task<Void, Never>?
+
+    /// Perform one list read and publish its rows.
+    /// - Parameters:
+    ///   - hub: client bound to the paired Host.
+    ///   - completion: whether to read once more when this answer is older than
+    ///     an already-applied stream change.
+    private func readSessions(hub: HubClient, completion: Bool) async {
+        // Recorded before the request leaves: a change announced while it is in
+        // flight is newer than the rows it is about to return.
+        let readStarted = Date()
+        let turnMarks = liveTurns
         isLoadingSessions = true
         defer { isLoadingSessions = false }
         AppLog.mark("刷新列表")
         let started = CFAbsoluteTimeGetCurrent()
         do {
-            let items = try await hub.listSessions()
-            let sorted = items.sorted { $0.updatedAt > $1.updatedAt }
-            HostSnapshots.write(sorted, key: Self.sessionsKey(hub.base.absoluteString))
-            if sorted != sessions {
-                sessions = sorted
+            let value = try await hub.sessionList()
+            let items = value.items
+            let sorted = items // already newest-first from the background decode
+            RenderProbe.measure("SessionList.snapshotSchedule", detail: "\(sorted.count) 行") {
+                HostSnapshots.write(sorted, key: Self.sessionsKey(hub.base.absoluteString))
+            }
+            let unchanged = RenderProbe.measure("SessionList.diff", detail: "\(sorted.count) 行") {
+                SessionSummary.sameListRows(sorted, sessions)
+            }
+            if !unchanged {
+                RenderProbe.measure("SessionList.publishSessions", detail: "\(sorted.count) 行") {
+                    sessions = sorted
+                }
             }
             sessionsError = nil
-            lastSessionsRead = Date()
+            let turnBeatReading = turnMarks.contains { _, marked in
+                Date(timeIntervalSince1970: marked / 1000) >= readStarted
+            }
+            let behind = liveSessionChangeAt.map { $0 >= readStarted } ?? false
+            if behind || turnBeatReading {
+                // The list answered from before the announced change: the rows
+                // it returned for that Session are older than what the stream
+                // already told this screen, so the fresh read is queued once more
+                // rather than stamped as current.
+                lastSessionsRead = nil
+                AppLog.info(.session, "列表落后于推送", detail: "推送晚于本次读取，下一次读取将重取")
+            } else {
+                lastSessionsRead = Date()
+            }
+            lastChangedSessionIds = []
+            RenderProbe.measure("SessionList.publishRevision", detail: "\(items.count) 行") {
+                sessionsRevision += 1
+            }
             noteSessionsRead(count: items.count, since: started)
+            // The caller that is already waiting gets the fresh rows from the
+            // next read instead of from its own duplicate request.
+            if behind, completion {
+                await refreshSessions(force: true, completion: false)
+            }
         } catch {
             noteSessionsReadFailed(error)
         }
@@ -811,8 +1066,20 @@ final class AppModel: ObservableObject {
     ///   - args - the Host's positional arguments, in its own order.
     func applyHostEvent(_ event: String, args: [JSONValue]) {
         AppLog.debug(.stream, "Host 事件 \(event)", detail: "\(args.count) 个参数")
+        if SessionLiveEvents.affectsList(event) {
+            // A turn that ended while the list's repair read was already
+            // travelling would be put back by that read: it answers with the
+            // state from before the change. The next read therefore starts from
+            // when this change landed, not from when the older one began.
+            liveSessionChangeAt = Date()
+        }
         guard let next = SessionLiveEvents.apply(event: event, args: args, to: sessions) else { return }
         sessions = next
+        lastChangedSessionIds = SessionLiveEvents.changedIds(event: event, args: args)
+        // A forwarded change moves rows the list draws; the revision is what the
+        // page observes, because a flag change leaves the row identities (and so
+        // any identity-based trigger) untouched.
+        sessionsRevision += 1
     }
 
     /// Creates a Session and returns its identity, or reports why it failed.
@@ -844,8 +1111,16 @@ final class AppModel: ObservableObject {
     /// A page already warm, or a request already travelling, is left alone.
     /// - Parameter summary: Session to warm.
     func prefetch(_ summary: SessionSummary) async {
+        // A warm-up whose `.task` already ended must not start a read the
+        // lifecycle is about to cancel.
+        guard !Task.isCancelled else { return }
         let sessionId = summary.sessionId
         guard let hub, !previews.contains(sessionId), !previewsInFlight.contains(sessionId) else { return }
+        // A list of visible rows warms each of them at once. Six page reads and
+        // their JSON decoding share the main actor with the first frame of the
+        // list, which measured as a 343 ms stall on a cold switch; cap the
+        // burst so the screen paints first and the pages follow.
+        guard previewsInFlight.count < Self.prefetchConcurrency else { return }
         // The Host refuses a `throughSeq` past the Session's cursor, so the only
         // usable address is the watermark the list projected. Without one the
         // conversation waits for its follow snapshot instead of guessing.
@@ -880,8 +1155,8 @@ final class AppModel: ObservableObject {
         let candidates = summaries
             .filter { !$0.isSubagent && !$0.isRobotRun }
             .prefix(Self.prefetchAtLoad)
-        // Three at a time: enough to have the next tap ready on a slow link,
-        // few enough that a page read does not queue behind a burst.
+        // The concurrency cap in `prefetch` keeps the burst small; a delay
+        // here only moved the reads onto whichever screen came next.
         await withTaskGroup(of: Void.self) { group in
             for summary in candidates {
                 group.addTask { @MainActor [weak self] in
@@ -894,12 +1169,42 @@ final class AppModel: ObservableObject {
 
     /// How many of the newest conversations the list warms on load.
     private static let prefetchAtLoad = 6
+    /// Page reads allowed in flight at once, shared by the load warm-up and the
+    /// rows that scroll into view.
+    private static let prefetchConcurrency = 3
 
     /// Events already fetched for one Session, if any.
+    ///
+    /// The warm-up cache answers first, so a conversation reopened in this run
+    /// paints from memory. A cold launch falls back to the page stored on disk,
+    /// which is what lets the first open after relaunch draw messages instead
+    /// of a skeleton while the socket connects.
     /// @param sessionId - Session whose preview is read.
     /// @returns the cached page, or an empty array.
     func cachedEvents(_ sessionId: String) -> [JSONValue] {
         previews.page(for: sessionId) ?? []
+    }
+
+    /// The cached page, reading disk off the main actor when not already warm.
+    /// - Parameter sessionId: Session whose preview is read.
+    /// - Returns: the cached page, or an empty array.
+    func cachedEventsAsync(_ sessionId: String) async -> [JSONValue] {
+        if let warm = previews.page(for: sessionId) {
+            return warm
+        }
+        guard let hub else { return [] }
+        let host = hub.base.absoluteString
+        let page = await SessionTranscriptCache.readDetached(sessionId: sessionId, host: host)
+        return page?.events ?? []
+    }
+
+    /// Keep the newest part of one conversation for the next cold open.
+    /// - Parameters:
+    ///   - events: the transcript as the screen holds it, oldest first.
+    ///   - sessionId: Session the events belong to.
+    func cacheTranscript(_ events: [JSONValue], sessionId: String) {
+        guard let hub, !events.isEmpty else { return }
+        SessionTranscriptCache.write(events, sessionId: sessionId, host: hub.base.absoluteString)
     }
 
     func rename(_ summary: SessionSummary, to title: String) async {

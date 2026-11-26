@@ -7,6 +7,7 @@
 //
 
 @testable import TomatoRemote
+import UIKit
 import XCTest
 
 final class VoiceTranscriptionTests: XCTestCase {
@@ -107,5 +108,42 @@ final class VoiceTranscriptionTests: XCTestCase {
             VoiceTranscription.adopted("第二，调整亮度", after: "第一，打开设置。"),
             "第一，打开设置。第二，调整亮度"
         )
+    }
+
+    /// Host refinement can improve an untouched intermediate transcript.
+    func testIntermediateDraftAcceptsRefinementBeforeEditing() {
+        var draft = VoiceTranscriptDraft(recognized: "手机识别")
+        XCTAssertTrue(draft.adoptRefinement("精修后的识别结果"))
+        XCTAssertEqual(draft.text, "精修后的识别结果")
+    }
+
+    /// A late Host response must never overwrite the owner's intermediate edit.
+    func testIntermediateDraftRejectsRefinementAfterEditing() {
+        var draft = VoiceTranscriptDraft(recognized: "原始识别")
+        draft.edit("我修改后的文字")
+        XCTAssertFalse(draft.adoptRefinement("迟到的精修结果"))
+        XCTAssertEqual(draft.text, "我修改后的文字")
+    }
+
+    /// The accessory tabs are horizontal only and never acquire pull-to-refresh.
+    @MainActor
+    func testAccessoryTabsUseHorizontalOnlyScrolling() {
+        let scrollView = UIScrollView()
+        scrollView.refreshControl = UIRefreshControl()
+        scrollView.alwaysBounceVertical = true
+        if #available(iOS 17.4, *) {
+            scrollView.bouncesVertically = true
+        }
+        scrollView.isDirectionalLockEnabled = false
+
+        HorizontalOnlyScrollPolicy.apply(to: scrollView)
+
+        XCTAssertNil(scrollView.refreshControl)
+        XCTAssertFalse(scrollView.alwaysBounceVertical)
+        if #available(iOS 17.4, *) {
+            XCTAssertFalse(scrollView.bouncesVertically)
+        }
+        XCTAssertFalse(scrollView.showsVerticalScrollIndicator)
+        XCTAssertTrue(scrollView.isDirectionalLockEnabled)
     }
 }

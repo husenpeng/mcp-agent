@@ -77,4 +77,21 @@ final class MarkdownParserTests: XCTestCase {
         XCTAssertTrue(MarkdownParser.needsFullWidth(text))
         XCTAssertFalse(MarkdownParser.needsFullWidth("普通回答"))
     }
+
+    /// A long list or table draws only its head until the reader expands it,
+    /// so one answer cannot make the transcript lay out thousands of children.
+    func testRenderBudgetClipsLongContent() {
+        let items = Array(0 ..< 500)
+        let clipped = MarkdownRenderBudget.clip(items, limit: 30)
+        XCTAssertEqual(clipped.shown, Array(0 ..< 30))
+        XCTAssertEqual(clipped.hidden, 470)
+
+        let expanded = MarkdownRenderBudget.clip(items, limit: 30, expanded: true)
+        XCTAssertEqual(expanded.shown.count, 500)
+        XCTAssertEqual(expanded.hidden, 0)
+
+        let short = MarkdownRenderBudget.clip([1, 2], limit: 30)
+        XCTAssertEqual(short.shown, [1, 2])
+        XCTAssertEqual(short.hidden, 0)
+    }
 }

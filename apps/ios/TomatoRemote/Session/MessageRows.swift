@@ -17,38 +17,69 @@ import UIKit
 struct MarkdownText: View {
     let text: String
     var lineSpacing: CGFloat = 4
+    var truncated = false
+    var cacheKey: String?
 
     var body: some View {
-        MarkdownView(text: text)
+        let _ = RenderProbe.count("MarkdownText.body")
+        MarkdownView(text: text, truncated: truncated, cacheKey: cacheKey)
+    }
+}
+
+/// Demo `.turn .rail`: a 26 pt wash seed with the brand glyph, on a 2 pt rail
+/// stem that runs down the turn's body. Shared by assistant, tool and code turns.
+struct ChatTurnRail: View {
+    let icon: String
+
+    var body: some View {
+        VStack(spacing: 0) {
+            Image(systemName: icon)
+                .font(.system(size: 14, weight: .medium))
+                .foregroundStyle(TomatoBrand.solid)
+                .frame(width: 26, height: 26)
+                .background(TomatoGradient.softWash, in: RoundedRectangle(cornerRadius: 9, style: .continuous))
+            Rectangle()
+                .fill(TomatoLine.strong)
+                .frame(width: 2)
+                .padding(.top, 6)
+                .frame(maxHeight: .infinity)
+        }
+        .frame(width: 26)
     }
 }
 
 struct AssistantRow: View, Equatable {
     let text: String
     let pending: Bool
+    var truncated = false
+    var cacheKey: String?
 
     var body: some View {
-        // The answer reads directly on the page. A compact identity mark is
-        // enough to separate speakers without turning every answer into a card.
-        VStack(alignment: .leading, spacing: 8) {
-            HStack(spacing: 7) {
-                IconChip(systemImage: "sparkles", side: 24)
-                Text("Tomato")
-                    .font(.caption.weight(.semibold))
-                    .foregroundStyle(TomatoToken.labelSecondary)
-                if pending {
-                    RunningDot()
+        let _ = RenderProbe.count("AssistantRow.body")
+        // Demo `.turn`: a narrow wash seed on a rail, then the speaker line and
+        // the answer body to its right. The rail separates speakers without
+        // turning every answer into a card.
+        HStack(alignment: .top, spacing: 10) {
+            ChatTurnRail(icon: "sparkles")
+            VStack(alignment: .leading, spacing: 6) {
+                HStack(spacing: 7) {
+                    Text("Tomato")
+                        .font(.system(size: 12, weight: .bold))
+                        .foregroundStyle(TomatoInk.secondary)
+                    if pending {
+                        RunningDot()
+                    }
                 }
+                .accessibilityHidden(true)
+                answer
+                    .foregroundStyle(TomatoInk.primary)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .contextMenu {
+                        Button("复制") { UIPasteboard.general.string = text }
+                    }
             }
-            .accessibilityHidden(true)
-            answer
-                .foregroundStyle(TomatoToken.labelPrimary)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .contextMenu {
-                    Button("复制") { UIPasteboard.general.string = text }
-                }
+            .frame(maxWidth: .infinity, alignment: .leading)
         }
-        .padding(.vertical, 2)
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("chat.row.assistant")
     }
@@ -63,13 +94,23 @@ struct AssistantRow: View, Equatable {
     @ViewBuilder
     private var answer: some View {
         if pending {
-            Text(inlineMarkdown(text))
-                .font(.subheadline)
-                .lineSpacing(5)
-                .textSelection(.enabled)
-                .fixedSize(horizontal: false, vertical: true)
+            // A streaming dump must not re-parse megabytes of inline Markdown on
+            // every chunk; past the bound it reads as plain text until settled.
+            if text.utf8.count > 100_000 {
+                Text(String(text.suffix(1500)))
+                    .font(.subheadline)
+                    .lineSpacing(5)
+                    .textSelection(.enabled)
+                    .fixedSize(horizontal: false, vertical: true)
+            } else {
+                Text(inlineMarkdown(text))
+                    .font(.subheadline)
+                    .lineSpacing(5)
+                    .textSelection(.enabled)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
         } else {
-            MarkdownText(text: text, lineSpacing: 5)
+            MarkdownText(text: text, lineSpacing: 5, truncated: truncated, cacheKey: cacheKey)
         }
     }
 }
@@ -90,6 +131,7 @@ struct ToolCard: View {
     let open: () -> Void
 
     var body: some View {
+        let _ = RenderProbe.count("ToolCard.body")
         Button(action: open) {
             HStack(alignment: .center, spacing: 8) {
                 Image(systemName: icon)
@@ -193,15 +235,29 @@ struct UserRow: View {
     var needs: (ChatImageRef) -> Void = { _ in }
 
     var body: some View {
+        let _ = RenderProbe.count("UserRow.body")
         VStack(alignment: .trailing, spacing: 6) {
             if !images.isEmpty {
                 UserImageRow(images: images, photos: photos, open: open, needs: needs)
             }
             if !text.isEmpty {
-                bubble
+                if MarkdownParser.needsFullWidth(text) {
+                    // A pasted code block or diagram keeps the whole transcript width.
+                    bubble
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                } else {
+                    // Demo `.say-user`: at most 82% of the transcript width,
+                    // right-aligned; a short line still hugs its own words.
+                    HStack(spacing: 0) {
+                        Spacer(minLength: 0)
+                        bubble
+                    }
+                    .containerRelativeFrame(.horizontal) { length, _ in
+                        length * 0.82
+                    }
+                }
             }
         }
-        .padding(.leading, 56)
         .frame(maxWidth: .infinity, alignment: .trailing)
         // A container identifier replaces its children's, so `contain` is what
         // keeps the photos addressable next to the row they belong to.
@@ -215,7 +271,7 @@ struct UserRow: View {
     private var bubble: some View {
         if MarkdownParser.needsFullWidth(text) {
             MarkdownText(text: text)
-                .foregroundStyle(TomatoToken.labelPrimary)
+                .foregroundStyle(TomatoInk.primary)
                 .textSelection(.enabled)
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .modifier(UserBubble(text: text))
@@ -223,7 +279,7 @@ struct UserRow: View {
             Text(inlineMarkdown(text))
                 .font(.subheadline)
                 .lineSpacing(4)
-                .foregroundStyle(TomatoToken.labelPrimary)
+                .foregroundStyle(TomatoInk.primary)
                 .multilineTextAlignment(.leading)
                 .textSelection(.enabled)
                 .fixedSize(horizontal: false, vertical: true)
@@ -320,7 +376,7 @@ struct UserImageRow: View {
                 }
             }
             .frame(width: 96, height: 96)
-            .background(TomatoToken.bgLayer2)
+            .background(TomatoSurface.variant)
             .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
             .overlay(
                 RoundedRectangle(cornerRadius: 12, style: .continuous)
@@ -340,7 +396,7 @@ struct UserImageRow: View {
             open(images[Self.visibleTiles])
         } label: {
             ZStack {
-                TomatoToken.bgLayer3
+                TomatoSurface.variant
                 Text("+\(images.count - Self.visibleTiles)")
                     .font(.subheadline.weight(.semibold))
                     .foregroundStyle(TomatoToken.labelSecondary)
@@ -372,7 +428,7 @@ struct UserImageRow: View {
     /// @param label - the accessible name.
     private func placeholder(symbol: String?, label: String) -> some View {
         ZStack {
-            TomatoToken.bgLayer2
+            TomatoSurface.variant
             if let symbol {
                 Image(systemName: symbol)
                     .font(.title3)
@@ -387,20 +443,30 @@ struct UserImageRow: View {
 }
 
 /// The tint, shape, and copy action a message's own words carry.
+///
+/// Demo `.say-user`: the soft wash gradient with the wash-line outline, ink
+/// text, and a single tight corner on the trailing bottom edge. It is never a
+/// filled red bubble.
 private struct UserBubble: ViewModifier {
     /// The message's own words; the copy action shares them verbatim.
     let text: String
+
+    private var shape: UnevenRoundedRectangle {
+        UnevenRoundedRectangle(
+            topLeadingRadius: 16,
+            bottomLeadingRadius: 16,
+            bottomTrailingRadius: 4,
+            topTrailingRadius: 16,
+            style: .continuous
+        )
+    }
 
     func body(content: Content) -> some View {
         content
             .padding(.horizontal, 14)
             .padding(.vertical, 10)
-            // One soft tint, no outline: the stroke around a tinted bubble
-            // drew a second edge the eye read as a border on every message.
-            .background(
-                TomatoContainer.primary.fill,
-                in: RoundedRectangle(cornerRadius: TomatoCorner.card, style: .continuous)
-            )
+            .background(TomatoGradient.softWash, in: shape)
+            .overlay(shape.strokeBorder(TomatoLine.brandSoft, lineWidth: 1))
             .contextMenu {
                 Button("复制") { UIPasteboard.general.string = text }
             }

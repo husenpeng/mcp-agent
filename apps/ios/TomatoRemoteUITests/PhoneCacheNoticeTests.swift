@@ -15,7 +15,7 @@ final class PhoneCacheNoticeTests: XCTestCase {
         }
         let app = XCUIApplication()
         app.launchArguments = [
-            "-TOMATO_NO_LOCK", "-TOMATO_NO_NOTIFICATIONS", "-TOMATO_PHONE_TAB",
+            "-TOMATO_NO_LOCK", "-TOMATO_NO_NOTIFICATIONS", "-TOMATO_PHONE_TAB", "-TOMATO_PHONE_OPEN_CHAT",
             "-TOMATO_CACHE_NOTICE_DEMO", "-TOMATO_PREVIEW_PAIRING", host,
         ]
         app.launch()

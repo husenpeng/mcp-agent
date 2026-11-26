@@ -2,13 +2,11 @@
 //  PhoneAgentView.swift
 //  Tomato Remote
 //
-//  Tomato Phone: the local agent and its capability market.
-//
-//  The layout follows the desktop agent — a transcript, tool cards, a composer —
-//  while the palette is deliberately softer than the Host client: a light
-//  canvas, large white cards, and one blue-violet accent. The capability
-//  market is the second half of this tab: plugins, skills, and MCP servers,
-//  each of which the agent can propose from a conversation.
+//  Tomato Phone: the home-first cloud agent tab. The leading menu owns
+//  history, the agent market, capability management, settings and the audit log;
+//  the transcript and sticky composer own the rest of the page. The former entry
+//  page remains a secondary function centre. Model/reasoning sheets, cache
+//  notices, voice, attachments, approvals and catalogue installs are retained.
 //
 
 import PhotosUI
@@ -16,22 +14,37 @@ import SwiftUI
 import UIKit
 import UniformTypeIdentifiers
 
-/// Tomato Phone tab: conversation and capability market.
+/// Two routes the cloud agent tab renders, mirroring demo `phone` and
+/// `phone/chat/:id`.
+private enum CloudRoute {
+    case entry
+    case chat
+}
+
+/// Tomato Phone tab: home first, with conversations opened explicitly.
 struct PhoneAgentView: View {
     @ObservedObject private var agent = PhoneAgentModel.shared
     @ObservedObject private var store = AgentCapabilityStore.shared
     @ObservedObject private var auth = AccountAuthStore.shared
-    @EnvironmentObject private var tabMenu: FloatingTabMenuState
-    @State private var segment = ProcessInfo.processInfo.arguments.contains("-TOMATO_PHONE_MARKET") ? 1 : 0
-    @State private var showsSettings = false
+
+    /// Opening the Claude tab lands on its home page. Starting or opening a
+    /// conversation is always an explicit choice, including on first launch.
+    @State private var route: CloudRoute = .entry
+    /// Entry-page agent-market filter; `all` shows every seed agent.
+    @State private var category = "all"
+    /// Secondary surfaces opened from the conversation's leading menu.
+    @State private var showsConversations = false
+    @State private var showsAgentMarket = false
+    @State private var showsCapabilities = false
     /// Event log of the conversation on screen.
     @State private var showsAudit = false
-    /// The history sheet; the header's title control opens it.
-    @State private var showsConversations = false
+    /// Model endpoint, key, and model settings.
+    @State private var showsSettings = false
     @State private var showsMCP = false
     @State private var showsSkill = false
     /// Company Feishu sign-in, offered in place when search needs it.
     @State private var showsLogin = false
+    /// Capability catalogue kind in the management sheet and function centre.
     @State private var marketKind: AgentCapabilityKind = .mcp
     /// Catalog rows currently connecting or installing.
     @State private var installing: Set<String> = []
@@ -52,14 +65,22 @@ struct PhoneAgentView: View {
     @FocusState private var composerFocused: Bool
     /// Voice capture for this composer; it becomes the draft text.
     @StateObject private var dictation = VoiceDictation()
-    @State private var inputMode: InputMode = .typing
     /// Upward travel of the finger on the voice bar; negative is up.
     @State private var dragUp: CGFloat = 0
+    /// Whether the composer's attachment grid is expanded.
+    @State private var attachExpanded = false
+    /// Which surface the composer shows: the text field or the voice bar.
+    @State private var inputMode: InputMode = .typing
+    /// Toast message and its dismiss task (spec I10: 1800ms auto-hide).
+    @State private var toast: String?
+    @State private var toastTask: Task<Void, Never>?
     /// Coalesces streamed scroll animations.
     @State private var scrollTask: Task<Void, Never>?
     @State private var scrollWanted = false
-    /// When the local agent's current turn opened, for the header's clock.
-    @State private var turnStartedAt: Date?
+    /// The transcript's scroll proxy, held for the fold capsule's own scroll.
+    @State private var scrollProxy: ScrollViewProxy?
+    /// Work groups the owner opened; a settled turn folds unless it is here.
+    @State private var openedWork: Set<String> = []
 
     /// Which surface the composer shows: the text field or the voice bar.
     private enum InputMode {
@@ -67,25 +88,22 @@ struct PhoneAgentView: View {
         case voice
     }
 
+    @State private var draft = ""
+
     var body: some View {
         NavigationStack {
             VStack(spacing: 0) {
-                header
-                segmented
-                if segment == 0 {
-                    turnStatus
-                    cacheNoticeBar
-                    chat
-                } else {
-                    market
+                switch route {
+                case .entry: entryColumn
+                case .chat: chatColumn
                 }
             }
             .background(AgentTheme.canvas.ignoresSafeArea())
             .navigationBarHidden(true)
-            // The composer owns the bottom edge here; the destination palette is
-            // opened from a button inside it, so no strip is reserved under the
-            // input for a floating ball.
-            .tomatoFloatingTabs(showsBall: false)
+            // The conversation owns the full composer surface. Its back button
+            // returns to Claude's entry page; the app-wide dock belongs to that
+            // entry page and the other roots, not to this conversation.
+            .tomatoFloatingTabs(showsBall: route == .entry)
             .sheet(isPresented: $showsAudit) {
                 PhoneAuditSheet(agent: agent)
                     .tomatoSheet([.large])
@@ -100,9 +118,57 @@ struct PhoneAgentView: View {
                 content: { AgentModelSettingsView().tint(AgentTheme.accent) }
             )
             .sheet(isPresented: $showsConversations) {
-                PhoneConversationListSheet(agent: agent)
-                    .tomatoSheet([.large])
-                    .task { await agent.refreshHistory() }
+                PhoneConversationListSheet(
+                    agent: agent,
+                    onOpenSettings: { showsSettings = true },
+                    onOpenAudit: { showsAudit = true }
+                )
+                .tomatoSheet([.large])
+                .task { await agent.refreshHistory() }
+            }
+            .sheet(isPresented: $showsAgentMarket) {
+                NavigationStack {
+                    ScrollView {
+                        agentsSection
+                            .padding(.vertical, 18)
+                    }
+                    .background(AgentTheme.canvas)
+                    .navigationTitle("智能体市场")
+                    .navigationBarTitleDisplayMode(.inline)
+                    .toolbar {
+                        ToolbarItem(placement: .confirmationAction) {
+                            Button("关闭") { showsAgentMarket = false }
+                                .accessibilityIdentifier("phone.market.close")
+                        }
+                    }
+                }
+                .tomatoSheet([.large])
+            }
+            .sheet(isPresented: $showsCapabilities) {
+                NavigationStack {
+                    ScrollView {
+                        capabilitySection
+                            .padding(.vertical, 18)
+                    }
+                    .background(AgentTheme.canvas)
+                    .navigationTitle("能力管理")
+                    .navigationBarTitleDisplayMode(.inline)
+                    .toolbar {
+                        ToolbarItem(placement: .confirmationAction) {
+                            Button("关闭") { showsCapabilities = false }
+                                .accessibilityIdentifier("phone.capabilities.close")
+                        }
+                    }
+                }
+                // These secondary install sheets must be owned by the visible
+                // capability sheet, not by the conversation underneath it.
+                .sheet(isPresented: $showsMCP) {
+                    MCPInstallSheet(store: store)
+                }
+                .sheet(isPresented: $showsSkill) {
+                    SkillInstallSheet(store: store)
+                }
+                .tomatoSheet([.large])
             }
             .sheet(isPresented: $showsMCP) {
                 MCPInstallSheet(store: store)
@@ -148,25 +214,22 @@ struct PhoneAgentView: View {
                 )
                 .ignoresSafeArea()
             }
+            .overlay(alignment: .bottom) {
+                if let toast {
+                    CloudToast(text: toast)
+                        .padding(.bottom, 86)
+                        .accessibilityIdentifier("phone.toast")
+                }
+            }
             .onChange(of: config) { _, next in
                 AgentConfigStore.save(next)
             }
-            // The local turn is the screen's own work; count from its first
-            // running frame and let the finished turn announce itself.
-            .onAppear {
-                if agent.isRunning, turnStartedAt == nil {
-                    turnStartedAt = .now
-                }
-            }
+            // The finished turn announces itself without a second progress
+            // spinner above the transcript.
             .onChange(of: agent.isRunning) { was, running in
-                if running {
-                    turnStartedAt = .now
-                } else {
-                    turnStartedAt = nil
-                    if was {
-                        UINotificationFeedbackGenerator().notificationOccurred(.success)
-                        UIAccessibility.post(notification: .announcement, argument: "Tomato 已完成回答")
-                    }
+                if !running, was {
+                    UINotificationFeedbackGenerator().notificationOccurred(.success)
+                    UIAccessibility.post(notification: .announcement, argument: "Claude 已完成回答")
                 }
             }
             .onChange(of: agent.activeConversationId) { _, _ in
@@ -177,8 +240,8 @@ struct PhoneAgentView: View {
                 pickerItems = []
                 document = nil
                 attachError = nil
+                attachExpanded = false
                 dictation.cancel()
-                inputMode = .typing
                 composerFocused = false
             }
             .onChange(of: pickerItems) { _, items in
@@ -197,6 +260,7 @@ struct PhoneAgentView: View {
                 dictation.cancel()
                 scrollTask?.cancel()
                 scrollTask = nil
+                toastTask?.cancel()
             }
         }
     }
@@ -204,9 +268,9 @@ struct PhoneAgentView: View {
     /// Stage the sample attachment or open a picker a test launch asked for.
     ///
     /// Present only with `-TOMATO_PHONE_SAMPLE_PHOTO`,
-    /// `-TOMATO_PHONE_SHEET <model|reasoning>`, and
-    /// `-TOMATO_PHONE_HISTORY`; a release build never stages a photo or opens a
-    /// sheet on its own.
+    /// `-TOMATO_PHONE_SHEET <model|reasoning>`, `-TOMATO_PHONE_HISTORY`, and
+    /// `-TOMATO_PHONE_OPEN_CHAT`; a release build never stages a photo, opens a
+    /// sheet, or jumps straight to the chat route on its own.
     private func stageDebugStateIfAsked() {
         #if DEBUG
             let arguments = ProcessInfo.processInfo.arguments
@@ -227,7 +291,7 @@ struct PhoneAgentView: View {
                             options: []
                         )
                     }
-                    let label = "Tomato Phone 样张" as NSString
+                    let label = "Claude 样张" as NSString
                     label.draw(
                         at: CGPoint(x: 40, y: 40),
                         withAttributes: [
@@ -240,6 +304,9 @@ struct PhoneAgentView: View {
                     photos.append(StagedPhoto(data: data))
                 }
             }
+            if arguments.contains("-TOMATO_PHONE_OPEN_CHAT") {
+                route = .chat
+            }
             if let index = arguments.firstIndex(of: "-TOMATO_PHONE_SHEET"),
                arguments.indices.contains(index + 1)
             {
@@ -248,64 +315,291 @@ struct PhoneAgentView: View {
         #endif
     }
 
-    // MARK: Header
-
-    private var header: some View {
-        HStack(alignment: .center, spacing: 12) {
-            // The current conversation is the useful title; the destination
-            // palette already names Tomato Phone, so no extra page title competes.
-            Button {
-                composerFocused = false
-                showsConversations = true
-            } label: {
-                HStack(spacing: 8) {
-                    IconChip(systemImage: "clock.arrow.circlepath", side: 32)
-                    Text(agent.currentTitle)
-                        .font(.headline)
-                        .lineLimit(1)
-                        .foregroundStyle(AgentTheme.ink)
-                    Image(systemName: "chevron.down")
-                        .font(.caption2.weight(.bold))
-                        .foregroundStyle(AgentTheme.inkSecondary)
-                }
-                .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
-                .contentShape(Rectangle())
-            }
-            .buttonStyle(.plain)
-            .accessibilityLabel("会话列表")
-            .accessibilityValue(agent.currentTitle)
-            .accessibilityHint("打开这台手机上的历史会话")
-            .accessibilityIdentifier("phone.conversations")
-            Spacer(minLength: 8)
-            Button {
-                showsAudit = true
-            } label: {
-                Image(systemName: "list.bullet.rectangle")
-                    .font(.body.weight(.medium))
-                    .foregroundStyle(AgentTheme.inkSecondary)
-                    .frame(width: 44, height: 44)
-            }
-            .accessibilityLabel("会话审计")
-            .accessibilityIdentifier("phone.audit")
-            Button {
-                showsSettings = true
-            } label: {
-                Image(systemName: "slider.horizontal.3")
-                    .font(.body.weight(.medium))
-                    .foregroundStyle(AgentTheme.inkSecondary)
-                    .frame(width: 44, height: 44)
-                    .background(AgentTheme.surface, in: Circle())
-                    .overlay(Circle().strokeBorder(AgentTheme.border, lineWidth: 1))
-            }
-            .buttonStyle(.plain)
-            .accessibilityLabel("模型设置")
-            .accessibilityIdentifier("phone.modelSettings")
+    /// One toast, auto-hidden after 1800ms (spec I10).
+    private func showToast(_ message: String) {
+        toast = message
+        toastTask?.cancel()
+        toastTask = Task { @MainActor in
+            try? await Task.sleep(nanoseconds: 1_800_000_000)
+            toast = nil
         }
-        .padding(.horizontal, 20)
-        .padding(.top, 4)
-        .padding(.bottom, 8)
     }
 
+    // MARK: - Entry page
+
+    private var entryColumn: some View {
+        VStack(spacing: 0) {
+            CloudChatHead(title: "Claude", onHistory: { showsConversations = true })
+            ZStack(alignment: .bottom) {
+                ScrollView {
+                    VStack(spacing: 22) {
+                        hero
+                        agentsSection
+                        recentSection
+                        capabilitySection
+                    }
+                    .padding(.bottom, 96)
+                }
+                .scrollDismissesKeyboard(.immediately)
+                newConversationButton
+            }
+        }
+    }
+
+    private var hero: some View {
+        CloudHeroHead(modelName: modelLabel)
+    }
+
+    /// Model name shown on hero and composer chips; falls back to the demo
+    /// default route while the service catalog loads.
+    private var modelLabel: String {
+        AgentBackendStore.serviceModelRoute ?? "Claude"
+    }
+
+    private var filteredAgents: [CloudAgentSeed] {
+        CloudAgentSeed.all.filter { category == "all" || $0.category == category }
+    }
+
+    private var agentsSection: some View {
+        VStack(spacing: 10) {
+            DemoSectionHead(title: "智能体市场")
+            CloudFilterChip(options: CloudAgentSeed.categoryOptions, selected: category) { next in
+                category = next
+            }
+            VStack(spacing: 8) {
+                ForEach(filteredAgents) { seed in
+                    DemoRow(
+                        icon: seed.icon,
+                        title: seed.name,
+                        desc: seed.desc,
+                        trailing: {
+                            Button {
+                                openNewChat(agent: seed)
+                            } label: {
+                                Text("使用")
+                                    .font(.system(size: 13, weight: .semibold))
+                                    .foregroundStyle(AgentTheme.ink)
+                                    .padding(.horizontal, 12)
+                                    .frame(minHeight: 36)
+                                    .background(AgentTheme.surface, in: RoundedRectangle(cornerRadius: 11, style: .continuous))
+                                    .overlay(RoundedRectangle(cornerRadius: 11, style: .continuous).strokeBorder(
+                                        AgentTheme.border,
+                                        lineWidth: 1
+                                    ))
+                            }
+                            .buttonStyle(TomatoPressableStyle())
+                        },
+                        action: nil
+                    )
+                    .accessibilityIdentifier("phone.agent.\(seed.id)")
+                }
+            }
+            .padding(.horizontal, 18)
+        }
+    }
+
+    private var recentSection: some View {
+        VStack(spacing: 6) {
+            DemoSectionHead(title: "最近对话") {
+                Button {
+                    showsConversations = true
+                } label: {
+                    Text("全部")
+                        .font(.system(size: 13, weight: .semibold))
+                        .foregroundStyle(TomatoBrand.solid)
+                }
+                .buttonStyle(.plain)
+            }
+            if agent.conversations.isEmpty {
+                DemoEmpty(
+                    icon: "bubble.left.and.bubble.right",
+                    title: "还没有会话",
+                    desc: "发送第一条消息后，会话会按时间列在这里。"
+                )
+            } else {
+                ForEach(recentGroups) { group in
+                    DemoGroup(title: group.title, count: group.items.count)
+                    VStack(spacing: 0) {
+                        ForEach(group.items) { summary in
+                            DemoPlain(
+                                icon: "bubble.left.and.bubble.right",
+                                title: summary.title,
+                                desc: summary.preview,
+                                when: whenText(summary)
+                            ) {
+                                openConversation(summary.id)
+                            }
+                            Divider().overlay(AgentTheme.line).padding(.leading, 30)
+                        }
+                    }
+                    .padding(.horizontal, 18)
+                }
+            }
+        }
+    }
+
+    private struct RecentGroup: Identifiable {
+        let id: String
+        let title: String
+        let items: [PhoneConversationSummary]
+    }
+
+    private var recentGroups: [RecentGroup] {
+        let order = ["今天", "昨天", "更早"]
+        let grouped = Dictionary(grouping: agent.conversations) { group(for: $0.updatedAt) }
+        return order.compactMap { title in
+            guard let items = grouped[title], !items.isEmpty else { return nil }
+            return RecentGroup(id: title, title: title, items: items)
+        }
+    }
+
+    private func group(for date: Date) -> String {
+        let calendar = Calendar.current
+        if calendar.isDateInToday(date) {
+            return "今天"
+        }
+        if calendar.isDateInYesterday(date) {
+            return "昨天"
+        }
+        return "更早"
+    }
+
+    private func whenText(_ summary: PhoneConversationSummary) -> String {
+        relativeTime(summary.updatedAt.timeIntervalSince1970 * 1000)
+    }
+
+    /// The bottom full-width primary button on the entry page.
+    private var newConversationButton: some View {
+        TomatoPrimaryButton(title: "新建云端对话", systemImage: "plus") {
+            openNewChat(agent: nil)
+        }
+        .padding(.horizontal, 18)
+        .padding(.top, 14)
+        .padding(.bottom, 10)
+        .background(AgentTheme.canvas)
+        .accessibilityIdentifier("phone.newConversation")
+    }
+
+    // MARK: - Chat page
+
+    private var chatColumn: some View {
+        VStack(spacing: 0) {
+            CloudConversationHead(
+                title: chatTitle,
+                onBack: { route = .entry },
+                onNewChat: { openNewChat(agent: nil) }
+            ) {
+                conversationMenu
+            }
+            cacheNoticeBar
+            transcript
+                .accessibilityIdentifier("phone.transcript")
+            if !auth.isSignedIn {
+                loginNotice
+            }
+            composer
+        }
+    }
+
+    /// Every non-conversation destination lives behind one leading control.
+    @ViewBuilder
+    private var conversationMenu: some View {
+        Button {
+            showsConversations = true
+        } label: {
+            Label("会话列表", systemImage: "clock.arrow.circlepath")
+        }
+        .accessibilityIdentifier("phone.menu.history")
+
+        Button {
+            showsAgentMarket = true
+        } label: {
+            Label("智能体市场", systemImage: "sparkles")
+        }
+        .accessibilityIdentifier("phone.menu.market")
+
+        Menu {
+            Button {
+                marketKind = .plugin
+                showsCapabilities = true
+            } label: {
+                Label("插件", systemImage: "puzzlepiece.extension")
+            }
+            .accessibilityIdentifier("phone.menu.plugins")
+
+            Button {
+                marketKind = .skill
+                showsCapabilities = true
+            } label: {
+                Label("Skills", systemImage: "book.closed")
+            }
+            .accessibilityIdentifier("phone.menu.skills")
+
+            Button {
+                marketKind = .mcp
+                showsCapabilities = true
+            } label: {
+                Label("MCP", systemImage: "network")
+            }
+            .accessibilityIdentifier("phone.menu.mcp")
+        } label: {
+            Label("能力管理", systemImage: "square.grid.2x2")
+        }
+        .accessibilityIdentifier("phone.menu.capabilities")
+
+        Divider()
+
+        Button {
+            showsSettings = true
+        } label: {
+            Label("Claude 设置", systemImage: "gearshape")
+        }
+        .accessibilityIdentifier("phone.menu.settings")
+
+        Button {
+            showsAudit = true
+        } label: {
+            Label("事件记录", systemImage: "list.bullet.rectangle")
+        }
+        .accessibilityIdentifier("phone.menu.audit")
+
+        Divider()
+
+        Button {
+            route = .entry
+        } label: {
+            Label("功能中心", systemImage: "square.grid.3x3")
+        }
+        .accessibilityIdentifier("phone.menu.entry")
+    }
+
+    private var chatTitle: String {
+        let title = agent.currentTitle
+        return title.isEmpty || title == PhoneConversation.untitled ? "云端对话" : title
+    }
+
+    // MARK: - Turn status
+
+    /// What the running turn is doing. One decision feeds the live transcript
+    /// row and the folded work's capsule, so they never describe it differently.
+    private var turnPhase: PhoneTurnPhase {
+        PhoneTurnStatus.phase(
+            messages: agent.messages,
+            streamingText: agent.streamingText,
+            isRunning: agent.isRunning,
+            approvalTool: agent.pendingApproval?.toolName
+        )
+    }
+
+    /// Seconds the running turn has lasted, for the live row's spoken label.
+    /// - Parameter date: the tick the row is drawing.
+    /// - Returns: elapsed seconds, or nil before a turn has started.
+    private func started(at date: Date) -> TimeInterval? {
+        guard let start = agent.turnStartedAt else { return nil }
+        return max(0, date.timeIntervalSince(start))
+    }
+
+    /// The cache monitor's current conclusion, shown until dismissed.
     /// The cache monitor's current conclusion, shown until dismissed.
     @ViewBuilder
     private var cacheNoticeBar: some View {
@@ -352,184 +646,71 @@ struct PhoneAgentView: View {
         }
     }
 
-    private var segmented: some View {
-        HStack(spacing: 6) {
-            segmentButton(0, "对话")
-            segmentButton(1, "能力市场")
-        }
-        .padding(4)
-        .background(AgentTheme.surfaceMuted, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
-        .padding(.horizontal, 20)
-        .padding(.bottom, 12)
-    }
+    // MARK: Transcript
 
-    private func segmentButton(_ value: Int, _ title: String) -> some View {
-        Button {
-            composerFocused = false
-            withAnimation(.easeInOut(duration: 0.18)) { segment = value }
-        } label: {
-            Text(title)
-                .font(.subheadline.weight(.semibold))
-                .foregroundStyle(segment == value ? AgentTheme.ink : AgentTheme.inkSecondary)
-                .frame(maxWidth: .infinity)
-                .padding(.vertical, 9)
-                .background(
-                    segment == value ? AgentTheme.surface : Color.clear,
-                    in: RoundedRectangle(cornerRadius: 12, style: .continuous)
-                )
-        }
-        .buttonStyle(.plain)
-        .accessibilityIdentifier("phone.segment.\(value)")
-    }
-
-    // MARK: Phase
-
-    /// What the local agent is doing while a turn runs.
-    private enum PhonePhase: Equatable {
-        case thinking
-        case writing
-        case tool(String)
-
-        var title: String {
-            switch self {
-            case .thinking: "Tomato 正在思考…"
-            case .writing: "正在写回答…"
-            case let .tool(name): "正在处理 \(name)…"
-            }
-        }
-    }
-
-    /// The live phase, or nil when the agent is idle.
-    private var phase: PhonePhase? {
-        guard agent.isRunning else { return nil }
-        if !agent.streamingText.isEmpty {
-            return .writing
-        }
-        if let last = agent.messages.last,
-           last.role == .tool,
-           let name = last.toolName,
-           !name.isEmpty
-        {
-            return .tool(name)
-        }
-        return .thinking
-    }
-
-    /// The clock under the segmented control: without it a thinking turn looks
-    /// like a stalled transcript between the last tool card and the composer.
-    @ViewBuilder
-    private var turnStatus: some View {
-        if let phase {
-            TimelineView(.periodic(from: .now, by: 1)) { context in
-                HStack(spacing: 7) {
-                    ProgressView()
-                        .controlSize(.mini)
-                        .tint(AgentTheme.accent)
-                    Text(phase.title)
-                        .font(.caption)
-                        .foregroundStyle(AgentTheme.inkSecondary)
-                        .lineLimit(1)
-                    Spacer(minLength: 6)
-                    if let elapsed = elapsedText(now: context.date) {
-                        Text(elapsed)
-                            .font(.caption2.monospacedDigit().weight(.medium))
-                            .foregroundStyle(AgentTheme.accent)
-                            .contentTransition(.numericText())
-                    }
-                }
-                // One pill instead of a bare line: the running state sits in the
-                // transcript like an element, not like a stray caption.
-                .padding(.horizontal, 12)
-                .padding(.vertical, 7)
-                .background(AgentTheme.surfaceMuted, in: Capsule())
-                .overlay(Capsule().strokeBorder(AgentTheme.border.opacity(0.6), lineWidth: 0.5))
-                .padding(.horizontal, 16)
-                .padding(.bottom, 6)
-                .accessibilityElement(children: .combine)
-                .accessibilityLabel(statusLabel(phase, now: context.date))
-            }
-            .accessibilityIdentifier("phone.status")
-        }
-    }
-
-    /// Seconds the current local turn has lasted.
-    /// - Parameter now: current time from the timeline.
-    /// - Returns: compact text, or nil before the turn has a start.
-    private func elapsedText(now: Date) -> String? {
-        guard let turnStartedAt else { return nil }
-        let seconds = max(0, now.timeIntervalSince(turnStartedAt))
-        let whole = Int(seconds.rounded())
-        if whole < 60 {
-            return "\(whole)s"
-        }
-        return String(format: "%dm %02ds", whole / 60, whole % 60)
-    }
-
-    /// One spoken sentence for the status row.
-    /// - Parameters:
-    ///   - phase: current phase.
-    ///   - now: current time.
-    /// - Returns: the VoiceOver label.
-    private func statusLabel(_ phase: PhonePhase, now: Date) -> String {
-        guard let turnStartedAt else { return phase.title }
-        let seconds = Int(max(0, now.timeIntervalSince(turnStartedAt)).rounded())
-        return "\(phase.title)，已用 \(seconds) 秒"
-    }
-
-    // MARK: Chat
-
-    private var chat: some View {
-        VStack(spacing: 0) {
-            ScrollViewReader { proxy in
-                ScrollView {
-                    LazyVStack(alignment: .leading, spacing: 12) {
-                        if agent.messages.isEmpty {
-                            if agent.isLoadingHistory {
-                                historyLoading
-                            } else {
-                                greeting
-                            }
-                        }
-                        ForEach(displayEntries) { entry in
-                            switch entry {
-                            case let .message(message):
-                                row(message)
-                                    .id(entry.id)
-                            case let .process(id, items, running):
-                                PhoneProcessGroup(items: items, running: running)
-                                    .id(id)
-                            }
-                        }
-                        if !agent.streamingText.isEmpty {
-                            streamingRow
-                                .id("streaming")
-                        }
-                        if let error = agent.errorMessage {
-                            Text(error)
-                                .font(.caption)
-                                .foregroundStyle(AgentTheme.danger)
-                                .padding(.horizontal, 4)
+    private var transcript: some View {
+        ScrollViewReader { proxy in
+            ScrollView {
+                LazyVStack(alignment: .leading, spacing: 16) {
+                    if agent.messages.isEmpty {
+                        if agent.isLoadingHistory {
+                            historyLoading
+                        } else {
+                            greeting
                         }
                     }
-                    .padding(.horizontal, 16)
-                    .padding(.top, 4)
-                    .padding(.bottom, 16)
+                    ForEach(displayEntries) { entry in
+                        switch entry {
+                        case let .message(message):
+                            row(message)
+                                .id(entry.id)
+                        case let .process(id, items, running, _):
+                            PhoneProcessGroup(
+                                items: items,
+                                running: running,
+                                phase: running ? turnPhase : .idle,
+                                startedAt: running ? agent.turnStartedAt : nil,
+                                open: entry.isExpanded
+                            ) {
+                                toggleWork(id)
+                            }
+                            .id(id)
+                        }
+                    }
+                    if showsLiveTurnRow {
+                        liveTurnRow
+                            .id("live-turn")
+                    }
+                    if !agent.streamingText.isEmpty {
+                        streamingRow
+                            .id("streaming")
+                    }
+                    if let error = agent.errorMessage {
+                        Text(error)
+                            .font(.caption)
+                            .foregroundStyle(AgentTheme.danger)
+                            .padding(.horizontal, 4)
+                    }
                 }
-                .onChange(of: agent.messages.count) { _, _ in scheduleScroll(proxy) }
-                // Two conversations can hold the same number of messages, so a
-                // switch scrolls on its own identity rather than on the count.
-                .onChange(of: agent.activeConversationId) { _, _ in scheduleScroll(proxy) }
-                .onChange(of: agent.streamingText) { _, _ in scheduleScroll(proxy) }
-                .onChange(of: agent.streamingReasoning) { _, _ in scheduleScroll(proxy) }
-                .scrollDismissesKeyboard(.immediately)
-                // A tap on the transcript belongs to the text; its links open
-                // pages. The composer's collapse control and a drag still put
-                // the keyboard away.
+                .padding(.horizontal, 18)
+                .padding(.top, 16)
+                .padding(.bottom, 20)
             }
-            if !auth.isSignedIn {
-                loginNotice
+            .onAppear { scrollProxy = proxy }
+            .onChange(of: agent.messages.count) { _, _ in scheduleScroll(proxy) }
+            // Two conversations can hold the same number of messages, so a
+            // switch scrolls on its own identity rather than on the count.
+            .onChange(of: agent.activeConversationId) { _, _ in
+                scrollProxy = proxy
+                scheduleScroll(proxy)
             }
-            composer
+            // An arriving answer, and the same answer settling into its durable
+            // row, both put new text at the bottom; the stream is read as a
+            // value rather than chunk by chunk.
+            .onChange(of: agent.streamingText == "") { _, _ in scheduleScroll(proxy) }
+            .onChange(of: agent.streamingReasoning == "") { _, _ in scheduleScroll(proxy) }
+            .onChange(of: agent.isRunning) { _, _ in scheduleScroll(proxy) }
+            .scrollDismissesKeyboard(.immediately)
         }
     }
 
@@ -538,8 +719,52 @@ struct PhoneAgentView: View {
         PhoneTranscript.entries(
             from: agent.messages,
             liveReasoning: agent.streamingReasoning,
-            isRunning: agent.isRunning
+            isRunning: agent.isRunning,
+            opened: openedWork
         )
+    }
+
+    /// Whether the tail of the transcript needs a live line of its own.
+    ///
+    /// A running turn whose work is already on the page reports its phase on the
+    /// folded capsule; a turn that has produced nothing yet — the wait before the
+    /// first token — has no such row, and an empty space below the last message
+    /// reads as a dead screen.
+    private var showsLiveTurnRow: Bool {
+        guard agent.isRunning, agent.streamingText.isEmpty else { return false }
+        guard case let .process(_, _, running, _)? = displayEntries.last else { return true }
+        return !running
+    }
+
+    /// The row that stands where the next transcript row will land.
+    private var liveTurnRow: some View {
+        TimelineView(.periodic(from: .now, by: 1)) { context in
+            HStack(spacing: 8) {
+                CloudTypingDots()
+                Text(turnPhase.title)
+                    .font(.caption)
+                    .foregroundStyle(AgentTheme.inkSecondary)
+                    .lineLimit(1)
+                Spacer(minLength: 6)
+                if let started = started(at: context.date) {
+                    Text(PhoneTurnStatus.elapsedText(started))
+                        .font(.caption2.monospacedDigit())
+                        .foregroundStyle(AgentTheme.inkSecondary)
+                        .contentTransition(.numericText())
+                }
+            }
+            .accessibilityElement(children: .combine)
+            .accessibilityLabel(turnPhase.spoken(started(at: context.date)))
+        }
+        .padding(.horizontal, 12)
+        .padding(.vertical, 10)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(AgentTheme.surface, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: 12, style: .continuous)
+                .strokeBorder(AgentTheme.border, lineWidth: 1)
+        )
+        .accessibilityIdentifier("phone.liveTurn")
     }
 
     /// Search needs a Feishu session, so the tab offers the sign-in in place
@@ -578,16 +803,20 @@ struct PhoneAgentView: View {
 
     private var greeting: some View {
         VStack(alignment: .leading, spacing: 12) {
-            Text("你好，我是 Tomato")
+            Text("你好，我是 Claude")
                 .font(.headline)
                 .foregroundStyle(AgentTheme.ink)
-            Text("我会用你配置的模型和已安装的能力帮你做事。数据来自 MCP，记忆留在个人记忆里。")
-                .font(.subheadline)
-                .foregroundStyle(AgentTheme.inkSecondary)
-                .fixedSize(horizontal: false, vertical: true)
-            HStack(spacing: 8) {
-                chip("帮我记住：我常喝美式") { agent.send("帮我记住：我常喝美式") }
-                chip("你能做什么？") { agent.send("你能做什么？") }
+            GreetingChipFlow(spacing: 8) {
+                ForEach(greetingTags, id: \.title) { tag in
+                    GreetingChip(
+                        title: tag.title,
+                        prompt: tag.prompt,
+                        identifier: tag.identifier
+                    ) { prompt in
+                        // Fill the composer draft only; the user sends explicitly.
+                        draft = prompt
+                    }
+                }
             }
         }
         .padding(16)
@@ -599,6 +828,23 @@ struct PhoneAgentView: View {
         )
         .padding(.bottom, 4)
     }
+
+    /// Marketing scenario suggestions for the empty chat greeting. Tapping a
+    /// tag drops its prompt into the composer draft instead of sending it.
+    private struct GreetingTag {
+        let title: String
+        let prompt: String
+        let identifier: String
+    }
+
+    private let greetingTags: [GreetingTag] = [
+        GreetingTag(title: "文案生成", prompt: "帮我写一段种草文案", identifier: "phone.greeting.tag.copywriting"),
+        GreetingTag(title: "海报创意", prompt: "帮我构思一组海报创意", identifier: "phone.greeting.tag.poster"),
+        GreetingTag(title: "投放复盘", prompt: "帮我复盘这次投放的效果", identifier: "phone.greeting.tag.review"),
+        GreetingTag(title: "选题策划", prompt: "帮我策划一批内容选题", identifier: "phone.greeting.tag.topics"),
+        GreetingTag(title: "达人建联", prompt: "帮我整理一批适合建联的达人", identifier: "phone.greeting.tag.creator"),
+        GreetingTag(title: "数据解读", prompt: "帮我解读这份投放数据", identifier: "phone.greeting.tag.data"),
+    ]
 
     /// Shown while the on-disk history is being read. The greeting would claim
     /// an empty history the read has not confirmed yet.
@@ -621,18 +867,6 @@ struct PhoneAgentView: View {
         .padding(.bottom, 4)
     }
 
-    private func chip(_ title: String, action: @escaping () -> Void) -> some View {
-        Button(action: action) {
-            Text(title)
-                .font(.caption.weight(.medium))
-                .foregroundStyle(AgentTheme.accent)
-                .padding(.horizontal, 12)
-                .padding(.vertical, 8)
-                .background(AgentTheme.accent.opacity(0.08), in: Capsule())
-        }
-        .buttonStyle(.plain)
-    }
-
     @ViewBuilder
     private func row(_ message: AgentMessage) -> some View {
         switch message.role {
@@ -650,12 +884,11 @@ struct PhoneAgentView: View {
 
     /// One assistant answer. Its thinking and tool work live in the turn's folded
     /// process row, built by `PhoneTranscript`.
-    /// - Parameter message: the assistant message.
     @ViewBuilder
     private func assistantRow(_ message: AgentMessage) -> some View {
         if !message.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-            answerBlock {
-                assistantBubble(message.text)
+            CloudAgentRow(sign: assistantSign) {
+                MarkdownView(text: message.text)
             }
             .contextMenu {
                 Button("复制") { UIPasteboard.general.string = message.text }
@@ -664,81 +897,23 @@ struct PhoneAgentView: View {
         }
     }
 
-    /// One answer with the phone's mark in the gutter, so a reply reads as the
-    /// assistant speaking rather than as a floating card.
-    /// - Parameter content: the bubble the answer draws.
-    /// - Returns: the marked row.
-    private func answerBlock(@ViewBuilder content: () -> some View) -> some View {
-        HStack(alignment: .top, spacing: 8) {
-            assistantMark
-                .padding(.top, 2)
-            content()
-                .frame(maxWidth: 560, alignment: .leading)
-        }
-        .frame(maxWidth: .infinity, alignment: .leading)
+    /// Cloud assistant signature: `Tomato · {模型名}` (spec §4.2.2).
+    private var assistantSign: String {
+        "Claude · \(modelLabel)"
     }
 
-    /// Small identity mark beside an answer: brand red, one letter, no pretence
-    /// at being a logo.
-    private var assistantMark: some View {
-        IconChip(systemImage: "sparkles", side: 24)
-    }
-
-    /// One answer bubble. The font is the transcript size, so a long turn scans
-    /// like a conversation instead of a document.
-    ///
-    /// The local agent writes the same Markdown the Host one does, including
-    /// fenced diagrams; drawing it through `MarkdownView` gives the phone the
-    /// same headings, code, and Mermaid rendering instead of one text run.
-    /// - Parameter text: Markdown the model wrote.
-    private func assistantBubble(_ text: String) -> some View {
-        phoneBubble {
-            MarkdownView(text: text)
-        }
-    }
-
-    /// The answer while it arrives, before the final Markdown pass.
-    ///
-    /// A partial fence would make the diagram renderer work on every chunk, so
-    /// the live text stays one inline run and becomes the richer bubble once the
-    /// message settles.
-    /// - Parameter text: text streamed so far.
-    private func streamingBubble(_ text: String) -> some View {
-        phoneBubble {
-            markdown(text)
-                .font(AgentTheme.messageFont)
-                .lineSpacing(2)
-                .foregroundStyle(AgentTheme.ink)
-        }
-    }
-
-    /// Surface shared by the finished and streaming answer bubbles.
-    /// - Parameter content: what the bubble draws.
-    /// - Returns: the content on the phone's card surface.
-    private func phoneBubble(@ViewBuilder content: () -> some View) -> some View {
-        content()
-            .padding(.horizontal, 13)
-            .padding(.vertical, 11)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .background(AgentTheme.surface, in: RoundedRectangle(cornerRadius: AgentTheme.bubbleRadius, style: .continuous))
-            .overlay(
-                RoundedRectangle(cornerRadius: AgentTheme.bubbleRadius, style: .continuous)
-                    .strokeBorder(AgentTheme.border, lineWidth: 1)
-            )
-    }
-
-    /// The answer as it arrives. It occupies the same bubble the finished row
+    /// The answer as it arrives. It occupies the same row the finished message
     /// will, with a cursor-like dot so a slow first token still shows activity.
     private var streamingRow: some View {
-        answerBlock {
-            phoneBubble {
-                HStack(alignment: .lastTextBaseline, spacing: 2) {
+        CloudAgentRow(sign: assistantSign) {
+            HStack(alignment: .lastTextBaseline, spacing: 2) {
+                if agent.streamingText.isEmpty {
+                    CloudTypingDots()
+                } else {
                     markdown(agent.streamingText)
-                        .font(AgentTheme.messageFont)
+                        .font(AgentTheme.proseFont)
                         .lineSpacing(2)
                         .foregroundStyle(AgentTheme.ink)
-                    // A caret, not an animation: the phone's own frame probe and
-                    // UI tests treat a forever-running animation as a hang.
                     RoundedRectangle(cornerRadius: 1, style: .continuous)
                         .fill(AgentTheme.accent.opacity(0.85))
                         .frame(width: 2, height: 14)
@@ -751,7 +926,6 @@ struct PhoneAgentView: View {
 
     /// One owner turn: staged photos first, then a document badge, then the text
     /// bubble. A prompt may carry any subset.
-    /// - Parameter message: the user turn.
     private func userRow(_ message: AgentMessage) -> some View {
         let files = message.attachmentList
         let images = files.filter { $0.kind == .image }
@@ -783,29 +957,13 @@ struct PhoneAgentView: View {
                 .overlay(Capsule().strokeBorder(AgentTheme.border, lineWidth: 1))
             }
             if !message.text.isEmpty {
-                Text(message.text)
-                    .font(AgentTheme.messageFont)
-                    .lineSpacing(2)
-                    .foregroundStyle(TomatoContainer.primary.label)
-                    .padding(.horizontal, 13)
-                    .padding(.vertical, 10)
-                    .background(
-                        TomatoContainer.primary.fill,
-                        in: UnevenRoundedRectangle(
-                            topLeadingRadius: AgentTheme.bubbleRadius,
-                            bottomLeadingRadius: AgentTheme.bubbleRadius,
-                            bottomTrailingRadius: 6,
-                            topTrailingRadius: AgentTheme.bubbleRadius,
-                            style: .continuous
-                        )
-                    )
+                CloudUserBubble(text: message.text)
                     .contextMenu {
                         Button("复制") { UIPasteboard.general.string = message.text }
                     }
                     .accessibilityIdentifier("phone.message.user.\(message.id)")
             }
         }
-        .frame(maxWidth: 300, alignment: .trailing)
         .frame(maxWidth: .infinity, alignment: .trailing)
     }
 
@@ -855,7 +1013,6 @@ struct PhoneAgentView: View {
     }
 
     /// The service is waiting on a tool approval; both decisions are explicit.
-    /// - Parameter approval: the pending request.
     private func approvalBar(_ approval: AgentServiceApproval) -> some View {
         VStack(alignment: .leading, spacing: 8) {
             Text("服务端要执行：\(approval.toolName)")
@@ -878,6 +1035,8 @@ struct PhoneAgentView: View {
         .background(AgentTheme.surface, in: RoundedRectangle(cornerRadius: 12))
         .padding(.horizontal, 16)
     }
+
+    // MARK: Composer
 
     private var composer: some View {
         VStack(spacing: 8) {
@@ -920,194 +1079,156 @@ struct PhoneAgentView: View {
                     onFinish: { finishVoice() }
                 )
             }
-            VStack(alignment: .leading, spacing: 6) {
-                modelRow
-                HStack(alignment: .bottom, spacing: 8) {
-                    if inputMode == .typing {
-                        inputField
-                    } else {
-                        VoiceInputBar(
-                            dictation: dictation,
-                            dragUp: $dragUp,
-                            identifier: "phone.composer.holdToTalk",
-                            onFinish: finishVoice,
-                            onCancel: { dictation.cancel() }
-                        )
-                    }
-                    sendButton
-                }
-                toolbar
+            chipsRow
+            if attachExpanded {
+                attachGrid
             }
-            .padding(12)
-            .background(AgentTheme.surface, in: RoundedRectangle(cornerRadius: AgentTheme.cardRadius, style: .continuous))
-            .overlay(
-                RoundedRectangle(cornerRadius: AgentTheme.cardRadius, style: .continuous)
-                    .strokeBorder(
-                        composerFocused ? TomatoLine.brandSoft : AgentTheme.border,
-                        lineWidth: 1
-                    )
-            )
-            .shadow(
-                color: TomatoShadow.flat.color,
-                radius: TomatoShadow.flat.radius,
-                y: TomatoShadow.flat.y
-            )
-            .animation(.easeOut(duration: 0.16), value: composerFocused)
+            inputRow
         }
-        .padding(.horizontal, 16)
-        .padding(.vertical, 10)
-        .background(AgentTheme.canvas.ignoresSafeArea(edges: .bottom))
-    }
-
-    @State private var draft = ""
-
-    // MARK: Composer
-
-    /// The model and reasoning chips: each opens its own sheet, because the two
-    /// choices are independent.
-    private var modelRow: some View {
-        HStack(spacing: 6) {
-            ModelChoiceChip(title: AgentBackendStore.serviceModelRoute ?? "默认模型", identifier: "phone.composer.model") {
-                composerFocused = false
-                picker = .model
-            }
-            .layoutPriority(1)
-            Spacer(minLength: 0)
-            Button {
-                UIImpactFeedbackGenerator(style: .light).impactOccurred()
-                withAnimation(.spring(response: 0.34, dampingFraction: 0.82)) {
-                    tabMenu.expanded = true
-                }
-            } label: {
-                Image(systemName: "square.grid.2x2")
-                    .font(.footnote.weight(.semibold))
-                    .foregroundStyle(AgentTheme.accent)
-                    .frame(width: 30, height: 30)
-                    .background(AgentTheme.surfaceMuted, in: Circle())
-                    .frame(width: 44, height: 32)
-                    .contentShape(Rectangle())
-            }
-            .buttonStyle(.plain)
-            .accessibilityLabel("切换页面")
-            .accessibilityHint("打开页面列表")
-            .accessibilityIdentifier("phone.tabMenu")
+        .padding(.horizontal, 12)
+        .padding(.top, 10)
+        .padding(.bottom, 10)
+        .background(AgentTheme.surface)
+        .overlay(alignment: .top) {
+            Rectangle().fill(AgentTheme.line).frame(height: 1)
         }
-        .padding(.horizontal, 2)
-        .padding(.top, 2)
     }
 
-    private var inputField: some View {
-        TextField("问点什么，或者让我记住一件事", text: $draft, axis: .vertical)
-            .lineLimit(1 ... 4)
-            .focused($composerFocused)
-            .font(AgentTheme.inputFont)
-            .padding(.horizontal, 6)
-            .padding(.top, 4)
-            .accessibilityIdentifier("phone.composer.input")
+    /// `.chips`: horizontal scroll, hidden indicator, gap 8, bottom margin 8.
+    private var chipsRow: some View {
+        ScrollView(.horizontal, showsIndicators: false) {
+            HStack(spacing: 8) {
+                ModelChoiceChip(title: modelLabel, identifier: "phone.composer.model") {
+                    composerFocused = false
+                    picker = .model
+                }
+                .layoutPriority(1)
+                EffortChoiceChip(
+                    title: AgentReasoningLevel.title(for: config.reasoningEffort),
+                    isActive: config.reasoningEffort != nil,
+                    identifier: "phone.composer.effort"
+                ) {
+                    composerFocused = false
+                    picker = .reasoning
+                }
+                CloudCChip(icon: "paperclip", title: "附件", active: attachExpanded) {
+                    attachExpanded.toggle()
+                }
+                .accessibilityIdentifier("phone.composer.attach")
+            }
+        }
+        .padding(.bottom, 8)
     }
 
-    /// Photo library, camera, document, and the way back out of the keyboard.
-    private var toolbar: some View {
-        HStack(spacing: 8) {
+    /// `.attach`: 4-column grid, gap 8, bottom margin 8.
+    private var attachGrid: some View {
+        let columns = [
+            GridItem(.flexible(), spacing: 8),
+            GridItem(.flexible(), spacing: 8),
+            GridItem(.flexible(), spacing: 8),
+            GridItem(.flexible(), spacing: 8),
+        ]
+        return LazyVGrid(columns: columns, spacing: 8) {
+            CloudAttachButton(icon: "camera", title: "拍照") { openCamera() }
+                .accessibilityLabel("拍照")
+                .accessibilityIdentifier("phone.composer.camera")
             PhotosPicker(
                 selection: $pickerItems,
                 maxSelectionCount: max(1, 4 - photos.count),
                 matching: .images
             ) {
-                composerIcon("photo.on.rectangle")
+                CloudAttachLabel(icon: "photo.on.rectangle", title: "相册")
             }
-            .buttonStyle(.plain)
             .disabled(photos.count >= 4)
             .accessibilityLabel("附加照片")
             .accessibilityIdentifier("phone.composer.photo")
-
-            Button(action: openCamera) {
-                composerIcon("camera")
-            }
-            .buttonStyle(.plain)
-            .accessibilityLabel("拍照")
-            .accessibilityIdentifier("phone.composer.camera")
-
-            Button {
+            CloudAttachButton(icon: "paperclip", title: "文件") {
                 composerFocused = false
                 showsImporter = true
-            } label: {
-                composerIcon("paperclip")
             }
-            .buttonStyle(.plain)
             .accessibilityLabel("附加文档")
             .accessibilityIdentifier("phone.composer.document")
-
-            if inputMode == .typing {
-                Button(action: enterVoiceMode) {
-                    composerIcon("mic")
-                }
-                .buttonStyle(.plain)
+            CloudAttachButton(icon: "mic", title: "语音") { enterVoiceMode() }
                 .accessibilityLabel("语音输入")
                 .accessibilityIdentifier("phone.composer.mic")
+        }
+        .padding(.bottom, 8)
+    }
+
+    private var inputRow: some View {
+        HStack(alignment: .bottom, spacing: 8) {
+            if inputMode == .typing {
+                inputField
             } else {
-                Button(action: leaveVoiceMode) {
-                    composerIcon("keyboard")
-                }
-                .buttonStyle(.plain)
-                .accessibilityLabel("切回键盘")
-                .accessibilityIdentifier("phone.composer.keyboard")
+                VoiceInputBar(
+                    dictation: dictation,
+                    dragUp: $dragUp,
+                    identifier: "phone.composer.holdToTalk",
+                    onFinish: finishVoice,
+                    onCancel: { dictation.cancel() }
+                )
             }
-
-            Spacer(minLength: 0)
-
-            if composerFocused, inputMode == .typing {
-                Button {
-                    composerFocused = false
-                } label: {
-                    composerIcon("keyboard.chevron.compact.down")
-                }
-                .buttonStyle(.plain)
-                .accessibilityLabel("收起输入框")
-                .accessibilityIdentifier("phone.composer.collapse")
-            }
+            sendButton
         }
     }
 
-    /// One 34-point tap target in the composer's toolbar.
-    /// - Parameter name: SF Symbol.
-    private func composerIcon(_ name: String) -> some View {
-        Image(systemName: name)
-            .font(.body)
-            .foregroundStyle(AgentTheme.inkSecondary)
-            .frame(width: 34, height: 34)
-            .contentShape(Circle())
+    private var inputField: some View {
+        TextField("给 Claude 发消息", text: $draft, axis: .vertical)
+            .lineLimit(1 ... 4)
+            .focused($composerFocused)
+            .font(AgentTheme.composerFont)
+            .padding(.horizontal, 12)
+            .padding(.vertical, 11)
+            .background(AgentTheme.canvas, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+            .overlay(
+                RoundedRectangle(cornerRadius: 14, style: .continuous)
+                    .strokeBorder(composerFocused ? TomatoBrand.solid : AgentTheme.line, lineWidth: 1)
+            )
+            .animation(.easeOut(duration: 0.16), value: composerFocused)
+            .accessibilityIdentifier("phone.composer.input")
     }
 
-    @ViewBuilder
+    /// `.send`: 44×44, 14pt radius. Running shows a tomato stop; a ready prompt
+    /// fills the signature gradient with a white glyph; otherwise the control is
+    /// a quiet outline tile.
     private var sendButton: some View {
         let hasContent = !draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
             || !photos.isEmpty
             || document != nil
-        Button {
+        return Button {
             if agent.isRunning {
                 agent.stop()
             } else {
                 send()
             }
         } label: {
-            Image(systemName: agent.isRunning ? "stop.fill" : "arrow.up")
-                .font(.footnote.weight(.bold))
-                .foregroundStyle(agent.isRunning || hasContent ? Color.white : AgentTheme.inkSecondary)
-                .frame(width: 38, height: 38)
-                .background {
-                    if agent.isRunning {
-                        Circle().fill(AgentTheme.accent)
-                    } else if hasContent {
-                        Circle().fill(AgentTheme.accentGradient)
-                    } else {
-                        Circle().fill(AgentTheme.surfaceMuted)
-                    }
+            Group {
+                if agent.isRunning {
+                    Image(systemName: "stop.fill")
+                        .font(.system(size: 16, weight: .semibold))
+                        .foregroundStyle(TomatoBrand.solid)
+                        .frame(width: 44, height: 44)
+                        .background(AgentTheme.surfaceMuted, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+                        .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).strokeBorder(AgentTheme.border, lineWidth: 1))
+                } else if hasContent {
+                    Image(systemName: "arrow.up")
+                        .font(.system(size: 18, weight: .semibold))
+                        .foregroundStyle(TomatoInk.onRed)
+                        .frame(width: 44, height: 44)
+                        .background(TomatoGradient.signature, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+                } else {
+                    Image(systemName: "arrow.up")
+                        .font(.system(size: 18, weight: .semibold))
+                        .foregroundStyle(TomatoInk.tertiary)
+                        .frame(width: 44, height: 44)
+                        .background(AgentTheme.surfaceMuted, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
                 }
+            }
+            .contentShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
         }
         .buttonStyle(.plain)
-        .disabled(!agent.isRunning && !hasContent)
-        .accessibilityLabel(agent.isRunning ? "停止" : "发送")
+        .disabled(!hasContent && !agent.isRunning)
+        .accessibilityLabel(agent.isRunning ? "停止回答" : "发送")
         .accessibilityIdentifier("phone.composer.send")
     }
 
@@ -1149,7 +1270,6 @@ struct PhoneAgentView: View {
     }
 
     /// Staged document, shown by name so the owner knows what rides along.
-    /// - Parameter document: the file already read to text.
     private func documentChip(_ document: AgentDocument) -> some View {
         HStack(spacing: 8) {
             Image(systemName: "doc.text")
@@ -1186,8 +1306,6 @@ struct PhoneAgentView: View {
         .frame(maxWidth: .infinity, alignment: .leading)
     }
 
-    /// Hand the staged prompt to the agent, then put the dock back in its
-    /// one-line state with the keyboard down.
     /// Replace the field with the hold-to-talk bar and ask for permission.
     private func enterVoiceMode() {
         guard inputMode == .typing else { return }
@@ -1220,23 +1338,55 @@ struct PhoneAgentView: View {
 
     /// Scroll once per burst: streaming text changes many times per second and
     /// an animation per token makes the transcript stutter.
-    /// - Parameter proxy: the transcript's scroll proxy.
+    ///
+    /// The followed row is pinned at its bottom edge: the newest text is the
+    /// news, and pinning a row's top edge on an answer that outgrows the screen
+    /// pulls the last line back up on the next chunk. The move is unanimated for
+    /// the same reason. The task sleeps until the next update instead of ending,
+    /// so a chunk that arrives mid-sleep is not dropped.
     private func scheduleScroll(_ proxy: ScrollViewProxy) {
         scrollWanted = true
         guard scrollTask == nil else { return }
         scrollTask = Task { @MainActor in
-            while scrollWanted {
-                scrollWanted = false
-                try? await Task.sleep(nanoseconds: 100_000_000)
-                let target: AnyHashable? = agent.streamingText.isEmpty
-                    ? displayEntries.last.map { AnyHashable($0.id) }
-                    : AnyHashable("streaming")
-                guard let target else { continue }
-                withAnimation(.easeOut(duration: 0.12)) {
-                    proxy.scrollTo(target, anchor: .bottom)
+            while true {
+                while scrollWanted {
+                    scrollWanted = false
+                    try? await Task.sleep(nanoseconds: 80_000_000)
+                    let plan = transcriptScrollPlan(
+                        streamingID: agent.streamingText.isEmpty ? nil : "streaming",
+                        entries: displayEntries.map(\.id),
+                        bottomID: "streaming"
+                    )
+                    guard let anchor = plan.anchor else { continue }
+                    // Unanimated: an animation on a page that grows several
+                    // times a second restarts from the previous offset and
+                    // makes the transcript drift and snap back.
+                    proxy.scrollTo(anchor, anchor: .bottom)
                 }
+                try? await Task.sleep(nanoseconds: 2_000_000_000)
+                guard !scrollWanted else { continue }
+                scrollTask = nil
+                return
             }
-            scrollTask = nil
+        }
+    }
+
+    /// Open or close one turn's work from its fold capsule.
+    ///
+    /// Which groups are open lives here rather than in each group's own state,
+    /// so a finished turn folds away by itself and an open fold survives the
+    /// next snapshot. The change animates while the page moves in the same
+    /// transaction, so the capsule opens and the newest text stays in view
+    /// instead of the fold jumping the transcript twice.
+    /// - Parameter id: identity of the work group.
+    private func toggleWork(_ id: String) {
+        if !openedWork.insert(id).inserted {
+            openedWork.remove(id)
+        }
+        withAnimation(.easeOut(duration: 0.18)) {
+            if let last = displayEntries.last {
+                scrollProxy?.scrollTo(last.id, anchor: .bottom)
+            }
         }
     }
 
@@ -1256,6 +1406,7 @@ struct PhoneAgentView: View {
         pickerItems = []
         document = nil
         attachError = nil
+        attachExpanded = false
         composerFocused = false
         agent.send(text, images: images, document: file)
     }
@@ -1271,7 +1422,6 @@ struct PhoneAgentView: View {
     }
 
     /// Downscale a capture or library photo and stage it.
-    /// - Parameter image: the full-size image.
     private func stage(_ image: UIImage) {
         guard photos.count < 4 else {
             attachError = "一次最多带 4 张照片"
@@ -1286,7 +1436,6 @@ struct PhoneAgentView: View {
     }
 
     /// Load and stage each picked library photo.
-    /// - Parameter items: picker selection.
     private func loadPickedPhotos(_ items: [PhotosPickerItem]) {
         Task { @MainActor in
             for item in items {
@@ -1310,7 +1459,6 @@ struct PhoneAgentView: View {
     }
 
     /// Read a chosen document while its security scope is open.
-    /// - Parameter result: the file importer's result.
     private func read(_ result: Result<[URL], Error>) {
         switch result {
         case let .success(urls):
@@ -1339,12 +1487,54 @@ struct PhoneAgentView: View {
         ByteCountFormatter.string(fromByteCount: Int64(bytes), countStyle: .file)
     }
 
-    // MARK: Market
+    /// Start a blank conversation and move to the chat page. An agent seed would
+    /// normally prepend its introduction message; the shared core has no public
+    /// append-message API, so that seed copy stays a documented residual gap.
+    private func openNewChat(agent seed: CloudAgentSeed?) {
+        composerFocused = false
+        showsAgentMarket = false
+        agent.startNewConversation()
+        route = .chat
+        if seed != nil {
+            showToast("已进入 \(seed?.name ?? "智能体") 的新对话")
+        }
+    }
 
-    private var market: some View {
-        VStack(spacing: 0) {
-            HStack(spacing: 6) {
+    /// Open one stored conversation and move to the chat page.
+    private func openConversation(_ id: String) {
+        composerFocused = false
+        agent.selectConversation(id)
+        route = .chat
+    }
+
+    // MARK: Capability catalogue (entry page)
+
+    private var capabilitySection: some View {
+        VStack(spacing: 10) {
+            DemoSectionHead(title: "能力管理")
+            capabilityKindRow
+            if installed(for: marketKind).isEmpty {
+                Text(emptyText(for: marketKind))
+                    .font(.caption)
+                    .foregroundStyle(AgentTheme.inkSecondary)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(16)
+                    .background(AgentTheme.surface, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+            }
+            ForEach(installed(for: marketKind)) { capability in
+                capabilityCard(capability)
+            }
+            recommended
+            addCard
+        }
+        .padding(.horizontal, 18)
+    }
+
+    private var capabilityKindRow: some View {
+        ScrollView(.horizontal, showsIndicators: false) {
+            HStack(spacing: 8) {
                 ForEach(AgentCapabilityKind.allCases) { kind in
+                    let on = marketKind == kind
                     Button {
                         withAnimation(.easeInOut(duration: 0.16)) { marketKind = kind }
                     } label: {
@@ -1353,40 +1543,18 @@ struct PhoneAgentView: View {
                             Text(kind.title)
                         }
                         .font(.caption.weight(.semibold))
-                        .foregroundStyle(marketKind == kind ? AgentTheme.accent : AgentTheme.inkSecondary)
+                        .foregroundStyle(on ? AgentTheme.onRed : AgentTheme.inkSecondary)
                         .padding(.horizontal, 12)
-                        .padding(.vertical, 8)
+                        .frame(minHeight: 36)
                         .background(
-                            marketKind == kind ? AgentTheme.accent.opacity(0.10) : AgentTheme.surface,
+                            on ? AnyShapeStyle(TomatoGradient.signature) : AnyShapeStyle(AgentTheme.surface),
                             in: Capsule()
                         )
+                        .overlay(Capsule().strokeBorder(on ? Color.clear : AgentTheme.border, lineWidth: 1))
                     }
                     .buttonStyle(.plain)
                     .accessibilityIdentifier("market.kind.\(kind.rawValue)")
                 }
-                Spacer()
-            }
-            .padding(.horizontal, 16)
-            .padding(.bottom, 8)
-
-            ScrollView {
-                LazyVStack(spacing: 12) {
-                    if installed(for: marketKind).isEmpty {
-                        Text(emptyText(for: marketKind))
-                            .font(.caption)
-                            .foregroundStyle(AgentTheme.inkSecondary)
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                            .padding(16)
-                            .background(AgentTheme.surface, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
-                    }
-                    ForEach(installed(for: marketKind)) { capability in
-                        capabilityCard(capability)
-                    }
-                    recommended
-                    addCard
-                }
-                .padding(.horizontal, 16)
-                .padding(.bottom, 24)
             }
         }
     }
@@ -1534,7 +1702,6 @@ struct PhoneAgentView: View {
     }
 
     /// One catalog row: what it is, where it comes from, and its install action.
-    /// - Parameter entry: shipped capability declaration.
     private func catalogCard(_ entry: CapabilityCatalogEntry) -> some View {
         HStack(alignment: .top, spacing: 12) {
             Image(systemName: entry.kind.symbol)
@@ -1586,7 +1753,6 @@ struct PhoneAgentView: View {
     }
 
     /// Install, installing, or already present.
-    /// - Parameter entry: catalog row the owner may add.
     @ViewBuilder
     private func installControl(_ entry: CapabilityCatalogEntry) -> some View {
         if isInstalled(entry) {
@@ -1611,8 +1777,6 @@ struct PhoneAgentView: View {
     }
 
     /// Whether a catalog row is already in the capability table.
-    /// - Parameter entry: catalog row.
-    /// - Returns: true when the skill, MCP endpoint, or plugin is present.
     private func isInstalled(_ entry: CapabilityCatalogEntry) -> Bool {
         switch entry.kind {
         case .mcp:
@@ -1625,7 +1789,6 @@ struct PhoneAgentView: View {
     }
 
     /// Install one catalog row; remote entries connect before they appear.
-    /// - Parameter entry: shipped capability declaration.
     private func install(_ entry: CapabilityCatalogEntry) {
         installError = nil
         switch entry.kind {
@@ -1647,73 +1810,6 @@ struct PhoneAgentView: View {
                     installError = "\(entry.name)：\(error.localizedDescription)"
                 }
             }
-        }
-    }
-}
-
-// MARK: - Model settings}
-
-// MARK: - Model settings
-
-/// Model endpoint, key, and model id for the local agent.
-struct AgentModelSettingsView: View {
-    @Environment(\.dismiss) private var dismiss
-    @ObservedObject private var agent = PhoneAgentModel.shared
-    @ObservedObject private var auth = AccountAuthStore.shared
-    @State private var showsLogin = false
-
-    var body: some View {
-        NavigationStack {
-            Form {
-                Section {
-                    LabeledContent("运行位置", value: "公司 agent_service")
-                    if auth.isSignedIn {
-                        LabeledContent("账号", value: "已登录")
-                        Button("退出登录", role: .destructive) {
-                            auth.clear()
-                            agent.startNewConversation()
-                        }
-                    } else {
-                        Button("飞书登录") { showsLogin = true }
-                            .accessibilityIdentifier("phone.settings.login")
-                    }
-                } header: {
-                    Text("Agent")
-                } footer: {
-                    Text("模型调用、工具与会话都在公司 agent_service；手机不保存模型 Key。")
-                }
-
-                Section {
-                    LabeledContent("当前模型", value: AgentBackendStore.serviceModelRoute ?? "服务端默认")
-                } header: {
-                    Text("模型")
-                } footer: {
-                    Text("在对话页的模型芯片里切换；选择会写回当前会话，下一条消息生效。")
-                }
-
-                Section {
-                    LabeledContent("服务端", value: AgentBackendStore.serviceBase.host ?? "测试环境")
-                } header: {
-                    Text("连接")
-                } footer: {
-                    Text("固定接入公司 agent_service 测试服务端，无需配置地址。")
-                }
-            }
-            .navigationTitle("Tomato Phone 设置")
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .confirmationAction) {
-                    Button("完成") { dismiss() }
-                }
-            }
-            .sheet(isPresented: $showsLogin) {
-                FeishuLoginSheet(base: CompanyAuth.baseURL) { session, _ in
-                    auth.save(sessionId: session, searchBaseURL: CompanyAuth.baseURL.absoluteString)
-                    Task { await agent.refreshServiceConversations() }
-                }
-                .tomatoSheet([.large])
-            }
-            .presentationDragIndicator(.visible)
         }
     }
 }
@@ -1809,6 +1905,71 @@ struct SkillInstallSheet: View {
     }
 }
 
+// MARK: - Model settings
+
+/// Model endpoint, key, and model id for the local agent.
+struct AgentModelSettingsView: View {
+    @Environment(\.dismiss) private var dismiss
+    @ObservedObject private var agent = PhoneAgentModel.shared
+    @ObservedObject private var auth = AccountAuthStore.shared
+    @State private var showsLogin = false
+
+    var body: some View {
+        NavigationStack {
+            Form {
+                Section {
+                    LabeledContent("运行位置", value: "公司 agent_service")
+                    if auth.isSignedIn {
+                        LabeledContent("账号", value: "已登录")
+                        Button("退出登录", role: .destructive) {
+                            auth.clear()
+                            agent.startNewConversation()
+                        }
+                    } else {
+                        Button("飞书登录") { showsLogin = true }
+                            .accessibilityIdentifier("phone.settings.login")
+                    }
+                } header: {
+                    Text("Agent")
+                } footer: {
+                    Text("模型调用、工具与会话都在公司 agent_service；手机不保存模型 Key。")
+                }
+
+                Section {
+                    LabeledContent("当前模型", value: AgentBackendStore.serviceModelRoute ?? "服务端默认")
+                } header: {
+                    Text("模型")
+                } footer: {
+                    Text("在对话页的模型芯片里切换；选择会写回当前会话，下一条消息生效。")
+                }
+
+                Section {
+                    LabeledContent("服务端", value: AgentBackendStore.serviceBase.host ?? "测试环境")
+                } header: {
+                    Text("连接")
+                } footer: {
+                    Text("固定接入公司 agent_service 测试服务端，无需配置地址。")
+                }
+            }
+            .navigationTitle("Claude 设置")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("完成") { dismiss() }
+                }
+            }
+            .sheet(isPresented: $showsLogin) {
+                FeishuLoginSheet(base: CompanyAuth.baseURL) { session, _ in
+                    auth.save(sessionId: session, searchBaseURL: CompanyAuth.baseURL.absoluteString)
+                    Task { await agent.refreshServiceConversations() }
+                }
+                .tomatoSheet([.large])
+            }
+            .presentationDragIndicator(.visible)
+        }
+    }
+}
+
 // MARK: - Staged photos
 
 /// One JPEG staged for the next Tomato Phone prompt.
@@ -1885,10 +2046,6 @@ private struct AgentPhotoTile: View {
     }
 
     /// Decode straight to the tile size instead of materializing the original.
-    /// - Parameters:
-    ///   - data: encoded image bytes.
-    ///   - edge: longest edge in pixels the tile needs.
-    /// - Returns: the downsampled image, or a full decode when ImageIO refuses.
     private static func downsampled(_ data: Data, to edge: CGFloat) -> UIImage? {
         let options = [kCGImageSourceShouldCache: false] as CFDictionary
         guard let source = CGImageSourceCreateWithData(data as CFData, options) else {

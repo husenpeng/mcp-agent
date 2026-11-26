@@ -97,6 +97,21 @@ final class RetryPolicyTests: XCTestCase {
         XCTAssertEqual(HubError.transport(from: failure).errorDescription, "网络错误：示例失败")
     }
 
+    // MARK: Cancellation
+
+    /// A cancelled warm-up read is the view lifecycle, not a connection failure.
+    func testCancelledRequestIsCancellation() {
+        XCTAssertTrue(HubError.isCancellation(NSError(domain: NSURLErrorDomain, code: NSURLErrorCancelled)))
+        XCTAssertTrue(HubError.isCancellation(CancellationError()))
+    }
+
+    /// Real transport failures stay failures, whatever their code.
+    func testTransportFailuresAreNotCancellation() {
+        XCTAssertFalse(HubError.isCancellation(NSError(domain: NSURLErrorDomain, code: NSURLErrorTimedOut)))
+        XCTAssertFalse(HubError.isCancellation(NSError(domain: NSURLErrorDomain, code: NSURLErrorCannotConnectToHost)))
+        XCTAssertFalse(HubError.isCancellation(NSError(domain: "au.edu.example", code: NSURLErrorCancelled)))
+    }
+
     // MARK: Empty result
 
     /// A Host from another build answers `ok` with no value; that is a version

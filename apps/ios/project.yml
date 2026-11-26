@@ -35,6 +35,8 @@ targets:
           # a stray DerivedData here also makes XcodeGen emit duplicate tasks.
           - ".derived"
           - ".derived-device"
+          - ".derived*"
+          - "*-build.log"
           - ".playwright-mcp"
     settings:
       base:

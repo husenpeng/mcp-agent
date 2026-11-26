@@ -147,6 +147,12 @@ struct ChatStatusStrip: View {
     var onAnswer: () -> Void = {}
     /// Reconnects the dropped stream.
     var onRetry: () -> Void = {}
+    /// Opens the progress sheet. The capsule itself is the entry point now that
+    /// the old top-bar progress button has been removed.
+    var onOpenProgress: () -> Void = {}
+    /// Opens the Agent info sheet, reached from the capsule's long-press menu so
+    /// the action survives the top-bar cleanup.
+    var onOpenAgent: () -> Void = {}
 
     var body: some View {
         HStack(spacing: 8) {
@@ -209,7 +215,13 @@ struct ChatStatusStrip: View {
     private func pill(now: Date) -> some View {
         switch activity {
         case let .idle(state):
-            SessionStateBadge(state: state)
+            Button(action: onOpenProgress) {
+                SessionStateBadge(state: state)
+            }
+            .buttonStyle(TomatoPressableStyle())
+            .contentShape(Capsule())
+            .contextMenu { agentMenuItem }
+            .accessibilityHint("查看进度")
         case let .waiting(count):
             Button(action: onAnswer) {
                 capsule(count: count, now: now)
@@ -219,10 +231,25 @@ struct ChatStatusStrip: View {
             // approval it opens is the one thing the reader must reach; the
             // touch area grows well past the glyph without moving it.
             .contentShape(Rectangle().inset(by: -10))
+            .contextMenu {
+                Button("进度", action: onOpenProgress)
+                agentMenuItem
+            }
             .accessibilityHint("打开等待处理的问题")
         default:
-            capsule(count: nil, now: now)
+            Button(action: onOpenProgress) {
+                capsule(count: nil, now: now)
+            }
+            .buttonStyle(TomatoPressableStyle())
+            .contentShape(Capsule().inset(by: -6))
+            .contextMenu { agentMenuItem }
+            .accessibilityHint("查看进度")
         }
+    }
+
+    /// The Agent info entry, kept behind the capsule's long-press menu.
+    private var agentMenuItem: some View {
+        Button("Agent 信息", action: onOpenAgent)
     }
 
     /// The tinted capsule shared by every working phase.
@@ -317,7 +344,7 @@ struct ChatLiveRow: View {
         }
         .padding(.horizontal, 12)
         .padding(.vertical, 9)
-        .background(TomatoToken.bgLayer2, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+        .background(TomatoSurface.variant, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
         .overlay(
             RoundedRectangle(cornerRadius: 12, style: .continuous)
                 .strokeBorder(TomatoToken.borderL1, lineWidth: 0.5)

@@ -48,35 +48,46 @@ struct RoomDetailView: View {
             }
             feed
         }
-        .background(TomatoToken.bgBase)
+        .background(TomatoSurface.page)
         .navigationTitle(room?.name ?? "群聊")
         .navigationBarTitleDisplayMode(.inline)
         .toolbar(.hidden, for: .tabBar)
         .toolbar {
             ToolbarItem(placement: .topBarTrailing) {
                 if let room {
-                    Button {
-                        Task { await toggleState(room) }
-                    } label: {
-                        if isChangingState {
-                            ProgressView().controlSize(.small)
-                        } else {
-                            Image(systemName: room.state == "active" ? "pause.fill" : "play.fill")
+                    Menu {
+                        Button(room.state == "active" ? "暂停群聊" : "恢复群聊") {
+                            Task { await toggleState(room) }
                         }
+                        .disabled(isChangingState)
+                        Button("放宽一次") { Task { await relaxOnce() } }
+                        Button("结束本轮", role: .destructive) { Task { await endEpisode() } }
+                        Button("群聊信息") { showsInfo = true }
+                    } label: {
+                        HStack(spacing: 6) {
+                            if isChangingState {
+                                ProgressView().controlSize(.small)
+                            } else {
+                                // The exact tomato-logo.svg used by the web hero
+                                // (BriefChainlitView mask), filled with the brand
+                                // signature gradient instead of a letter avatar.
+                                TomatoLogoMark(width: 22)
+                            }
+                            Text(room.name)
+                                .font(.subheadline.weight(.semibold))
+                                .foregroundStyle(TomatoInk.primary)
+                                .lineLimit(1)
+                            Image(systemName: "chevron.down")
+                                .font(.caption2.weight(.semibold))
+                                .foregroundStyle(TomatoInk.tertiary)
+                        }
+                        .padding(.horizontal, 12)
+                        .padding(.vertical, 7)
+                        .background(TomatoSurface.card, in: Capsule())
+                        .overlay(Capsule().strokeBorder(TomatoLine.hairline, lineWidth: 1))
                     }
-                    .disabled(isChangingState)
-                    .accessibilityLabel(room.state == "active" ? "暂停群聊" : "恢复群聊")
+                    .accessibilityLabel("群聊操作")
                 }
-            }
-            ToolbarItem(placement: .topBarTrailing) {
-                Menu {
-                    Button("放宽一次") { Task { await relaxOnce() } }
-                    Button("结束本轮", role: .destructive) { Task { await endEpisode() } }
-                    Button("群聊信息") { showsInfo = true }
-                } label: {
-                    Image(systemName: "ellipsis.circle")
-                }
-                .accessibilityLabel("群聊操作")
             }
         }
         .sheet(isPresented: $showsInfo) {
@@ -147,7 +158,7 @@ struct RoomDetailView: View {
                     .font(.body)
                     .padding(.horizontal, 12)
                     .padding(.vertical, 9)
-                    .background(TomatoToken.bgLayer2, in: RoundedRectangle(cornerRadius: 20, style: .continuous))
+                    .background(TomatoSurface.variant, in: RoundedRectangle(cornerRadius: 20, style: .continuous))
                 Button {
                     send()
                 } label: {
@@ -161,7 +172,7 @@ struct RoomDetailView: View {
                             .font(.footnote.weight(.bold))
                             .foregroundStyle(canSend ? Color.white : TomatoToken.labelTertiary)
                             .frame(width: 34, height: 34)
-                            .background(canSend ? TomatoToken.buttonPrimaryFill : TomatoToken.bgLayer3, in: Circle())
+                            .background(canSend ? TomatoToken.buttonPrimaryFill : TomatoSurface.variant, in: Circle())
                             .contentShape(Circle().inset(by: -5))
                     }
                 }
@@ -192,7 +203,7 @@ struct RoomDetailView: View {
                             .padding(.horizontal, 9)
                             .padding(.vertical, 4)
                             .background(
-                                selected ? TomatoToken.brandPrimary.opacity(0.12) : TomatoToken.bgLayer2,
+                                selected ? TomatoToken.brandPrimary.opacity(0.12) : TomatoSurface.variant,
                                 in: Capsule()
                             )
                     }
@@ -235,7 +246,7 @@ struct RoomDetailView: View {
         }
         .padding(.horizontal, 16)
         .padding(.vertical, 8)
-        .background(TomatoToken.bgLayer2)
+        .background(TomatoSurface.variant)
     }
 
     // MARK: Actions
@@ -346,7 +357,7 @@ private struct RoomMessageRow: View {
                         .foregroundStyle(TomatoToken.labelPrimary)
                         .padding(.horizontal, 13)
                         .padding(.vertical, 9)
-                        .background(TomatoToken.bgLayer3, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+                        .background(TomatoSurface.variant, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
                         .textSelection(.enabled)
                     if !message.mentions.isEmpty {
                         Text(message.mentions.map { "@" + memberName($0) }.joined(separator: " "))
@@ -387,7 +398,7 @@ private struct RoomMessageRow: View {
                 .foregroundStyle(TomatoToken.labelCaption)
                 .padding(.horizontal, 11)
                 .padding(.vertical, 7)
-                .background(TomatoToken.bgLayer2, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                .background(TomatoSurface.variant, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
         case "a2a":
             VStack(alignment: .leading, spacing: 4) {
                 Text(a2aLabel)
@@ -558,7 +569,7 @@ private struct RoomInfoSheet: View {
                                         .foregroundStyle(TomatoToken.labelCaption)
                                         .padding(.horizontal, 6)
                                         .padding(.vertical, 2)
-                                        .background(TomatoToken.bgLayer2, in: Capsule())
+                                        .background(TomatoSurface.variant, in: Capsule())
                                     Spacer(minLength: 6)
                                     if !member.enabled {
                                         Text("停用")
@@ -572,7 +583,7 @@ private struct RoomInfoSheet: View {
                 }
                 .padding(20)
             }
-            .background(TomatoToken.bgBase)
+            .background(TomatoSurface.page)
             .navigationTitle("群聊")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {

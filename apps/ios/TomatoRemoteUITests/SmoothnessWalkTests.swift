@@ -24,7 +24,7 @@ final class SmoothnessWalkTests: XCTestCase {
         app.launchArguments = ["-TOMATO_NO_LOCK", "-TOMATO_FRAME_LOG", "-TOMATO_PREVIEW_PAIRING", host]
         app.launch()
 
-        XCTAssertTrue(app.waitForTabBall(timeout: 30), "the floating destination control did not appear")
+        XCTAssertTrue(app.waitForTabDock(timeout: 30), "the floating destination control did not appear")
         app.openTab(.sessions)
         XCTAssertTrue(app.buttons["新建会话"].waitForExistence(timeout: 10), "会话 tab did not open")
 
@@ -70,9 +70,9 @@ final class SmoothnessWalkTests: XCTestCase {
             app.navigationBars.buttons.element(boundBy: 0).tap()
         }
 
-        walkTab(app, tab: .home, anchor: "home.memory")
-        walkTab(app, tab: .robots, anchor: "刷新智能体")
-        walkTab(app, tab: .rooms, anchor: "刷新群聊")
+        walkTab(app, tab: .home, anchor: "home.header")
+        walkTab(app, tab: .robots, anchor: "robots.root")
+        walkTab(app, tab: .rooms, anchor: "rooms.root")
 
         app.openTab(.account)
         XCTAssertTrue(app.descendants(matching: .any)["account.memory"].firstMatch.waitForExistence(timeout: 10), "账号 tab did not open")
@@ -118,7 +118,7 @@ final class SmoothnessWalkTests: XCTestCase {
         let app = XCUIApplication()
         app.launchArguments = ["-TOMATO_NO_LOCK", "-TOMATO_FRAME_LOG", "-TOMATO_PREVIEW_PAIRING", host]
         app.launch()
-        XCTAssertTrue(app.waitForTabBall(timeout: 30), "the floating destination control did not appear")
+        XCTAssertTrue(app.waitForTabDock(timeout: 30), "the floating destination control did not appear")
         app.openTab(.sessions)
         XCTAssertTrue(app.buttons["新建会话"].waitForExistence(timeout: 10), "会话 tab did not open")
 

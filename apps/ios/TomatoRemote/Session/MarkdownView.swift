@@ -11,19 +11,71 @@ import SwiftUI
 
 struct MarkdownView: View {
     let text: String
+    /// The resident text is already bounded; there is no fuller copy to open.
+    var truncated = false
+    /// Stable row identity; blocks of a settled message never change, so the
+    /// parse is cached per row instead of re-run on every body evaluation.
+    var cacheKey: String?
+    @State private var showFull = false
+    @State private var showAllBlocks = false
+
+    /// Bytes above which the block parser and per-block layout are skipped.
+    /// A multi-megabyte answer parsed and laid out synchronously blocked the
+    /// main thread for seconds even when the transcript held only a handful of
+    /// rows; the mobile surface shows a readable head and offers the rest on
+    /// demand instead of paying for the whole dump on every publish.
+    private static let maxRenderBytes = 100_000
+
     /// Width one full-width block may use; diagrams center in it.
     var body: some View {
-        // Identity is the block's position, not its content: a content-derived
-        // id collides for two rules or two identical paragraphs, and rebuilding
-        // those id strings costs the whole message on every evaluation. Blocks of
-        // a settled message never move, so the index is stable and free.
-        let blocks = MarkdownParser.blocks(of: text)
-        VStack(alignment: .leading, spacing: 8) {
-            ForEach(blocks.indices, id: \.self) { index in
-                MarkdownBlockView(block: blocks[index])
+        let _ = RenderProbe.count("MarkdownView.body")
+        if text.utf8.count > Self.maxRenderBytes {
+            VStack(alignment: .leading, spacing: 8) {
+                Text(String(text.prefix(1500)))
+                    .font(.subheadline)
+                    .lineSpacing(5)
+                    .textSelection(.enabled)
+                    .fixedSize(horizontal: false, vertical: true)
+                if truncated {
+                    Text("超长回答，仅保留前段")
+                        .font(.footnote)
+                        .foregroundStyle(TomatoInk.tertiary)
+                } else {
+                    Button("查看完整回答") { showFull = true }
+                        .font(.footnote.weight(.medium))
+                        .foregroundStyle(TomatoBrand.solid)
+                }
             }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .sheet(isPresented: $showFull) {
+                ScrollView {
+                    Text(text)
+                        .font(.subheadline)
+                        .textSelection(.enabled)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .padding(16)
+                }
+            }
+        } else {
+            // Identity is the block's position, not its content: a content-derived
+            // id collides for two rules or two identical paragraphs, and rebuilding
+            // those id strings costs the whole message on every evaluation. Blocks of
+            // a settled message never move, so the index is stable and free.
+            let blocks = cacheKey.flatMap { blockCache.value(for: $0) { MarkdownParser.blocks(of: text) } }
+                ?? RenderProbe.measure("Markdown.blocks.uncached", detail: "\(text.utf8.count) 字节") {
+                    MarkdownParser.blocks(of: text)
+                }
+            let visible = MarkdownRenderBudget.clip(blocks, limit: MarkdownRenderBudget.blocks, expanded: showAllBlocks)
+            VStack(alignment: .leading, spacing: 8) {
+                ForEach(visible.shown.indices, id: \.self) { index in
+                    MarkdownBlockView(block: visible.shown[index])
+                }
+                if visible.hidden > 0 {
+                    MarkdownMoreButton(hidden: visible.hidden, unit: "段") { showAllBlocks = true }
+                }
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
         }
-        .frame(maxWidth: .infinity, alignment: .leading)
     }
 }
 
@@ -34,22 +86,73 @@ struct MarkdownView: View {
 /// - Parameter text: one line or paragraph of a message.
 /// - Returns: the attributed text both speakers' plain runs draw.
 func inlineMarkdown(_ text: String) -> AttributedString {
-    inlineCache.value(for: text) {
-        (try? AttributedString(markdown: text, options: .init(interpretedSyntax: .inlineOnlyPreservingWhitespace)))
-            ?? AttributedString(text)
+    RenderProbe.measure("Markdown.inline", detail: "\(text.utf8.count) 字节") {
+        inlineCache.value(for: text) {
+            (try? AttributedString(markdown: text, options: .init(interpretedSyntax: .inlineOnlyPreservingWhitespace)))
+                ?? AttributedString(text)
+        }
     }
 }
 
 /// Bounded cache for inline Markdown results.
 private let inlineCache = InlineMarkdownCache()
 
+/// Bounded cache for parsed block lists, keyed by stable row identity.
+private let blockCache = MarkdownBlockCache()
+
+/// Bounded cache for parsed block lists, keyed by stable row identity.
+private final class MarkdownBlockCache: @unchecked Sendable {
+    private static let limit = 128
+
+    private let lock = NSLock()
+    private var values: [String: [MarkdownBlock]] = [:]
+    private var order: [String] = []
+
+    /// Cached blocks for one row, or the parse of it.
+    /// - Parameters:
+    ///   - key: stable row identity.
+    ///   - make: parser to run on a miss.
+    /// - Returns: the block list.
+    func value(for key: String, make: () -> [MarkdownBlock]) -> [MarkdownBlock] {
+        lock.lock()
+        if let hit = values[key] {
+            lock.unlock()
+            _ = RenderProbe.count("Markdown.blockCache.hit")
+            return hit
+        }
+        lock.unlock()
+        _ = RenderProbe.count("Markdown.blockCache.miss")
+        let parsed = RenderProbe.measure("Markdown.blocks.cachedMiss", detail: "缓存未命中", work: make)
+        lock.lock()
+        if values[key] == nil {
+            values[key] = parsed
+            order.append(key)
+            if order.count > Self.limit {
+                for old in order.prefix(order.count - Self.limit) {
+                    values[old] = nil
+                }
+                order.removeFirst(order.count - Self.limit)
+            }
+        }
+        lock.unlock()
+        return parsed
+    }
+}
+
 /// Bounded cache for inline Markdown results.
 private final class InlineMarkdownCache: @unchecked Sendable {
     private static let limit = 256
 
+    /// Hash plus byte count: enough to detect a changed run without storing or
+    /// re-comparing the megabyte source string as a dictionary key.
+    private struct Key: Hashable {
+        let hash: Int
+        let bytes: Int
+    }
+
     private let lock = NSLock()
-    private var values: [String: AttributedString] = [:]
-    private var order: [String] = []
+    private var values: [Key: AttributedString] = [:]
+    private var order: [Key] = []
 
     /// Cached text for one run, or the result of parsing it.
     /// - Parameters:
@@ -57,19 +160,22 @@ private final class InlineMarkdownCache: @unchecked Sendable {
     ///   - make: parser to run on a miss.
     /// - Returns: the attributed text.
     func value(for text: String, make: () -> AttributedString) -> AttributedString {
+        let key = Key(hash: text.hashValue, bytes: text.utf8.count)
         lock.lock()
-        if let hit = values[text] {
+        if let hit = values[key] {
             lock.unlock()
+            let _ = RenderProbe.count("Markdown.inlineCache.hit")
             return hit
         }
         lock.unlock()
+        let _ = RenderProbe.count("Markdown.inlineCache.miss")
 
         let parsed = make()
 
         lock.lock()
-        if values[text] == nil {
-            values[text] = parsed
-            order.append(text)
+        if values[key] == nil {
+            values[key] = parsed
+            order.append(key)
             if order.count > Self.limit {
                 for key in order.prefix(order.count - Self.limit) {
                     values[key] = nil
@@ -84,8 +190,10 @@ private final class InlineMarkdownCache: @unchecked Sendable {
 
 private struct MarkdownBlockView: View {
     let block: MarkdownBlock
+    @State private var showAllItems = false
 
     var body: some View {
+        let _ = RenderProbe.count("MarkdownBlockView.body")
         switch block {
         case let .heading(level, text):
             Text(inline(text))
@@ -118,15 +226,24 @@ private struct MarkdownBlockView: View {
             }
             .padding(.vertical, 2)
         case let .bullet(items):
+            // Position identity: two identical items must not share an id.
+            let visible = MarkdownRenderBudget.clip(items, limit: MarkdownRenderBudget.listItems, expanded: showAllItems)
             VStack(alignment: .leading, spacing: 4) {
-                ForEach(items, id: \.self) { item in
-                    row(marker: "•", text: item)
+                ForEach(visible.shown.indices, id: \.self) { index in
+                    row(marker: "•", text: visible.shown[index])
+                }
+                if visible.hidden > 0 {
+                    MarkdownMoreButton(hidden: visible.hidden, unit: "项") { showAllItems = true }
                 }
             }
         case let .numbered(items):
+            let visible = MarkdownRenderBudget.clip(items, limit: MarkdownRenderBudget.listItems, expanded: showAllItems)
             VStack(alignment: .leading, spacing: 4) {
-                ForEach(Array(items.enumerated()), id: \.offset) { index, item in
-                    row(marker: "\(index + 1).", text: item)
+                ForEach(visible.shown.indices, id: \.self) { index in
+                    row(marker: "\(index + 1).", text: visible.shown[index])
+                }
+                if visible.hidden > 0 {
+                    MarkdownMoreButton(hidden: visible.hidden, unit: "项") { showAllItems = true }
                 }
             }
         case let .table(header, rows, alignments):
@@ -165,51 +282,75 @@ private struct MarkdownBlockView: View {
     }
 }
 
+/// The line under a clipped message, list, or table that draws the rest.
+struct MarkdownMoreButton: View {
+    /// Elements still hidden.
+    let hidden: Int
+    /// Counter word for the hidden elements, such as 项 or 行.
+    let unit: String
+    let action: () -> Void
+
+    var body: some View {
+        Button("展开剩余 \(hidden) \(unit)", action: action)
+            .font(.footnote.weight(.medium))
+            .foregroundStyle(TomatoBrand.solid)
+            .buttonStyle(.plain)
+            .accessibilityIdentifier("markdown.more")
+    }
+}
+
 /// A fenced block: language label, copy action, and the code itself.
+///
+/// Demo `.code`: a near-black well with a separated caption bar; the bar's
+/// language label sits in the code-bar grey with a hairline beneath it.
 struct CodeBlock: View {
     let language: String?
     /// The code itself; named apart from SwiftUI's `body` view property.
     let source: String
 
     var body: some View {
+        let _ = RenderProbe.count("CodeBlock.body")
         VStack(alignment: .leading, spacing: 0) {
             HStack(spacing: 6) {
                 Text(language?.isEmpty == false ? language!.uppercased() : "代码")
-                    .font(.system(size: 10, weight: .semibold, design: .monospaced))
-                    .foregroundStyle(TomatoToken.labelCaption)
+                    .font(.system(size: 12, weight: .bold, design: .monospaced))
+                    .tracking(0.6)
+                    .foregroundStyle(Color(.sRGB, red: 0x8B / 255, green: 0x93 / 255, blue: 0xA0 / 255, opacity: 1))
                 Spacer(minLength: 0)
                 Button {
                     UIPasteboard.general.string = source
                 } label: {
                     Image(systemName: "doc.on.doc")
                         .font(.caption2)
-                        .foregroundStyle(TomatoToken.labelCaption)
+                        .foregroundStyle(Color(.sRGB, red: 0xB9 / 255, green: 0xAE / 255, blue: 0x9F / 255, opacity: 1))
                         // The glyph is caption2; the touch target is not.
-                        .frame(width: 44, height: 30)
+                        .frame(width: 32, height: 32)
                         .contentShape(Rectangle())
                 }
                 .buttonStyle(TomatoPressableStyle())
                 .accessibilityLabel("复制代码")
                 .accessibilityIdentifier("markdown.copyCode")
             }
-            .padding(.horizontal, 10)
-            .padding(.vertical, 7)
-            .background(TomatoToken.markdownCodeBlockBanner)
+            .padding(.horizontal, 12)
+            .padding(.vertical, 8)
+            .overlay(alignment: .bottom) {
+                Rectangle()
+                    .fill(Color.white.opacity(0.08))
+                    .frame(height: 1)
+            }
 
             ScrollView(.horizontal, showsIndicators: false) {
                 Text(source)
-                    .font(.footnote.monospaced())
-                    .foregroundStyle(TomatoToken.labelPrimary)
+                    .font(.system(size: 13, design: .monospaced))
+                    .lineSpacing(7)
+                    .foregroundStyle(TomatoInk.code)
                     .textSelection(.enabled)
-                    .padding(10)
+                    .padding(.horizontal, 14)
+                    .padding(.vertical, 12)
             }
         }
-        .background(TomatoToken.markdownCodeBlock)
-        .clipShape(RoundedRectangle(cornerRadius: TomatoRadius.sm, style: .continuous))
-        .overlay(
-            RoundedRectangle(cornerRadius: TomatoRadius.sm, style: .continuous)
-                .strokeBorder(TomatoToken.borderL1, lineWidth: 1)
-        )
+        .background(TomatoSurface.code)
+        .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
         .accessibilityIdentifier("markdown.code")
     }
 }

@@ -14,13 +14,14 @@ final class PhoneCopyTests: XCTestCase {
         }
         let app = XCUIApplication()
         app.launchArguments = [
-            "-TOMATO_NO_LOCK", "-TOMATO_NO_NOTIFICATIONS", "-TOMATO_PHONE_TAB",
+            "-TOMATO_NO_LOCK", "-TOMATO_NO_NOTIFICATIONS", "-TOMATO_PHONE_TAB", "-TOMATO_PHONE_OPEN_CHAT",
+            "-TOMATO_CLEAR_PHONE_HISTORY", "-TOMATO_PHONE_SAMPLE_HISTORY",
             "-TOMATO_PREVIEW_PAIRING", host,
         ]
         app.launch()
 
-        app.buttons["phone.conversations"].tap()
-        let seeded = app.buttons["phone.conversation.row.test-copy"]
+        openHistory(app)
+        let seeded = app.buttons["phone.conversation.row.sample-release-notes"]
         XCTAssertTrue(seeded.waitForExistence(timeout: 10), "the seeded conversation is missing")
         seeded.tap()
         sleep(1)
@@ -40,7 +41,7 @@ final class PhoneCopyTests: XCTestCase {
         add(shot)
         copy.tap()
 
-        app.buttons["phone.conversations"].tap()
+        openHistory(app)
         let row = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'phone.conversation.row.'")).firstMatch
         if row.waitForExistence(timeout: 5) {
             row.press(forDuration: 1.0)
@@ -48,5 +49,14 @@ final class PhoneCopyTests: XCTestCase {
             app.buttons["复制消息"].tap()
         }
         app.buttons["关闭"].tap()
+    }
+
+    private func openHistory(_ app: XCUIApplication) {
+        let menu = app.buttons["phone.chat.menu"]
+        XCTAssertTrue(menu.waitForExistence(timeout: 10))
+        menu.tap()
+        let history = app.buttons["phone.menu.history"]
+        XCTAssertTrue(history.waitForExistence(timeout: 5))
+        history.tap()
     }
 }

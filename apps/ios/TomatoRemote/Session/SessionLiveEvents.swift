@@ -59,6 +59,36 @@ enum SessionLiveEvents {
         }
     }
 
+    /// Whether one forwarded notification changes the rows this list shows.
+    /// - Parameter event: forwarded event name.
+    /// - Returns: `true` for the Session notifications the list folds in.
+    static func affectsList(_ event: String) -> Bool {
+        switch event {
+        case "api-session/status", "api-session/added", "api-session/activity":
+            true
+        default:
+            false
+        }
+    }
+
+    /// Which rows one forwarded notification names.
+    /// - Parameters:
+    ///   - event: forwarded event name.
+    ///   - args: the Host's positional arguments.
+    /// - Returns: the identities it moves, for a list that can update just them.
+    static func changedIds(event: String, args: [JSONValue]) -> Set<String> {
+        switch event {
+        case "api-session/status", "api-session/activity":
+            args.first?.stringValue.map { [$0] } ?? []
+        case "api-session/added":
+            args.first?.decoded(SessionSummary.self).map { [$0.sessionId] } ?? []
+        case "api-session/removed":
+            args.first?.stringValue.map { [$0] } ?? []
+        default:
+            []
+        }
+    }
+
     /// Replace or add the row a Host summary names.
     ///
     /// An Agent attaching or releasing re-announces the whole row, so its

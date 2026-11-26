@@ -53,4 +53,32 @@ enum AgentTheme {
     static let bubbleRadius: CGFloat = TomatoCorner.control
     /// Composer and chip radius.
     static let pillRadius: CGFloat = 20
+
+    // MARK: - Cloud demo aliases (spec §1, additive)
+
+    /// Demo --mute: supporting copy.
+    static let mute = TomatoInk.secondary
+    /// Demo --faint: weak copy and icons.
+    static let faint = TomatoInk.tertiary
+    /// Demo --line: 1px outline and divider.
+    static let line = TomatoLine.hairline
+    /// Wash gradient behind the user bubble and selected option rows.
+    static var washFill: LinearGradient {
+        TomatoGradient.softWash
+    }
+
+    /// Wash outline.
+    static let washLine = TomatoLine.brandSoft
+    /// Signature red gradient for filled brand surfaces.
+    static var signature: LinearGradient {
+        TomatoGradient.signature
+    }
+
+    /// White text on any filled red surface.
+    static let onRed = TomatoInk.onRed
+
+    /// Agent prose: 15pt, 1.65 line height (spec §2.2 `.prose`).
+    static let proseFont = Font.system(size: 15)
+    /// Composer textarea: 16pt, 1.4 line height (spec §2.2).
+    static let composerFont = Font.system(size: 16)
 }

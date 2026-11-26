@@ -38,7 +38,7 @@ struct FeishuLoginButton: View {
             .frame(maxWidth: .infinity)
             .padding(.vertical, 12)
             .padding(.horizontal, 16)
-            .background(TomatoToken.bgLayer1)
+            .background(TomatoSurface.card)
             .clipShape(RoundedRectangle(cornerRadius: TomatoRadius.md, style: .continuous))
             .overlay(
                 RoundedRectangle(cornerRadius: TomatoRadius.md, style: .continuous)

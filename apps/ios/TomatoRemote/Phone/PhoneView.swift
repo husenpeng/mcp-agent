@@ -24,7 +24,7 @@ struct PhoneView: View {
             .padding(.horizontal, 20)
             .padding(.bottom, 28)
         }
-        .background(TomatoToken.bgBase)
+        .background(TomatoSurface.page)
         .tomatoPageTitle("手机", caption: "Runner 在手机上执行；Mac 只负责安装、续签与拉起。")
         .navigationBarTitleDisplayMode(.large)
         .tomatoScrollEdge()

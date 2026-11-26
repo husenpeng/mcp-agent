@@ -931,6 +931,9 @@ final class PhoneAgentModel: ObservableObject {
     /// its first message has been sent.
     @Published private(set) var conversations: [PhoneConversationSummary] = []
     @Published private(set) var isRunning = false
+    /// When the running turn opened. The page counts its status from here, so a
+    /// conversation opened mid-turn still reports how long it has been working.
+    @Published private(set) var turnStartedAt: Date?
     /// The answer as the endpoint streams it. The screen draws this in place of
     /// a pending row; the finished text moves into the transcript.
     @Published private(set) var streamingText = ""
@@ -978,7 +981,7 @@ final class PhoneAgentModel: ObservableObject {
     /// Identifies the turn allowed to write the transcript. A stopped turn may
     /// still be unwinding; its writes must not land in another conversation.
     private var turn = 0
-    /// Turn id the service is running, for cancel.
+    /// Turn id the service is running, for cancel and resume.
     private var serviceTurnId: String?
     /// Step whose token deltas are appended, and its attempt.
     private var serviceDeltaStep: String?
@@ -988,6 +991,8 @@ final class PhoneAgentModel: ObservableObject {
 
     /// Service code for a model route or thinking depth it does not offer.
     private static let modelRouteInvalid = 40004
+    /// Service code for a session that is gone: deleted, archived, or reset.
+    private static let sessionNotFound = 40401
 
     /// The transcript of the conversation on screen.
     var messages: [AgentMessage] {
@@ -1103,7 +1108,10 @@ final class PhoneAgentModel: ObservableObject {
     ///   - document: a file already read to text.
     func send(_ text: String, images: [Data] = [], document: AgentDocument? = nil) {
         guard !isRunning, !waitingForHistory else { return }
-        guard historyLoaded else {
+        // Only the on-disk local history can replace the active transcript.
+        // A service refresh updates the conversation list in parallel and must
+        // not hold back the first prompt's immediate echo on a new session.
+        guard historyLoaded || backend == .service else {
             // The tab opens during the read; hold the one prompt the person
             // typed instead of writing into a conversation the history would
             // replace a moment later.
@@ -1146,7 +1154,11 @@ final class PhoneAgentModel: ObservableObject {
     func selectConversation(_ id: String) {
         guard id != activeConversation.id else { return }
         if backend == .service {
-            Task { await openServiceConversation(id) }
+            // Switch now and load in the background. The history sheet closes
+            // on the tap, so leaving the switch to the fetch left the previous
+            // conversation on screen until every message had arrived; a fetch
+            // that failed then looked like a tap that did nothing at all.
+            openServiceConversationNow(id)
             return
         }
         guard let conversation = conversationStore.load(id) else {
@@ -1300,7 +1312,8 @@ final class PhoneAgentModel: ObservableObject {
     /// JPEG bytes of one stored image, for the transcript.
     /// - Parameter attachment: image record on a message.
     func imageData(for attachment: AgentAttachment) -> Data? {
-        guard attachment.kind == .image else { return nil }
+        // A history ref from another device has no local copy (empty file name).
+        guard attachment.kind == .image, !attachment.file.isEmpty else { return nil }
         return conversationStore.data(named: attachment.file)
     }
 
@@ -1331,6 +1344,7 @@ final class PhoneAgentModel: ObservableObject {
         serviceDeltaAttempt = nil
         pendingApproval = nil
         isRunning = false
+        turnStartedAt = nil
         streamingText = ""
         streamingReasoning = ""
     }
@@ -1411,6 +1425,7 @@ final class PhoneAgentModel: ObservableObject {
     private func beginTurn() -> Int {
         turn &+= 1
         isRunning = true
+        turnStartedAt = .now
         streamingText = ""
         streamingReasoning = ""
         return turn
@@ -1528,12 +1543,23 @@ final class PhoneAgentModel: ObservableObject {
         do {
             let page = try await client.sessions()
             conversations = page.items.map { item in
-                PhoneConversationSummary(
+                let preview = item.preview?.trimmingCharacters(in: .whitespacesAndNewlines)
+                let title = item.title?.trimmingCharacters(in: .whitespacesAndNewlines)
+                // A session the service has not named is drawn from its first
+                // message, cut the way a phone-written one is: the service
+                // reports that prompt whole, and a row with no line limit then
+                // took four lines of heading. That same text is the row's
+                // description, so the description is dropped in that case —
+                // drawing both printed the prompt twice.
+                let raw = title.flatMap { $0.isEmpty ? nil : $0 }
+                    ?? preview.flatMap { $0.isEmpty ? nil : $0 }
+                let titled = raw.map { PhoneConversation.rowTitle($0) } ?? PhoneConversation.untitled
+                return PhoneConversationSummary(
                     id: item.sessionId,
-                    title: item.title ?? item.preview ?? PhoneConversation.untitled,
+                    title: titled,
                     updatedAt: AgentServiceDate.parse(item.lastActiveAt ?? item.createdAt),
                     messageCount: item.turnCount ?? 0,
-                    preview: item.preview
+                    preview: raw == preview ? nil : preview
                 )
             }
         } catch {
@@ -1548,6 +1574,33 @@ final class PhoneAgentModel: ObservableObject {
         }
     }
 
+    /// Switch to one server conversation at once, then replay its history.
+    ///
+    /// The reader tapped a row and the sheet is already closing, so the screen
+    /// must name the chosen conversation before the fetch settles. The row's
+    /// title and time paint immediately and the transcript fills in when the
+    /// page lands; a failed read leaves the chosen conversation in place with
+    /// the error beside it instead of the previous conversation under a new
+    /// title.
+    /// - Parameter id: server session id from the history list.
+    private func openServiceConversationNow(_ id: String) {
+        guard let client = AgentServiceClient.current() else {
+            errorMessage = AgentServiceError.notSignedIn.errorDescription
+            return
+        }
+        stop()
+        errorMessage = nil
+        let summary = conversations.first { $0.id == id }
+        activeConversation = PhoneConversation(
+            id: id,
+            title: summary?.title ?? PhoneConversation.untitled,
+            updatedAt: summary?.updatedAt ?? .now,
+            messages: [],
+            serviceSessionId: id
+        )
+        Task { await loadServiceConversation(id, client: client) }
+    }
+
     /// Open one server conversation and replay its history.
     /// - Parameter id: server session id from the history list.
     private func openServiceConversation(_ id: String) async {
@@ -1557,18 +1610,96 @@ final class PhoneAgentModel: ObservableObject {
         }
         stop()
         errorMessage = nil
+        await loadServiceConversation(id, client: client)
+    }
+
+    /// Fill the conversation already on screen with its server history.
+    ///
+    /// A read that lands after the reader moved on belongs to a conversation
+    /// this screen no longer shows; adopting it would replace the transcript
+    /// under the new title.
+    /// - Parameters:
+    ///   - id: server session the page belongs to.
+    ///   - client: signed-in service client.
+    private func loadServiceConversation(_ id: String, client: AgentServiceClient) async {
         do {
             let page = try await client.messages(sessionId: id)
             let messages = page.items.compactMap(Self.message(from:))
             let summary = conversations.first { $0.id == id }
+            // The detail carries the authoritative title (the list hint can be
+            // stale) and the effective model pins; a failed read keeps the hint.
+            let detail = try? await client.session(sessionId: id)
+            // The reader may have switched again while this page was in
+            // flight; the transcript on screen belongs to the newer choice.
+            guard activeConversation.id == id else { return }
             activeConversation = PhoneConversation(
                 id: id,
-                title: summary?.title ?? PhoneConversation.untitled,
+                title: detail?.title ?? summary?.title ?? PhoneConversation.untitled,
                 messages: messages,
                 serviceSessionId: id
             )
+            if let detail {
+                AgentBackendStore.serviceModelRoute = detail.modelRoute
+                AgentBackendStore.serviceThinkingLevel = detail.thinkingLevel
+            }
+            await resumeServiceTurnIfNeeded(client: client, sessionId: id, page: page)
+        } catch let AgentServiceError.rejected(code, _) where code == Self.sessionNotFound {
+            // The row came from a list the service has since reset. Drop it and
+            // offer a blank conversation instead of a transcript that 404s.
+            conversations.removeAll { $0.id == id }
+            startNewConversation()
+            errorMessage = "这个会话在服务端已不存在，列表已刷新。"
+            await refreshServiceConversations()
         } catch {
             report(error)
+        }
+    }
+
+    /// Resume the last turn's stream when the service is still running it.
+    ///
+    /// Opening a conversation only replays history; without this the reader saw
+    /// a half-finished answer as settled, and the next prompt was refused with
+    /// 409 busy. The web assistant makes the same check on open. A failed status
+    /// read counts as finished: better to skip one resume than replay history.
+    /// - Parameters:
+    ///   - client: service client for the signed-in account.
+    ///   - sessionId: session just opened.
+    ///   - page: the history page already rendered.
+    private func resumeServiceTurnIfNeeded(
+        client: AgentServiceClient,
+        sessionId: String,
+        page: AgentServiceMessages
+    ) async {
+        guard let turnId = page.items.reversed().compactMap(\.turnId).first,
+              let detail = try? await client.turn(sessionId: sessionId, turnId: turnId),
+              detail.isActive
+        else { return }
+        let afterSeq = page.items.compactMap(\.seq).max() ?? 0
+        let token = beginTurn()
+        serviceTurnId = turnId
+        task = Task { [weak self] in
+            guard let self else { return }
+            var lastSeq = afterSeq
+            do {
+                for try await event in client.stream(sessionId: sessionId, turnId: turnId, afterSeq: lastSeq) {
+                    guard token == turn else { return }
+                    if let seq = event.seq {
+                        lastSeq = max(lastSeq, seq)
+                    }
+                    guard event.belongsToTurn(turnId) else { continue }
+                    handleServiceEvent(event, token: token)
+                }
+                // A terminal replay closes without turn/end; recover whatever
+                // the durable log holds past the rendered page, then settle.
+                await recoverServiceTranscript(client: client, sessionId: sessionId, afterSeq: lastSeq, token: token)
+            } catch {
+                guard token == turn else { return }
+                report(error)
+            }
+            finishServiceTurn(token: token, failure: nil)
+            if token == turn {
+                await refreshServiceConversations()
+            }
         }
     }
 
@@ -1578,8 +1709,21 @@ final class PhoneAgentModel: ObservableObject {
     private static func message(from item: AgentServiceMessage) -> AgentMessage? {
         switch item.role {
         case "user":
-            guard item.kind == "message", !item.text.isEmpty else { return nil }
-            return AgentMessage(role: .user, text: item.text)
+            guard item.kind == "message" else { return nil }
+            // A pure-attachment turn has empty text; dropping it made the whole
+            // turn vanish on replay. The refs render as file chips.
+            let refs = item.attachmentRefs
+            guard !item.text.isEmpty || !refs.isEmpty else { return nil }
+            let files = refs.map { ref in
+                AgentAttachment(
+                    kind: ref.mimeType.hasPrefix("image/") ? .image : .document,
+                    name: ref.filename,
+                    file: "",
+                    byteCount: ref.sizeBytes,
+                    serviceId: ref.attachmentId
+                )
+            }
+            return AgentMessage(role: .user, text: item.text, attachments: files.isEmpty ? nil : files)
         case "assistant":
             guard item.kind == "message", !item.text.isEmpty else { return nil }
             return AgentMessage(role: .assistant, text: item.text)
@@ -1598,7 +1742,7 @@ final class PhoneAgentModel: ObservableObject {
     ///
     /// Files upload first, then one session carries the local skills and model
     /// route; the turn streams back events that land in the same transcript the
-    /// local loop writes to. The local loop stays available as the fallback.
+    /// local loop writes to.
     /// - Parameters:
     ///   - text: prompt that was sent.
     ///   - attachments: files staged for this message.
@@ -1610,7 +1754,25 @@ final class PhoneAgentModel: ObservableObject {
             return
         }
         do {
-            let sessionId = try await ensureServiceSession(client: client)
+            var sessionId = try await ensureServiceSession(client: client)
+            guard token == turn else { return }
+            // Where the session's log stands before this turn writes anything:
+            // resuming from 0 replayed every earlier turn into the transcript.
+            // The read also proves the pinned session still exists; a 40401
+            // here rebuilds it once, before skills or files bind to a dead id.
+            var sessionHead: AgentServiceMessages?
+            do {
+                sessionHead = try await client.messages(sessionId: sessionId, limit: 1)
+            } catch let AgentServiceError.rejected(code, _) where code == Self.sessionNotFound {
+                AppLog.warning(.session, "服务端会话已失效，重建会话", detail: String(sessionId.prefix(12)))
+                activeConversation.serviceSessionId = nil
+                serviceSkillDigests[sessionId] = nil
+                sessionId = try await ensureServiceSession(client: client)
+                sessionHead = try? await client.messages(sessionId: sessionId, limit: 1)
+            } catch {
+                // A transient read failure keeps the old behavior: submit from
+                // sequence 0 and let the turn filter by its own id.
+            }
             guard token == turn else { return }
             try await syncServiceSkills(client: client, sessionId: sessionId)
             let attachmentIds = try await uploadServiceAttachments(
@@ -1619,10 +1781,6 @@ final class PhoneAgentModel: ObservableObject {
                 attachments: attachments,
                 token: token
             )
-            guard token == turn else { return }
-            // Where the session's log stands before this turn writes anything:
-            // resuming from 0 replayed every earlier turn into the transcript.
-            let sessionHead = try? await client.messages(sessionId: sessionId, limit: 1)
             guard token == turn else { return }
             let accepted = try await client.submitTurn(
                 sessionId: sessionId,
@@ -1651,11 +1809,8 @@ final class PhoneAgentModel: ObservableObject {
                         }
                         handleServiceEvent(event, token: token)
                     }
-                    // A carrier can close an event stream before the turn ends —
-                    // the SSE proxy here did it 225 ms after the turn started,
-                    // while the model answered five seconds later. Ending the
-                    // UI turn on a clean close dropped that answer; resuming from
-                    // the last sequence picks it up instead.
+                    // A carrier can close an event stream before the turn ends;
+                    // resuming from the last sequence picks the answer up.
                     guard !sawEnd, token == turn else { break }
                     attempts += 1
                     guard attempts <= 5 else {
@@ -1691,6 +1846,11 @@ final class PhoneAgentModel: ObservableObject {
     }
 
     /// Open one service session for this conversation, or reuse the one it has.
+    ///
+    /// A pinned session the service no longer knows (deleted on the web, or a
+    /// downstream reset) answers 40401. The turn's own head read surfaces that
+    /// before anything is submitted, clears the pin, and calls this again for a
+    /// fresh session.
     /// - Parameter client: service client for the signed-in account.
     /// - Returns: the session id.
     private func ensureServiceSession(client: AgentServiceClient) async throws -> String {
@@ -1829,10 +1989,15 @@ final class PhoneAgentModel: ObservableObject {
             streamingText += delta.text
         case "assistant/message":
             let text = event.assistantText.trimmingCharacters(in: .whitespacesAndNewlines)
+            let reasoning = event.assistantReasoning.trimmingCharacters(in: .whitespacesAndNewlines)
             streamingText = ""
             streamingReasoning = ""
-            if !text.isEmpty {
-                appendDuringTurn(AgentMessage(role: .assistant, text: text), token: token)
+            if !text.isEmpty || !reasoning.isEmpty {
+                appendDuringTurn(AgentMessage(
+                    role: .assistant,
+                    text: text,
+                    reasoning: reasoning.isEmpty ? nil : reasoning
+                ), token: token)
             }
         case "tool/result":
             guard let content = event.payload?["content"]?.stringValue, !content.isEmpty else { return }
@@ -1849,9 +2014,16 @@ final class PhoneAgentModel: ObservableObject {
                 AgentMessage(role: .tool, text: "需要确认才能执行：\(toolName)（风险 \(risk)）"),
                 token: token
             )
+        case "card":
+            // The service can ask for structured input via a card; this build
+            // has no card UI, so say so instead of silently stalling the turn.
+            appendDuringTurn(AgentMessage(role: .tool, text: "服务端发来一张卡片，本版本暂不支持填写。"), token: token)
         case "turn/end":
             let status = event.payload?["status"]?.stringValue ?? ""
-            finishServiceTurn(token: token, failure: status == "failed" ? "服务端执行失败" : nil)
+            if status == "aborted" {
+                appendDuringTurn(AgentMessage(role: .tool, text: "已停止生成。"), token: token)
+            }
+            finishServiceTurn(token: token, failure: event.turnEndError)
         default:
             break
         }
@@ -1899,6 +2071,7 @@ final class PhoneAgentModel: ObservableObject {
         streamingText = ""
         streamingReasoning = ""
         isRunning = false
+        turnStartedAt = nil
     }
 
     /// Approve the tool the service is waiting on.
@@ -2034,6 +2207,7 @@ final class PhoneAgentModel: ObservableObject {
         defer {
             if token == turn {
                 isRunning = false
+                turnStartedAt = nil
                 streamingText = ""
                 streamingReasoning = ""
             }

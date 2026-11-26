@@ -2,18 +2,19 @@
 //  AccountView.swift
 //  Tomato Remote
 //
-//  The phone's own Feishu account, plus the account a paired Host projects.
-//  Pairing authenticates the device; Feishu sign-in authenticates the person
-//  and works with no Mac.
+//  The 我的 tab, reconstructed 1:1 from the concept demo `viewAccount()`:
+//  a page head with Host / 记忆 / 通知 chips, the signed-in profile row, the
+//  当前 Host group row, the 设置 grouped plain rows (three destinations,
+//  two toggles, the about sheet), and the danger actions at the bottom.
+//  Pairing, Feishu sign-in, session reads and route pushes are unchanged.
 //
 
 import SwiftUI
 
 struct AccountView: View {
     @EnvironmentObject private var model: AppModel
+    @EnvironmentObject private var journal: UsageJournal
     @StateObject private var auth = AccountAuthStore.shared
-    /// One line of context under the page title.
-    private static let caption = "用飞书账号登录这台手机；配对凭据和登录会话分开保存。"
 
     @State private var session: AccountSession?
     /// Account the phone's own Feishu session names, when it has one.
@@ -22,12 +23,20 @@ struct AccountView: View {
     @State private var isLoading = false
     @State private var isSigningOut = false
     @State private var showsLogin = false
+    @State private var showsAbout = false
     /// When the account card last read successfully; a tab return inside the
     /// window reuses it.
     @State private var loadedAt: Date?
     /// Pushed destinations; a deep link appends the memory page once rather
     /// than flipping a bound presentation flag from two places.
     @State private var path = NavigationPath()
+
+    /// 通知偏好：演示里是内存态开关；本机尚未持久化通知设置。
+    @State private var notifyEnabled = true
+    /// Appearance choice, stored under the same `tomato.appearance` key the
+    /// root scene reads to apply `.preferredColorScheme`.
+    @AppStorage("tomato.appearance") private var appearance = "dark"
+
     private static let memoryRoute = "memory"
     private static let desktopRoute = "desktop"
     private static let logsRoute = "logs"
@@ -35,29 +44,31 @@ struct AccountView: View {
     var body: some View {
         NavigationStack(path: $path) {
             ScrollView {
-                VStack(alignment: .leading, spacing: 14) {
-                    // The caption sits in the content: a navigation subtitle
-                    // grows the iOS 26 bar, and the auto-inset of the first
-                    // block under it was unreliable.
-                    PageCaption(caption: Self.caption)
+                // Lazy: the sections below the fold are not built during the
+                // tab switch, which measured as a 291 ms stall.
+                LazyVStack(alignment: .leading, spacing: 0) {
+                    pageHead
 
                     if let errorMessage {
                         ErrorBanner(message: errorMessage) { Task { await load() } }
+                            .padding(.horizontal, 18)
+                            .padding(.top, 12)
                     }
 
-                    profileCard
+                    profileRow
+
                     if !isSignedIn {
                         loginButton
                     }
-                    hostCard
-                    settingsLinks
+
+                    hostSection
+                    settingsSection
                     actions
                 }
-                .padding(.horizontal, 20)
                 .padding(.bottom, 88)
             }
             .background(TomatoSurface.page)
-            // No page title: the caption and the cards are the page.
+            // No page title: the head card and the rows are the page.
             .navigationTitle("")
             .navigationBarTitleDisplayMode(.inline)
             .tomatoScrollEdge()
@@ -112,6 +123,10 @@ struct AccountView: View {
                 }
                 .tomatoSheet([.large])
             }
+            .sheet(isPresented: $showsAbout) {
+                AboutPrivacySheet()
+                    .tomatoSheet([.medium])
+            }
             .onChange(of: auth.isSignedIn) { _, signedIn in
                 // The web view's own dismiss can race the cookie hand-off; the
                 // parent closes the sheet as soon as the session is stored.
@@ -122,133 +137,53 @@ struct AccountView: View {
         }
     }
 
-    /// Personal settings and device support as quiet grouped rows, following the
-    /// reference settings page: bare line icons, one hairline between rows, no
-    /// outer card box.
-    private var settingsLinks: some View {
-        VStack(alignment: .leading, spacing: 6) {
-            SectionHeader(title: "个人与设备")
-            VStack(spacing: 0) {
-                Button {
-                    path.append(Self.memoryRoute)
-                } label: {
-                    memoryRow
-                }
-                .buttonStyle(.plain)
-                .accessibilityIdentifier("account.memory")
-                Divider().overlay(TomatoLine.hairline).padding(.leading, 40)
-                Button {
-                    path.append(Self.desktopRoute)
-                } label: {
-                    linkRow(
-                        systemImage: "desktopcomputer",
-                        title: "桌面状态",
-                        detail: "Watchdog 与重启 Mac 上的 Desktop"
-                    )
-                }
-                .buttonStyle(.plain)
-                .accessibilityIdentifier("account.desktop")
-                Divider().overlay(TomatoLine.hairline).padding(.leading, 40)
-                Button {
-                    path.append(Self.logsRoute)
-                } label: {
-                    linkRow(
-                        systemImage: "doc.text.magnifyingglass",
-                        title: "运行日志",
-                        detail: "崩溃、卡顿与网络记录，可导出"
-                    )
-                }
-                .buttonStyle(.plain)
-                .accessibilityIdentifier("account.logs")
-            }
-        }
+    // MARK: - Page head (demo .pageHead)
+
+    private var pageHead: some View {
+        DemoPageHead(
+            icon: "person.fill",
+            title: "我的",
+            sub: "账号、Host 与偏好设置。",
+            chips: [
+                (TomatoContainer.success.label, "Host", hostState),
+                (nil, "记忆", "\(memoryCount)"),
+                (nil, "通知", notifyEnabled ? "开" : "关"),
+            ]
+        )
+        .padding(.horizontal, 18)
+        .padding(.top, 12)
     }
 
-    /// One row of a page linked from the account screen.
-    private func linkRow(systemImage: String, title: String, detail: String) -> some View {
+    // MARK: - Profile row (demo .row under the head)
+
+    private var profileRow: some View {
         HStack(spacing: 12) {
-            Image(systemName: systemImage)
-                .font(.body)
-                .foregroundStyle(TomatoToken.brandPrimary)
-                .frame(width: 24)
-                .accessibilityHidden(true)
+            AccountAvatar(initial: displayName?.first.map(String.init))
             VStack(alignment: .leading, spacing: 2) {
-                Text(title)
-                    .font(.subheadline)
-                    .foregroundStyle(TomatoToken.labelPrimary)
-                Text(detail)
+                Text(profileTitle)
+                    .font(.system(size: 17, weight: .semibold))
+                    .foregroundStyle(TomatoInk.primary)
+                    .lineLimit(1)
+                Text(profileSubtitle)
                     .font(.caption)
-                    .foregroundStyle(TomatoToken.labelCaption)
+                    .foregroundStyle(TomatoInk.secondary)
                     .lineLimit(1)
             }
-            Spacer(minLength: 8)
-            Image(systemName: "chevron.right")
-                .font(.caption2.weight(.semibold))
-                .foregroundStyle(TomatoToken.labelDimmed)
-                .accessibilityHidden(true)
+            Spacer(minLength: 6)
+            let profileState: DemoPillState = isSignedIn ? .ok : .idle
+            DemoPill(text: statusText, state: profileState, icon: profileState.demoIcon)
         }
-        .padding(.horizontal, 4)
+        .padding(.horizontal, 14)
         .padding(.vertical, 12)
-        .frame(maxWidth: .infinity, minHeight: 56, alignment: .leading)
-        .contentShape(Rectangle())
-    }
-
-    /// Personal memory is a property of this device, reached from the account
-    /// page rather than given a tab of its own.
-    private var memoryRow: some View {
-        linkRow(
-            systemImage: "brain",
-            title: "个人记忆",
-            detail: "这台手机怎么用 Agent，以及它被告知了什么"
+        .frame(minHeight: 56)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(TomatoSurface.card, in: RoundedRectangle(cornerRadius: TomatoCorner.card, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: TomatoCorner.card, style: .continuous)
+                .strokeBorder(TomatoLine.hairline, lineWidth: 1)
         )
-    }
-
-    // MARK: - Cards
-
-    private var profileCard: some View {
-        TomatoCard(padding: 14) {
-            VStack(alignment: .leading, spacing: 12) {
-                HStack(spacing: 14) {
-                    monogram
-                    VStack(alignment: .leading, spacing: 3) {
-                        Text(title)
-                            .font(.headline)
-                            .foregroundStyle(TomatoToken.labelPrimary)
-                        Text(subtitle)
-                            .font(.footnote)
-                            .foregroundStyle(TomatoToken.labelCaption)
-                    }
-                    Spacer(minLength: 8)
-                    StatusPill(text: statusText, tone: statusTone)
-                }
-
-                Divider().overlay(TomatoToken.borderL1)
-
-                InfoRow(label: "状态", value: isLoading ? "读取中…" : statusText)
-                if let name = displayName {
-                    InfoRow(label: "昵称", value: name)
-                }
-                if let email {
-                    InfoRow(label: "邮箱", value: email)
-                }
-            }
-        }
-    }
-
-    private var hostCard: some View {
-        TomatoCard(padding: 14) {
-            VStack(alignment: .leading, spacing: 10) {
-                SectionHeader(title: "Host") {
-                    Image(systemName: "desktopcomputer")
-                        .font(.footnote)
-                        .foregroundStyle(TomatoToken.labelDimmed)
-                }
-                InfoRow(label: "地址", value: model.hostLabel)
-                if let authority = model.profile?.authority {
-                    InfoRow(label: "主机", value: authority)
-                }
-            }
-        }
+        .padding(.horizontal, 18)
+        .padding(.top, 12)
     }
 
     /// The one account action a signed-out phone needs, kept beside the profile
@@ -262,7 +197,127 @@ struct AccountView: View {
             showsLogin = true
         }
         .accessibilityIdentifier("account.login")
+        .padding(.horizontal, 18)
+        .padding(.top, 12)
     }
+
+    // MARK: - Current Host (demo .group + .row)
+
+    private var hostSection: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            DemoGroup(title: "当前 Host")
+            AccountHostRow(
+                icon: "desktopcomputer",
+                title: hostName,
+                desc: model.hostLabel,
+                trailing: {
+                    let hostPillState: DemoPillState = model.hub == nil ? .idle : .ok
+                    DemoPill(text: hostState, state: hostPillState, icon: hostPillState.demoIcon)
+                }
+            ) {
+                path.append(Self.desktopRoute)
+            }
+            .accessibilityIdentifier("account.desktop")
+            .padding(.horizontal, 18)
+        }
+    }
+
+    // MARK: - Settings (demo .group + card of .plain rows)
+
+    private var settingsSection: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            DemoGroup(title: "设置")
+            VStack(spacing: 0) {
+                AccountSettingRow(
+                    icon: "brain.head.profile",
+                    title: "个人记忆",
+                    desc: "偏好、习惯和事实",
+                    trailing: { settingsChevron }
+                ) {
+                    path.append(Self.memoryRoute)
+                }
+                .accessibilityIdentifier("account.memory")
+
+                rowDivider
+
+                AccountSettingRow(
+                    icon: "desktopcomputer",
+                    title: "桌面与配对",
+                    desc: "Host 地址、配对与连接",
+                    trailing: { settingsChevron }
+                ) {
+                    path.append(Self.desktopRoute)
+                }
+
+                rowDivider
+
+                AccountSettingRow(
+                    icon: "doc.text.magnifyingglass",
+                    title: "运行日志",
+                    desc: "网络、流与界面事件",
+                    trailing: { settingsChevron }
+                ) {
+                    path.append(Self.logsRoute)
+                }
+                .accessibilityIdentifier("account.logs")
+
+                rowDivider
+
+                AccountSettingRow(
+                    icon: "bell",
+                    title: "通知",
+                    desc: "任务完成与待确认提醒",
+                    trailing: {
+                        DemoSwitch(on: notifyEnabled) { notifyEnabled.toggle() }
+                    }
+                )
+
+                rowDivider
+
+                AccountSettingRow(
+                    icon: "moon",
+                    title: "深色模式",
+                    desc: "跟随手动切换",
+                    trailing: {
+                        DemoSwitch(on: appearance != "light") {
+                            appearance = appearance == "light" ? "dark" : "light"
+                        }
+                    }
+                )
+
+                rowDivider
+
+                AccountSettingRow(
+                    icon: "shield.lease",
+                    title: "关于与隐私",
+                    desc: "版本、数据与权限",
+                    trailing: { settingsChevron }
+                ) {
+                    showsAbout = true
+                }
+            }
+            .padding(.horizontal, 14)
+            .padding(.vertical, 4)
+            .background(TomatoSurface.card, in: RoundedRectangle(cornerRadius: TomatoCorner.card, style: .continuous))
+            .overlay(
+                RoundedRectangle(cornerRadius: TomatoCorner.card, style: .continuous)
+                    .strokeBorder(TomatoLine.hairline, lineWidth: 1)
+            )
+            .padding(.horizontal, 18)
+        }
+    }
+
+    private var settingsChevron: some View {
+        Image(systemName: "chevron.right")
+            .font(.footnote.weight(.semibold))
+            .foregroundStyle(TomatoInk.tertiary)
+    }
+
+    private var rowDivider: some View {
+        Divider().overlay(TomatoLine.hairline)
+    }
+
+    // MARK: - Danger actions
 
     private var actions: some View {
         VStack(spacing: 12) {
@@ -276,31 +331,20 @@ struct AccountView: View {
                     Task { await signOut() }
                 }
             }
-            TomatoSecondaryButton(title: "解除配对", systemImage: "link.badge.plus", isDestructive: true) {
+            TomatoSecondaryButton(
+                title: "解除配对",
+                systemImage: "link.badge.plus",
+                isDestructive: true
+            ) {
                 model.unpair()
             }
             Text("登录由公司飞书完成，会话保存在这台手机的钥匙串；没有配对 Mac 也能登录。解除配对只清除这台 Mac 的配对凭据。")
                 .font(.caption)
-                .foregroundStyle(TomatoToken.labelCaption)
+                .foregroundStyle(TomatoInk.secondary)
                 .fixedSize(horizontal: false, vertical: true)
         }
-    }
-
-    private var monogram: some View {
-        ZStack {
-            Circle()
-                .fill(TomatoToken.brandPrimary.opacity(isSignedIn ? 0.16 : 0.08))
-                .frame(width: 52, height: 52)
-            if let initial = displayName?.first {
-                Text(String(initial))
-                    .font(.title3.weight(.semibold))
-                    .foregroundStyle(TomatoToken.brandPrimary)
-            } else {
-                Image(systemName: "person.fill")
-                    .font(.title3)
-                    .foregroundStyle(TomatoToken.brandPrimary.opacity(0.7))
-            }
-        }
+        .padding(.horizontal, 18)
+        .padding(.top, 16)
     }
 
     // MARK: - State
@@ -320,11 +364,15 @@ struct AccountView: View {
         localUser?.email ?? session?.user?.email
     }
 
-    private var title: String {
+    private var profileTitle: String {
         if let displayName {
             return displayName
         }
         return isSignedIn ? "已登录" : "未登录"
+    }
+
+    private var profileSubtitle: String {
+        email ?? subtitle
     }
 
     private var subtitle: String {
@@ -353,14 +401,18 @@ struct AccountView: View {
         return "未登录"
     }
 
-    private var statusTone: StatusPill.Tone {
-        if isSignedIn {
-            return .ok
-        }
-        if session?.isUnavailable == true {
-            return .idle
-        }
-        return .idle
+    private var hostName: String {
+        model.profile?.authority ?? "未配对"
+    }
+
+    private var hostState: String {
+        model.hub == nil ? "离线" : "在线"
+    }
+
+    /// Derived personal facts this device proposes; mirrors the demo's memory
+    /// count chip without touching the memory data layer.
+    private var memoryCount: Int {
+        PersonalMemory.derive(from: journal.events).facts.count
     }
 
     // MARK: - Actions
@@ -443,5 +495,167 @@ struct AccountView: View {
         auth.clear()
         localUser = nil
         await load()
+    }
+}
+
+// MARK: - Account-scoped private components
+
+/// demo .avatar: 44pt gradient circle carrying the account initial or a glyph.
+private struct AccountAvatar: View {
+    let initial: String?
+
+    var body: some View {
+        ZStack {
+            Circle().fill(TomatoGradient.user)
+            if let initial {
+                Text(initial)
+                    .font(.system(size: 16, weight: .semibold))
+                    .foregroundStyle(TomatoInk.onRed)
+            } else {
+                Image(systemName: "person.fill")
+                    .font(.system(size: 18))
+                    .foregroundStyle(TomatoInk.onRed)
+            }
+        }
+        .frame(width: 44, height: 44)
+    }
+}
+
+/// demo .row with a `chip-ico.leaf` (green wash + green glyph), used by the
+/// 当前 Host entry.
+private struct AccountHostRow<Trailing: View>: View {
+    let icon: String
+    let title: String
+    let desc: String
+    @ViewBuilder var trailing: () -> Trailing
+    var action: (() -> Void)?
+
+    var body: some View {
+        Button(action: { action?() }) {
+            HStack(spacing: 12) {
+                Image(systemName: icon)
+                    .font(.system(size: 16, weight: .medium))
+                    .foregroundStyle(TomatoContainer.success.label)
+                    .frame(width: 36, height: 36)
+                    .background(
+                        TomatoContainer.success.fill,
+                        in: RoundedRectangle(cornerRadius: 11, style: .continuous)
+                    )
+                VStack(alignment: .leading, spacing: 1) {
+                    Text(title)
+                        .font(.subheadline.weight(.semibold))
+                        .foregroundStyle(TomatoInk.primary)
+                        .lineLimit(1)
+                    Text(desc)
+                        .font(.caption.monospacedDigit())
+                        .foregroundStyle(TomatoInk.secondary)
+                        .lineLimit(1)
+                }
+                Spacer(minLength: 6)
+                trailing()
+            }
+            .padding(.horizontal, 14)
+            .padding(.vertical, 12)
+            .frame(minHeight: 56)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(
+                TomatoSurface.card,
+                in: RoundedRectangle(cornerRadius: TomatoCorner.card, style: .continuous)
+            )
+            .overlay(
+                RoundedRectangle(cornerRadius: TomatoCorner.card, style: .continuous)
+                    .strokeBorder(TomatoLine.hairline, lineWidth: 1)
+            )
+        }
+        .buttonStyle(TomatoPressableStyle())
+    }
+}
+
+/// demo .plain: borderless settings row inside the grouped card, with a
+/// brand-coloured glyph and an arbitrary trailing view (chevron or switch).
+private struct AccountSettingRow<Trailing: View>: View {
+    let icon: String
+    let title: String
+    let desc: String
+    @ViewBuilder var trailing: () -> Trailing
+    var action: (() -> Void)?
+
+    /// The glyph is centred on the row's full height, not on the text block.
+    ///
+    /// The row's content is the two text lines and the trailing control; the
+    /// two-line block carries a little more above its centre than below (a
+    /// short caption line under a taller title), so an icon centred in the
+    /// stack sat high against the chevron. The icon alone takes the row's own
+    /// height as its frame, which puts its centre on the row's centre.
+    var body: some View {
+        Button(action: { action?() }) {
+            HStack(spacing: 12) {
+                Image(systemName: icon)
+                    .font(.footnote)
+                    .foregroundStyle(TomatoBrand.solid)
+                    .frame(width: 22)
+                    .frame(maxHeight: .infinity)
+                VStack(alignment: .leading, spacing: 1) {
+                    Text(title)
+                        .font(.subheadline.weight(.semibold))
+                        .foregroundStyle(TomatoInk.primary)
+                    Text(desc)
+                        .font(.caption)
+                        .foregroundStyle(TomatoInk.secondary)
+                        .lineLimit(1)
+                }
+                Spacer(minLength: 6)
+                trailing()
+            }
+            .padding(.horizontal, 4)
+            .padding(.vertical, 10)
+            .frame(minHeight: 48)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+    }
+}
+
+/// demo aboutSheet: version / data / memory / permission facts in a sheet.
+private struct AboutPrivacySheet: View {
+    @Environment(\.dismiss) private var dismiss
+
+    private var version: String {
+        let short = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "1.0"
+        let build = Bundle.main.infoDictionary?["CFBundleVersion"] as? String
+        return build.map { "\(short) (\($0))" } ?? short
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            SheetHeader(title: "关于与隐私", caption: "版本、数据与权限说明", onClose: { dismiss() })
+            VStack(spacing: 0) {
+                kv("版本", version)
+                kv("数据", "本机账号与会话缓存")
+                kv("记忆", "个人记忆保存在本机，可同步到配对 Host")
+                kv("网络", "仅与配对 Host 直连")
+            }
+            .padding(.horizontal, 20)
+        }
+        .padding(.bottom, 20)
+        .tomatoSheetContent()
+    }
+
+    private func kv(_ key: String, _ value: String) -> some View {
+        HStack(alignment: .firstTextBaseline, spacing: 12) {
+            Text(key)
+                .font(.footnote)
+                .foregroundStyle(TomatoInk.secondary)
+            Spacer(minLength: 12)
+            Text(value)
+                .font(.footnote.weight(.semibold))
+                .foregroundStyle(TomatoInk.primary)
+                .multilineTextAlignment(.trailing)
+        }
+        .padding(.vertical, 11)
+        .overlay(alignment: .bottom) {
+            Divider().overlay(TomatoLine.hairline)
+        }
     }
 }

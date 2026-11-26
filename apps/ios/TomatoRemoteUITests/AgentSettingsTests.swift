@@ -15,7 +15,7 @@ final class AgentSettingsTests: XCTestCase {
             "-TOMATO_NO_LOCK",
             "-TOMATO_NO_NOTIFICATIONS",
             "-TOMATO_PREVIEW_PAIRING", "http://127.0.0.1:9",
-            "-TOMATO_PHONE_TAB",
+            "-TOMATO_PHONE_TAB", "-TOMATO_PHONE_OPEN_CHAT",
         ]
         app.launch()
         return app
@@ -26,56 +26,56 @@ final class AgentSettingsTests: XCTestCase {
         field.typeText(text)
     }
 
-    /// Edit the endpoint and model, save, close, reopen, and read them back.
-    func testSettingsPersistAfterReopen() {
+    /// The Claude screen's settings state the fixed service endpoint and close
+    /// with 完成. The endpoint is no longer editable: the app ships against the
+    /// company agent service, so there is no Base URL field to persist.
+    func testClaudeSettingsShowsTheServiceEndpoint() {
         let app = launch()
-        let settings = app.buttons["模型设置"]
-        XCTAssertTrue(settings.waitForExistence(timeout: 20), "Tomato Phone settings button missing")
+        let menu = app.buttons["phone.chat.menu"]
+        XCTAssertTrue(menu.waitForExistence(timeout: 20), "the Claude header has no function menu")
+        menu.tap()
+
+        let settings = app.buttons["phone.menu.settings"]
+        XCTAssertTrue(settings.waitForExistence(timeout: 10), "the function menu has no settings entry")
         settings.tap()
 
-        let base = app.textFields["Base URL"]
-        XCTAssertTrue(base.waitForExistence(timeout: 5), "settings sheet did not open")
-        replace(base, with: "https://settings-probe.example/v1")
-        replace(app.textFields["模型 ID"], with: "settings-probe-model")
-        app.secureTextFields["API Key"].tap()
-        app.secureTextFields["API Key"].typeText("settings-probe-key")
-
-        let save = app.buttons["保存"]
-        if !save.isHittable {
-            app.swipeUp()
-        }
-        save.tap()
-        XCTAssertTrue(app.staticTexts["已保存：settings-probe-model"].waitForExistence(timeout: 5), "save did not confirm")
-
+        XCTAssertTrue(app.navigationBars["Claude 设置"].waitForExistence(timeout: 10), "settings did not open")
+        XCTAssertTrue(app.staticTexts["服务端"].waitForExistence(timeout: 5), "the endpoint row is missing")
         app.buttons["完成"].tap()
-        XCTAssertTrue(app.buttons["模型设置"].waitForExistence(timeout: 5))
-        app.buttons["模型设置"].tap()
-
-        let reopened = app.textFields["Base URL"]
-        XCTAssertTrue(reopened.waitForExistence(timeout: 5))
-        XCTAssertEqual(reopened.value as? String, "https://settings-probe.example/v1", "base URL was not persisted")
-        XCTAssertEqual(app.textFields["模型 ID"].value as? String, "settings-probe-model", "model was not persisted")
+        XCTAssertTrue(app.navigationBars["Claude 设置"].waitForNonExistence(timeout: 5), "settings stayed open")
     }
 
-    /// Closing the sheet with its own control must save the edit as well.
-    func testClosePersistsEdit() {
+    /// Plugins and Skills open directly from the conversation's function menu.
+    func testCapabilityMenuOpensPluginsAndSkills() {
         let app = launch()
-        app.buttons["模型设置"].tap()
-        let base = app.textFields["Base URL"]
-        XCTAssertTrue(base.waitForExistence(timeout: 5))
-        replace(base, with: "https://swipe-probe.example/v1")
-        if app.buttons["收起键盘"].exists {
-            app.buttons["收起键盘"].tap()
-        }
-        let sheet = app.navigationBars["Tomato Phone 模型"]
-        app.buttons["关闭"].tap()
-        XCTAssertTrue(app.buttons["模型设置"].waitForExistence(timeout: 5), "sheet did not dismiss")
-        XCTAssertTrue(sheet.waitForNonExistence(timeout: 5), "sheet was still on screen when it was reopened")
+        let menu = app.buttons["phone.chat.menu"]
+        XCTAssertTrue(menu.waitForExistence(timeout: 20))
 
-        app.buttons["模型设置"].tap()
-        let reopened = app.textFields["Base URL"]
-        XCTAssertTrue(reopened.waitForExistence(timeout: 5))
-        XCTAssertEqual(reopened.value as? String, "https://swipe-probe.example/v1", "swipe dismiss lost the edit")
+        for (item, kind) in [("插件", "plugin"), ("Skills", "skill")] {
+            menu.tap()
+            let capabilities = app.buttons["phone.menu.capabilities"]
+            XCTAssertTrue(capabilities.waitForExistence(timeout: 5))
+            capabilities.tap()
+            let entry = app.buttons[item]
+            XCTAssertTrue(entry.waitForExistence(timeout: 5))
+            entry.tap()
+
+            let close = app.buttons["phone.capabilities.close"]
+            XCTAssertTrue(close.waitForExistence(timeout: 10), "capability management did not open")
+            XCTAssertTrue(app.buttons["market.kind.\(kind)"].exists, "the requested capability kind is missing")
+            close.tap()
+            XCTAssertTrue(menu.waitForExistence(timeout: 5))
+        }
+    }
+
+    /// The reasoning chip opens its level sheet with the shipped choices.
+    func testReasoningSheetListsLevels() {
+        let app = launch()
+        let effort = app.descendants(matching: .any)["phone.composer.effort"].firstMatch
+        XCTAssertTrue(effort.waitForExistence(timeout: 20), "reasoning chip missing")
+        effort.tap()
+        XCTAssertTrue(app.staticTexts["推理等级"].waitForExistence(timeout: 5), "reasoning sheet did not open")
+        app.buttons["关闭"].tap()
     }
 }
 
@@ -91,9 +91,14 @@ extension AgentSettingsTests {
         let model = any["phone.composer.model"].firstMatch
         XCTAssertTrue(model.waitForExistence(timeout: 20), "model chip missing from the phone composer")
         XCTAssertTrue(any["phone.composer.effort"].firstMatch.exists, "reasoning chip missing")
-        XCTAssertTrue(app.buttons["phone.composer.photo"].exists, "photo picker missing")
+        // The attachment controls sit in a grid the 附件 chip reveals.
+        let attachments = app.buttons["phone.composer.attach"]
+        XCTAssertTrue(attachments.waitForExistence(timeout: 5), "attachment toggle missing")
+        attachments.tap()
+        XCTAssertTrue(app.buttons["phone.composer.photo"].waitForExistence(timeout: 5), "photo picker missing")
         XCTAssertTrue(app.buttons["phone.composer.camera"].exists, "camera missing")
         XCTAssertTrue(app.buttons["phone.composer.document"].exists, "document picker missing")
+        attachments.tap()
 
         model.tap()
         XCTAssertTrue(app.staticTexts["选择模型"].waitForExistence(timeout: 5), "model sheet did not open")
@@ -107,9 +112,9 @@ extension AgentSettingsTests {
         app.buttons["关闭"].tap()
     }
 
-    /// The composer's chevron and the keyboard toolbar both put the keyboard
-    /// away, which is the control the phone composer was missing.
-    func testKeyboardCollapsesFromComposer() {
+    /// The composer has no dismiss chevron: dragging the transcript puts the
+    /// keyboard away, which is the affordance the chat surface ships with.
+    func testDraggingTheTranscriptDismissesTheKeyboard() {
         let app = launch()
         let field = app.descendants(matching: .any)["phone.composer.input"].firstMatch
         XCTAssertTrue(field.waitForExistence(timeout: 20), "phone composer field missing")
@@ -117,26 +122,14 @@ extension AgentSettingsTests {
         field.typeText("测试")
         XCTAssertTrue(app.keyboards.element.waitForExistence(timeout: 10), "keyboard did not open")
 
-        let collapse = app.buttons["phone.composer.collapse"]
-        XCTAssertTrue(collapse.waitForExistence(timeout: 5), "collapse control missing while typing")
-        collapse.tap()
+        let transcript = app.descendants(matching: .any)["phone.transcript"].firstMatch
+        XCTAssertTrue(transcript.waitForExistence(timeout: 5), "the transcript is unreachable")
+        transcript.swipeDown()
         let gone = XCTNSPredicateExpectation(
             predicate: NSPredicate(format: "exists == false"),
             object: app.keyboards.element
         )
         XCTAssertEqual(XCTWaiter().wait(for: [gone], timeout: 5), .completed, "keyboard stayed open")
-
-        // The keyboard's own toolbar item is the second way out.
-        field.tap()
-        XCTAssertTrue(app.keyboards.element.waitForExistence(timeout: 10), "keyboard did not reopen")
-        let toolbarDismiss = app.buttons["phone.keyboard.dismiss"]
-        XCTAssertTrue(toolbarDismiss.waitForExistence(timeout: 5), "keyboard toolbar item missing")
-        toolbarDismiss.tap()
-        let goneAgain = XCTNSPredicateExpectation(
-            predicate: NSPredicate(format: "exists == false"),
-            object: app.keyboards.element
-        )
-        XCTAssertEqual(XCTWaiter().wait(for: [goneAgain], timeout: 5), .completed, "keyboard toolbar did not close it")
     }
 }
 

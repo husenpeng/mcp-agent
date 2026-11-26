@@ -3,36 +3,212 @@
 //  Tomato Remote
 //
 //  Session management: one folder per project, its conversations underneath,
-//  each row carrying the conversation's liveness.
+//  each row carrying the conversation's liveness. Layout follows the concept
+//  demo `viewSessions()`: page-head with chips and the Phone entry, search
+//  field, a running group, per-project groups, an empty state, and a short
+//  recent-completed plain list.
 //
 
 import SwiftUI
 import UIKit
 
+/// The Session page and the projection it draws, in one observer.
+///
+/// Reading `model.sessions` subscribes the reader. This root reads it, folds
+/// each change into the groups, and draws `SessionListContent`, which reads only
+/// the groups and hands each group to its own body: a change then rebuilds the
+/// group that moved instead of every row on the page.
 struct SessionListView: View {
     @EnvironmentObject private var model: AppModel
+    /// The grouped rows this page draws, published only when they change.
+    @StateObject private var listing = SessionListModel()
+    /// Folders the new-Session chooser offers. Published only when one appears.
+    @State private var knownFolders: [String] = []
+    /// The search text. It lives here because the root owns the grouping, and
+    /// reaches the field through the page.
+    @State private var query = ""
+
+    var body: some View {
+        let _ = RenderProbe.count("SessionListView.body")
+        #if DEBUG
+            // Debug-only: `-TOMATO_CHAT_FIXTURE` pins a conversation at the root
+            // so a launch can measure the transcript on a device or simulator
+            // without walking through the list. Stripped from Release builds.
+            if let fixture = Self.chatFixture ?? Self.liveChatFixture, model.tab == .sessions {
+                NavigationStack {
+                    ChatView(sessionId: fixture, title: "测量会话", model: model)
+                }
+            } else {
+                listPage
+            }
+        #else
+            listPage
+        #endif
+    }
+
+    /// The page as the reader sees it.
+    private var listPage: some View {
+        SessionListContent(
+            listing: listing,
+            open: open,
+            folders: knownFolders,
+            query: $query,
+            debugOpen: { await debugAutoOpenChat() }
+        )
+        // Grouping follows the list, not the body: a forwarded change or a read
+        // hands the rows over here, and the page redraws only when the groups
+        // they form differ from the ones on screen. The revision fires on every
+        // push and read, including a flag change that leaves the row order put.
+        .onChange(of: model.sessionsRevision) { _, _ in
+            knownFolders = folders(in: model.sessions)
+            listing.apply(model.sessions, query: query, changed: model.lastChangedSessionIds)
+        }
+        // The list may already hold rows a read or a forwarded change landed
+        // before this page appeared; the first grouping is drawn from them.
+        .task {
+            knownFolders = folders(in: model.sessions)
+            listing.apply(model.sessions, query: query)
+        }
+        .task {
+            await model.refreshSessions()
+            await model.prefetchLikely(listing.groups.visible)
+        }
+        // The Host forwards each turn start and end over the event stream, so a
+        // row does not wait for a read. This slow re-read only repairs what a
+        // dropped stream never delivered, and picks up rows the phone did not
+        // know about.
+        .task {
+            while !Task.isCancelled {
+                // The wait follows the last outcome: a minute while the Host
+                // answers, backing off to ten while it does not. Probing a dead
+                // pairing every minute for hours wrote two error lines a minute
+                // and learned nothing.
+                let wait = model.sessionPollInterval
+                try? await Task.sleep(nanoseconds: UInt64(wait * 1_000_000_000))
+                if Task.isCancelled {
+                    return
+                }
+                // It must actually read, and does not wait for the repeat read a
+                // stale answer asks for.
+                await model.refreshSessions(force: true, completion: false)
+            }
+        }
+        .refreshable {
+            await model.refreshSessions(force: true)
+            await model.prefetchLikely(listing.groups.visible)
+        }
+        .task(id: model.pendingSessionId) {
+            await pendingOpen(opened: open, listing: listing)
+        }
+        // Rows warm their page through the listing, which keeps the row's own
+        // body free of an environment dependency.
+        .onAppear {
+            listing.prefetchPage = { [weak model] summary in
+                await model?.prefetch(summary)
+            }
+        }
+    }
+
+    #if DEBUG
+        /// Session id a `-TOMATO_CHAT_FIXTURE <id>` launch measures directly.
+        private static var chatFixture: String? {
+            argumentValue("-TOMATO_CHAT_FIXTURE")
+        }
+
+        /// The load run's live conversation, for `-TOMATO_LIVE_CHAT`: the
+        /// fixture Host pushes into a Session called `live`.
+        private static var liveChatFixture: String? {
+            guard ProcessInfo.processInfo.arguments.contains("-TOMATO_LIVE_CHAT") else { return nil }
+            return "live"
+        }
+
+        /// The value after one launch argument.
+        /// - Parameter name: the flag to read.
+        /// - Returns: its value, or nil when the flag or its value is absent.
+        private static func argumentValue(_ name: String) -> String? {
+            let arguments = ProcessInfo.processInfo.arguments
+            guard let index = arguments.firstIndex(of: name),
+                  arguments.indices.contains(index + 1)
+            else { return nil }
+            return arguments[index + 1]
+        }
+
+        /// `-TOMATO_OPEN_CHAT` or `-TOMATO_OPEN_CHAT_IDLE`: wait for the list to
+        /// load, then open one conversation once, so a launch can land straight
+        /// on a ChatView for screenshots. Stripped from Release builds.
+        fileprivate func debugAutoOpenChat() async {
+            let arguments = ProcessInfo.processInfo.arguments
+            let runningFirst = arguments.contains("-TOMATO_OPEN_CHAT")
+            let idleFirst = arguments.contains("-TOMATO_OPEN_CHAT_IDLE")
+            guard runningFirst || idleFirst else { return }
+            for _ in 0 ..< 40 {
+                guard !listing.groups.visible.isEmpty else {
+                    try? await Task.sleep(nanoseconds: 250_000_000)
+                    continue
+                }
+                break
+            }
+            guard !listing.groups.visible.isEmpty else { return }
+            try? await Task.sleep(nanoseconds: 2_500_000_000)
+            guard !Task.isCancelled else { return }
+            let candidates = SessionListGroups.candidates(model.sessions)
+            let target = runningFirst
+                ? (candidates.first(where: \.running) ?? candidates.first)
+                : candidates.first(where: { !$0.running })
+            guard let target else { return }
+            open(target)
+        }
+    #endif
+}
+
+// MARK: - Content
+
+extension SessionListView {
+    /// Full folder paths the Host already knows, for the new-Session chooser.
+    /// - Parameter sessions: the list as last read or changed.
+    /// - Returns: each folder once, in the order the Host listed it.
+    private func folders(in sessions: [SessionSummary]) -> [String] {
+        var seen = Set<String>()
+        return sessions
+            .compactMap(\.cwd)
+            .filter { seen.insert($0).inserted }
+    }
+}
+
+/// The Session page with its own navigation stack.
+///
+/// Everything that changes while the reader watches — the search text, an open
+/// folder, a pushed conversation — lives here, so a group that moves does not
+/// reset the page's navigation.
+struct SessionListContent: View {
+    @EnvironmentObject private var model: AppModel
+    @ObservedObject var listing: SessionListModel
+    let open: (SessionSummary) -> Void
+    let folders: [String]
+    @Binding var query: String
+    /// Debug-only one-shot, passed in rather than held, so the root keeps the
+    /// list it looks at.
+    let debugOpen: () async -> Void
+    @State private var debugStarted = false
 
     @State private var path = NavigationPath()
-    @State private var renaming: SessionSummary?
-    @State private var draftTitle = ""
-    @State private var openedSessionId: String?
     /// The row a tap last pushed, so a second tap inside the push animation
     /// cannot append the same destination twice.
     @State private var lastOpen: (id: String, at: Date)?
-    @State private var query = ""
+    @FocusState private var searchFocused: Bool
+    @State private var renaming: SessionSummary?
+    @State private var draftTitle = ""
+    @State private var openedSessionId: String?
     @State private var showingNewSession = false
     /// Folders the reader closed.
     ///
     /// View state, persisted separately: a header's tap flips these rows in the
     /// same update, and the stored value only decides the next launch. The list
     /// opens with the folders the reader left closed.
-    @State private var collapsedFolders: Set<String>
-
-    init() {
-        _collapsedFolders = State(initialValue: Self.storedCollapsedFolders())
-    }
+    @State private var collapsedFolders = Self.storedCollapsedFolders()
 
     var body: some View {
+        let _ = RenderProbe.count("SessionListContent.body")
         NavigationStack(path: $path) {
             content
                 .background(TomatoSurface.page)
@@ -43,65 +219,25 @@ struct SessionListView: View {
                 // without it the title could outgrow the bar and draw over the
                 // first rows, the way a stale "进行中" did.
                 .toolbarTitleDisplayMode(.inline)
+                // The list's own page head carries the actions, so the empty
+                // system bar stays hidden; pushed ChatView keeps its own bar.
+                .toolbar(.hidden, for: .navigationBar)
                 .tomatoFloatingTabs()
-                .searchable(text: $query, placement: .navigationBarDrawer(displayMode: .always), prompt: "搜索会话")
                 .navigationDestination(for: SessionSummary.self) { summary in
-                    ChatView(summary: summary, preloaded: model.cachedEvents(summary.sessionId))
+                    ChatView(summary: summary, preloaded: model.previews.page(for: summary.sessionId) ?? [], model: model)
                 }
                 .navigationDestination(for: RunningSessionsRoute.self) { _ in
-                    RunningSessionsView(onOpen: open)
+                    RunningSessionsView(onOpen: openSession)
                 }
-                .toolbar {
-                    ToolbarItem(placement: .topBarTrailing) {
-                        Button {
-                            showingNewSession = true
-                        } label: {
-                            if model.isCreatingSession {
-                                ProgressView()
-                            } else {
-                                Image(systemName: "square.and.pencil")
-                            }
-                        }
-                        .disabled(model.isCreatingSession || model.hub == nil)
-                        .accessibilityLabel("新建会话")
-                    }
-                    ToolbarItem(placement: .topBarLeading) {
-                        Button {
-                            Task { await model.refreshSessions(force: true) }
-                        } label: {
-                            Image(systemName: "arrow.clockwise")
-                        }
-                        .disabled(model.isLoadingSessions)
-                        .accessibilityLabel("刷新")
-                    }
+                .onChange(of: query) { _, text in
+                    listing.search(text)
                 }
+                // Debug-only: the launch argument opens one conversation once.
                 .task {
-                    await model.refreshSessions()
-                    await model.prefetchLikely(model.sessions)
+                    guard !debugStarted else { return }
+                    debugStarted = true
+                    await debugOpen()
                 }
-                // The Host forwards each turn start and end over the event
-                // stream, so a row does not wait for a read. This slow re-read
-                // only repairs what a dropped stream never delivered, and picks
-                // up rows the phone did not know about.
-                .task {
-                    while !Task.isCancelled {
-                        // The wait follows the last outcome: a minute while the
-                        // Host answers, backing off to ten while it does not.
-                        // Probing a dead pairing every minute for hours wrote
-                        // two error lines a minute and learned nothing.
-                        let wait = model.sessionPollInterval
-                        try? await Task.sleep(nanoseconds: UInt64(wait * 1_000_000_000))
-                        if Task.isCancelled {
-                            return
-                        }
-                        await model.refreshSessions()
-                    }
-                }
-                .refreshable {
-                    await model.refreshSessions(force: true)
-                    await model.prefetchLikely(model.sessions)
-                }
-                .task(id: model.pendingSessionId) { await openPendingSession() }
                 .sheet(isPresented: Binding(
                     get: { renaming != nil },
                     set: {
@@ -128,11 +264,11 @@ struct SessionListView: View {
                     }
                 )) {
                     if let openedSessionId {
-                        ChatView(sessionId: openedSessionId, title: "新会话")
+                        ChatView(sessionId: openedSessionId, title: "新会话", model: model)
                     }
                 }
                 .sheet(isPresented: $showingNewSession) {
-                    NewSessionSheet(folders: knownFolders, isBusy: model.isCreatingSession) { cwd in
+                    NewSessionSheet(folders: folders, isBusy: model.isCreatingSession) { cwd in
                         Task {
                             if let created = await model.createSession(cwd: cwd) {
                                 showingNewSession = false
@@ -146,11 +282,9 @@ struct SessionListView: View {
     }
 }
 
-// MARK: - Rows and folders
+// MARK: - Content
 
-extension SessionListView {
-    // MARK: - Content
-
+extension SessionListContent {
     @ViewBuilder
     private var content: some View {
         if let error = model.sessionsError, model.sessions.isEmpty {
@@ -160,30 +294,26 @@ extension SessionListView {
                 }
                 .padding(20)
             }
-        } else if filtered.isEmpty, !model.isLoadingSessions {
+        } else if listing.groups == .empty, listing.total == 0, !model.isLoadingSessions {
             ScrollView {
-                EmptyPlaceholder(
-                    systemImage: query.isEmpty ? "sparkles" : "magnifyingglass",
-                    title: query.isEmpty ? "还没有会话" : "没有匹配的会话",
-                    detail: query.isEmpty ? "Mac 上的 agent 会在这个会话里执行任务。" : nil
+                DemoEmpty(
+                    icon: "sparkles",
+                    title: "还没有会话",
+                    desc: "Mac 上的 agent 会在这个会话里执行任务。"
                 )
                 .padding(.top, 40)
-                if query.isEmpty {
-                    Button {
-                        Task {
-                            if let created = await model.createSession() {
-                                openedSessionId = created
-                            }
-                        }
-                    } label: {
-                        Label("新建会话", systemImage: "square.and.pencil")
-                            .font(.callout.weight(.medium))
-                    }
-                    .buttonStyle(.borderedProminent)
-                    .tint(TomatoToken.brandPrimary)
-                    .disabled(model.isCreatingSession || model.hub == nil)
-                }
             }
+            .tomatoScrollEdge()
+        } else if listing.groups.visible.isEmpty, !model.isLoadingSessions {
+            ScrollView {
+                DemoEmpty(
+                    icon: "magnifyingglass",
+                    title: "没有匹配的会话",
+                    desc: "换个关键词，或清空搜索。"
+                )
+                .padding(.top, 40)
+            }
+            .tomatoScrollEdge()
         } else {
             VStack(spacing: 0) {
                 // A read that failed leaves the rows it replaced on screen, and a
@@ -193,252 +323,137 @@ extension SessionListView {
                     ErrorBanner(message: warning) {
                         Task { await model.refreshSessions(force: true) }
                     }
-                    .padding(.horizontal, 16)
+                    .padding(.horizontal, 18)
                     .padding(.bottom, 8)
                 }
                 ScrollViewReader { proxy in
                     List {
-                        // The running shortcut opens its own page, so the reader
-                        // can see what is executing without scanning every
-                        // folder. A search lists matches, not shortcuts.
-                        if query.isEmpty, runningCount > 0 {
-                            Button {
-                                path.append(RunningSessionsRoute())
-                            } label: {
-                                RunningSessionsEntry(count: runningCount)
-                            }
-                            .buttonStyle(TomatoPressableStyle())
-                            .accessibilityIdentifier("session.running.entry")
-                            .listRowBackground(Color.clear)
-                            .listRowSeparator(.hidden)
-                            .listRowInsets(EdgeInsets(top: 2, leading: 20, bottom: 4, trailing: 20))
-                        }
-                        // Finished conversations from the last day, above the
-                        // folders: returning to yesterday's answer is the most
-                        // common trip back into this list. The rows carry their
-                        // own identifiers, so a Session listed here and in its
-                        // folder never answers one accessibility query twice.
-                        if query.isEmpty, !recentCompleted.isEmpty {
-                            HStack(spacing: 6) {
-                                Image(systemName: "clock")
-                                    .font(.subheadline)
-                                    .foregroundStyle(TomatoToken.labelCaption)
-                                    .accessibilityHidden(true)
-                                Text("最近完成 · 24 小时")
-                                    .font(.subheadline.weight(.semibold))
-                                    .foregroundStyle(TomatoToken.labelPrimary)
-                                Spacer(minLength: 0)
-                                Text("\(recentCompleted.count)")
-                                    .font(.caption.monospacedDigit())
-                                    .foregroundStyle(TomatoToken.labelCaption)
-                            }
-                            .padding(.vertical, 6)
-                            .listRowBackground(Color.clear)
-                            .listRowSeparator(.hidden)
-                            .listRowInsets(EdgeInsets(top: 6, leading: 20, bottom: 2, trailing: 20))
-                            // A plain HStack is not an accessibility element, so
-                            // without this the identifier never reaches XCUITest.
-                            .accessibilityElement(children: .ignore)
-                            .accessibilityLabel("最近完成 24 小时")
-                            .accessibilityIdentifier("session.recent.header")
-                            ForEach(recentCompleted) { summary in
-                                row(for: summary, identifier: "session.recent.\(summary.sessionId)")
-                                    .id("recent-\(summary.sessionId)")
-                            }
-                        }
-                        ForEach(folders) { folder in
-                            // The folder is the first level and its conversations the
-                            // second, which is how the Host files them: a Session owns
-                            // one working directory. The header is an ordinary List
-                            // row, not a section header: on iOS 26 a
-                            // `Section(isExpanded:)` header drew the folder title in
-                            // the large-title font and let it overlap its first row.
-                            // Every conversation stays an individual row, so a folder
-                            // with hundreds of sessions still lays out only what the
-                            // screen shows.
-                            //
-                            // The target comes from this render, so a repeated
-                            // action on the same header cannot flip the folder
-                            // back to where it started.
-                            let expanded = isExpanded(folder)
-                            Button {
-                                setExpanded(folder, to: !expanded)
-                            } label: {
-                                FolderLabel(folder: folder, isExpanded: expanded)
-                                    .padding(.vertical, 4)
-                                    .contentShape(Rectangle())
-                            }
-                            .buttonStyle(TomatoPressableStyle())
-                            .listRowBackground(Color.clear)
-                            .listRowSeparator(.hidden)
-                            .listRowInsets(EdgeInsets(top: 6, leading: 20, bottom: 2, trailing: 20))
-                            .accessibilityIdentifier("session.folder.\(folder.id)")
-                            if expanded {
-                                ForEach(folder.items) { summary in
-                                    row(for: summary)
-                                        .id(summary.sessionId)
-                                }
-                            }
-                        }
+                        header
+                        searchField
+                        // Each group observes the groups itself, so a change in
+                        // one of them does not rebuild the others' rows.
+                        SessionRunningSection(
+                            listing: listing,
+                            open: openSession,
+                            renaming: $renaming,
+                            draftTitle: $draftTitle,
+                            previews: model.previews
+                        )
+                        SessionFolderSections(
+                            listing: listing,
+                            query: query,
+                            collapsed: $collapsedFolders,
+                            open: openSession,
+                            renaming: $renaming,
+                            draftTitle: $draftTitle,
+                            previews: model.previews
+                        )
+                        SessionRecentSection(listing: listing, open: openSession, renaming: $renaming, draftTitle: $draftTitle)
                     }
                     .listStyle(.plain)
+                    .accessibilityIdentifier("session.list")
                     .scrollContentBackground(.hidden)
+                    .scrollDismissesKeyboard(.immediately)
+                    .simultaneousGesture(
+                        DragGesture(minimumDistance: 12).onChanged { value in
+                            if value.translation.height > 12 {
+                                searchFocused = false
+                            }
+                        }
+                    )
+                    .onTapGesture {
+                        searchFocused = false
+                    }
                     // The floating control sits over the list's last rows; this
                     // margin lets them scroll clear of it.
                     .contentMargins(.bottom, 76, for: .scrollContent)
                     .tomatoScrollEdge()
-                    .task { await autoscrollIfAsked(proxy) }
+                    // Debug-only: the helper compiles out of a release build.
+                    #if DEBUG
+                        .task { await autoscrollIfAsked(proxy) }
+                    #endif
                 }
             }
         }
     }
 
-    /// One conversation row. A plain button pushes the row itself, so the
-    /// journal entry and the navigation are one action; a gesture layered on a
-    /// `NavigationLink` competes with the link's own tap and swallows it.
-    /// - Parameters:
-    ///   - summary: the Session this row opens.
-    ///   - identifier: accessibility identity; the 24-hour shelf passes its own
-    ///     so a conversation listed there and in its folder never answers one
-    ///     query twice.
-    /// - Returns: the row with its rename affordances.
-    private func row(for summary: SessionSummary, identifier: String? = nil) -> some View {
-        Button {
-            open(summary)
-        } label: {
-            SessionRow(summary: summary, recent: identifier?.hasPrefix("session.recent.") == true)
-        }
-        .buttonStyle(TomatoPressableStyle())
-        .accessibilityIdentifier(identifier ?? "session.row.\(summary.sessionId)")
-        // A row that scrolls into view warms its own page, so a history
-        // conversation opens on its messages instead of a skeleton. The cache
-        // bounds how many pages stay warm, so this cannot grow without limit.
-        .task { await model.prefetch(summary) }
+    /// demo .page-head: the header row, which owns the two counts that move
+    /// with the groups.
+    private var header: some View {
+        SessionHead(
+            listing: listing,
+            opened: { model.tab = .phoneAgent },
+            newSession: { showingNewSession = true }
+        )
         .listRowBackground(Color.clear)
         .listRowSeparator(.hidden)
-        .listRowInsets(EdgeInsets(top: 1, leading: 20, bottom: 1, trailing: 20))
-        .swipeActions(edge: .trailing, allowsFullSwipe: false) {
-            Button {
-                draftTitle = summary.displayTitle
-                renaming = summary
-            } label: {
-                Label("重命名", systemImage: "pencil")
-            }
-            .tint(TomatoToken.brandPrimary)
-        }
-        .contextMenu {
-            if let preview = summary.rowPreview, !preview.isEmpty {
-                Button {
-                    UIPasteboard.general.string = preview
-                } label: {
-                    Label("复制消息", systemImage: "doc.on.doc")
-                }
-            }
-            Button {
-                draftTitle = summary.displayTitle
-                renaming = summary
-            } label: {
-                Label("重命名", systemImage: "pencil")
-            }
-        }
+        .listRowInsets(EdgeInsets(top: 14, leading: 18, bottom: 0, trailing: 18))
+        .accessibilityIdentifier("session.header")
     }
 
-    private var filtered: [SessionSummary] {
-        // Subagent children are served through their parent's durable address;
-        // opening one directly fails with `session/agent-busy`, so the reader
-        // list stays with the sessions a person can actually converse in.
-        // Robot-run Sessions are listed under 智能体 instead, where their run
-        // control lives; showing them here would read as ordinary chats.
-        let sorted = model.sessions
-            .filter { !$0.isSubagent && !$0.isRobotRun }
-            .sorted { $0.updatedAt > $1.updatedAt }
-        guard !query.trimmingCharacters(in: .whitespaces).isEmpty else { return sorted }
-        let needle = query.lowercased()
-        return sorted.filter {
-            $0.displayTitle.lowercased().contains(needle)
-                || ($0.cwd ?? "").lowercased().contains(needle)
-        }
+    /// demo .search, margin-top 12.
+    private var searchField: some View {
+        DemoSearch(text: $query, placeholder: "搜索会话或项目", focused: $searchFocused)
+            .listRowBackground(Color.clear)
+            .listRowSeparator(.hidden)
+            .listRowInsets(EdgeInsets(top: 12, leading: 18, bottom: 4, trailing: 18))
     }
 
-    /// How many conversations the in-progress page lists.
-    ///
-    /// Subagent children and robot runs are executing too, but neither opens
-    /// from this list, so the shortcut counts only what its page holds.
-    private var runningCount: Int {
-        model.sessions.reduce(0) { total, summary in
-            total + (summary.running && !summary.isSubagent && !summary.isRobotRun ? 1 : 0)
+    /// Open one conversation on this page's own navigation stack.
+    private func openSession(_ summary: SessionSummary) {
+        let now = Date()
+        if let lastOpen, lastOpen.id == summary.sessionId, now.timeIntervalSince(lastOpen.at) < 0.6 {
+            return
         }
-    }
-
-    /// How far back the 最近完成 shelf reaches, in milliseconds.
-    private static let recentWindow: Double = 24 * 60 * 60 * 1000
-    /// How many conversations the shelf lists; the folders below still hold
-    /// every one of them, so nothing is reachable only while it is recent.
-    private static let recentLimit = 8
-
-    /// Conversations that finished inside the last day, newest first.
-    ///
-    /// "Finished" is what the list can state without opening each Session: the
-    /// Host reports it as not running and not blank, and its last activity sits
-    /// inside the window. A running Session is still working; a blank one never
-    /// held a turn; subagent children and robot runs live on their own pages.
-    private var recentCompleted: [SessionSummary] {
-        let cutoff = Date().timeIntervalSince1970 * 1000 - Self.recentWindow
-        return Array(
-            filtered
-                .filter { !$0.running && !$0.blank && $0.updatedAt >= cutoff }
-                .prefix(Self.recentLimit)
+        lastOpen = (summary.sessionId, now)
+        searchFocused = false
+        AppLog.mark("打开 \(summary.sessionId.prefix(8))")
+        AppLog.info(
+            .ui,
+            "打开会话 \(summary.sessionId.prefix(8))",
+            detail: "\(summary.displayTitle) · 运行中 \(summary.running)"
         )
-    }
-
-    /// Conversations filed under their working directory, folders ordered by
-    /// their most recent activity. A Session without a `cwd` still needs a home.
-    private var folders: [SessionFolder] {
-        var buckets: [String: [SessionSummary]] = [:]
-        for summary in filtered {
-            buckets[summary.cwd ?? "", default: []].append(summary)
-        }
-        return buckets.map { path, items in
-            SessionFolder(
-                id: path.isEmpty ? "unfiled" : path,
-                title: path.isEmpty ? "未归入文件夹" : URL(fileURLWithPath: path).lastPathComponent,
-                path: path.isEmpty ? nil : path,
-                items: items.sorted { $0.updatedAt > $1.updatedAt },
-                latest: items.map(\.updatedAt).max() ?? 0
-            )
-        }
-        .sorted { $0.latest > $1.latest }
+        open(summary)
+        path.append(summary)
     }
 
     /// Expansion state for one folder. A search always lists its matches, so a
     /// folder closed earlier cannot hide the result the reader is looking for.
-    /// - Parameter folder: the folder row being drawn.
+    /// - Parameters:
+    ///   - folder: the folder row being drawn.
+    ///   - query: the search text on screen.
     /// - Returns: whether its conversations are drawn.
-    private func isExpanded(_ folder: SessionFolder) -> Bool {
-        query.isEmpty ? !collapsedFolders.contains(folder.id) : true
+    fileprivate static func isExpanded(
+        _ folder: SessionFolder,
+        query: String,
+        collapsed: Set<String>,
+        newestFolderId: String?,
+        hasPreference: Bool
+    ) -> Bool {
+        #if DEBUG
+            // A load run can force every folder closed, so the list measures the
+            // realistic collapsed state rather than six thousand expanded rows.
+            if query.isEmpty, ProcessInfo.processInfo.arguments.contains("-TOMATO_COLLAPSE_ALL") {
+                return false
+            }
+        #endif
+        guard query.isEmpty else { return true }
+        // Before the reader expresses a preference, only the newest folder is
+        // open: rendering every folder's rows at once is what made a six
+        // thousand row list re-lay on every refresh.
+        guard hasPreference else { return folder.id == newestFolderId }
+        return !collapsed.contains(folder.id)
     }
 
-    /// Open or close one folder with the row animation the old DisclosureGroup had.
-    /// - Parameters:
-    ///   - folder: folder whose header was tapped.
-    ///   - expanded: state the reader asked for.
-    private func setExpanded(_ folder: SessionFolder, to expanded: Bool) {
-        var next = collapsedFolders
-        if expanded {
-            next.remove(folder.id)
-        } else {
-            next.insert(folder.id)
-        }
-        withAnimation(.easeInOut(duration: 0.2)) {
-            collapsedFolders = next
-        }
-        Self.storeCollapsedFolders(next)
+    /// Whether the reader has ever opened or closed a folder by hand.
+    fileprivate static var hasCollapsePreference: Bool {
+        UserDefaults.standard.string(forKey: collapsedFoldersKey) != nil
     }
 
     /// Where the reader's closed folders are remembered between launches.
-    private static let collapsedFoldersKey = "sessions.collapsedFolders"
+    fileprivate static let collapsedFoldersKey = "sessions.collapsedFolders"
 
-    private static func storedCollapsedFolders() -> Set<String> {
+    fileprivate static func storedCollapsedFolders() -> Set<String> {
         guard let text = UserDefaults.standard.string(forKey: collapsedFoldersKey),
               let data = text.data(using: .utf8),
               let list = try? JSONDecoder().decode([String].self, from: data)
@@ -446,37 +461,11 @@ extension SessionListView {
         return Set(list)
     }
 
-    private static func storeCollapsedFolders(_ folders: Set<String>) {
+    fileprivate static func storeCollapsedFolders(_ folders: Set<String>) {
         guard let data = try? JSONEncoder().encode(Array(folders).sorted()),
               let text = String(data: data, encoding: .utf8)
         else { return }
         UserDefaults.standard.set(text, forKey: collapsedFoldersKey)
-    }
-
-    /// Full folder paths the Host already knows, for the new-Session chooser.
-    private var knownFolders: [String] {
-        var seen = Set<String>()
-        return model.sessions
-            .compactMap(\.cwd)
-            .filter { seen.insert($0).inserted }
-    }
-
-    /// Open one conversation: remember it, then push it.
-    /// - Parameter summary: the row the reader tapped.
-    private func open(_ summary: SessionSummary) {
-        let now = Date()
-        if let lastOpen, lastOpen.id == summary.sessionId, now.timeIntervalSince(lastOpen.at) < 0.6 {
-            return
-        }
-        lastOpen = (summary.sessionId, now)
-        AppLog.mark("打开 \(summary.sessionId.prefix(8))")
-        AppLog.info(
-            .ui,
-            "打开会话 \(summary.sessionId.prefix(8))",
-            detail: "\(summary.displayTitle) · 运行中 \(summary.running)"
-        )
-        model.noteOpened(summary)
-        path.append(summary)
     }
 
     #if DEBUG
@@ -491,7 +480,7 @@ extension SessionListView {
             // instead of returning against an empty folder list.
             var ids: [String] = []
             for _ in 0 ..< 25 {
-                ids = folders.flatMap(\.items).map(\.sessionId)
+                ids = listing.groups.folders.flatMap(\.items).map(\.sessionId)
                 if ids.count > 1 {
                     break
                 }
@@ -519,33 +508,410 @@ extension SessionListView {
             AppLog.info(.ui, "自动滚动结束", detail: "\(ids.count) 行 × 6 趟")
         }
     #endif
+}
 
-    /// Push the Session a deep link named, refreshing once when the row is cold.
-    private func openPendingSession() async {
+// MARK: - Groups
+
+/// demo .page-head: medal + title + sub + chips, with the Phone icon-btn on the
+/// right.
+///
+/// The running and folder chips move with the groups, so this header observes
+/// them; the subtrees around it in the list never are. The token chip is read
+/// from the listing's own projection.
+private struct SessionHead: View {
+    @ObservedObject var listing: SessionListModel
+    let opened: () -> Void
+    let newSession: () -> Void
+
+    @EnvironmentObject private var model: AppModel
+
+    var body: some View {
+        let _ = RenderProbe.count("SessionHead.body")
+        DemoPageHead(
+            icon: "bubble.left",
+            title: "会话",
+            sub: "Mac 上正在跑和跑过的对话。",
+            chips: [
+                (TomatoBrand.solid, "进行中", "\(listing.groups.running.count)"),
+                (nil, "项目", "\(listing.groups.folders.count)"),
+                (nil, "累计", "\(SessionRowUsage.format(listing.totalTokens)) tok"),
+            ]
+        ) {
+            HStack(spacing: 8) {
+                Button(action: opened) {
+                    Image(systemName: "sparkles")
+                        .font(.system(size: 16, weight: .medium))
+                        .foregroundStyle(TomatoInk.secondary)
+                        .frame(width: 36, height: 36)
+                        .background(TomatoSurface.card, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                        .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous)
+                            .strokeBorder(TomatoLine.hairline, lineWidth: 1))
+                }
+                .buttonStyle(TomatoPressableStyle())
+                .accessibilityLabel("Tomato Phone")
+
+                Button(action: newSession) {
+                    Group {
+                        if model.isCreatingSession {
+                            ProgressView()
+                        } else {
+                            Image(systemName: "square.and.pencil")
+                        }
+                    }
+                    .font(.system(size: 16, weight: .medium))
+                    .foregroundStyle(TomatoInk.secondary)
+                    .frame(width: 36, height: 36)
+                    .background(TomatoSurface.card, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                    .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous)
+                        .strokeBorder(TomatoLine.hairline, lineWidth: 1))
+                }
+                .disabled(model.isCreatingSession || model.hub == nil)
+                .buttonStyle(TomatoPressableStyle())
+                .accessibilityLabel("新建会话")
+            }
+        }
+    }
+}
+
+/// The running group.
+///
+/// The group and its rows come from the listing's own projection, and a slice
+/// the listing did not change is passed on unchanged — the same value, not a
+/// copy — so a row whose work did not move is not evaluated again.
+private struct SessionRunningSection: View {
+    @ObservedObject var listing: SessionListModel
+    let open: (SessionSummary) -> Void
+    @Binding var renaming: SessionSummary?
+    @Binding var draftTitle: String
+    let previews: SessionPreviewCache
+
+    var body: some View {
+        let _ = RenderProbe.count("SessionRunningSection.body")
+        let running = listing.runningRows
+        if let running {
+            ForEach(running.items) { summary in
+                SessionRow(
+                    summary: summary,
+                    wash: true,
+                    open: open,
+                    renaming: $renaming,
+                    draftTitle: $draftTitle,
+                    prefetch: listing.prefetchPage,
+                    previews: previews
+                )
+                .equatable()
+                .id(summary.sessionId)
+            }
+        }
+    }
+}
+
+/// One project folder and the conversations the reader left open.
+private struct SessionFolderRow: View, Equatable {
+    let folder: SessionFolder
+    let expanded: Bool
+    let open: (SessionSummary) -> Void
+    let onToggle: () -> Void
+    let prefetch: (SessionSummary) async -> Void
+    @Binding var renaming: SessionSummary?
+    @Binding var draftTitle: String
+    let previews: SessionPreviewCache
+
+    /// A folder whose rows and fold did not change keeps its drawn subtree; the
+    /// closures and bindings are stable handles, not content.
+    static func == (lhs: SessionFolderRow, rhs: SessionFolderRow) -> Bool {
+        lhs.expanded == rhs.expanded && lhs.folder.sameContent(as: rhs.folder)
+    }
+
+    var body: some View {
+        let _ = RenderProbe.count("SessionFolderRow.body")
+        // The folder is the first level and its conversations the second, which
+        // is how the Host files them: a Session owns one working directory.
+        Button(action: onToggle) {
+            DemoGroup(icon: "folder", title: folder.title, count: folder.items.count)
+        }
+        .buttonStyle(.plain)
+        .groupRow
+        .accessibilityIdentifier("session.folder.\(folder.id)")
+        if expanded {
+            ForEach(folder.items) { summary in
+                SessionRow(
+                    summary: summary,
+                    open: open,
+                    renaming: $renaming,
+                    draftTitle: $draftTitle,
+                    prefetch: prefetch,
+                    previews: previews
+                )
+                .equatable()
+                .id(summary.sessionId)
+                // A fold fades the rows in place; the List's default move
+                // transition slid them across the header mid-fold.
+                .transition(.opacity)
+            }
+        }
+    }
+}
+
+/// Every project folder, each with its own slice of rows.
+private struct SessionFolderSections: View {
+    @ObservedObject var listing: SessionListModel
+    let query: String
+    @Binding var collapsed: Set<String>
+    let open: (SessionSummary) -> Void
+    @Binding var renaming: SessionSummary?
+    @Binding var draftTitle: String
+    let previews: SessionPreviewCache
+
+    var body: some View {
+        let _ = RenderProbe.count("SessionFolderSections.body")
+        ForEach(listing.folderSections) { section in
+            SessionFolderRow(
+                folder: section.folder,
+                expanded: SessionListContent.isExpanded(
+                    section.folder,
+                    query: query,
+                    collapsed: collapsed,
+                    newestFolderId: listing.groups.folders.first?.id,
+                    hasPreference: SessionListContent.hasCollapsePreference
+                ),
+                open: open,
+                onToggle: { toggle(section.folder) },
+                prefetch: listing.prefetchPage,
+                renaming: $renaming,
+                draftTitle: $draftTitle,
+                previews: previews
+            )
+            .equatable()
+        }
+    }
+
+    /// Open or close one folder with a short, critically damped fold: the rows
+    /// fade in place (their own transition) while the list settles, so nothing
+    /// overshoots or slides across the header.
+    /// - Parameter folder: folder whose header was tapped.
+    private func toggle(_ folder: SessionFolder) {
+        // The first manual toggle adopts the default-collapsed layout as the
+        // stored preference, so it does not suddenly open every other folder.
+        var next = SessionListContent.hasCollapsePreference
+            ? collapsed
+            : Set(listing.groups.folders.map(\.id).filter { $0 != listing.groups.folders.first?.id })
+        if next.contains(folder.id) {
+            next.remove(folder.id)
+        } else {
+            next.insert(folder.id)
+        }
+        withAnimation(.smooth(duration: 0.2)) {
+            collapsed = next
+        }
+        SessionListContent.storeCollapsedFolders(next)
+    }
+}
+
+/// The short shelf of finished conversations.
+private struct SessionRecentSection: View {
+    @ObservedObject var listing: SessionListModel
+    let open: (SessionSummary) -> Void
+    @Binding var renaming: SessionSummary?
+    @Binding var draftTitle: String
+
+    var body: some View {
+        let _ = RenderProbe.count("SessionRecentSection.body")
+        let recent = listing.recentRows
+        if let recent {
+            DemoGroup(title: "最近完成")
+                .groupRow
+                .accessibilityIdentifier("session.recent.header")
+            ForEach(recent.items) { summary in
+                SessionPlainRow(
+                    summary: summary,
+                    open: open,
+                    renaming: $renaming,
+                    draftTitle: $draftTitle,
+                    prefetch: listing.prefetchPage
+                )
+                .equatable()
+                .id("recent-\(summary.sessionId)")
+            }
+        }
+    }
+}
+
+/// One conversation card row.
+///
+/// A row is its own view so a change to another row does not evaluate this one:
+/// its inputs are the summary it draws and the two bindings it writes, and the
+/// model is read inside the few callbacks that need it.
+///
+/// A plain button pushes the row itself, so the journal entry and the navigation
+/// are one action; a gesture layered on a `NavigationLink` competes with the
+/// link's own tap and swallows it.
+private struct SessionRow: View, Equatable {
+    let summary: SessionSummary
+    var wash = false
+    let open: (SessionSummary) -> Void
+    @Binding var renaming: SessionSummary?
+    @Binding var draftTitle: String
+    /// Warms this row's page, so a history conversation opens on its messages.
+    let prefetch: (SessionSummary) async -> Void
+    /// The page cache the micro reads. A plain reference, not an environment
+    /// object: subscribing to `AppModel` here would re-evaluate every row on
+    /// every app publish and defeat the equatable skip.
+    let previews: SessionPreviewCache
+
+    /// A row whose drawn content did not change keeps its subtree; the closures
+    /// and bindings are stable handles, not content.
+    static func == (lhs: SessionRow, rhs: SessionRow) -> Bool {
+        lhs.wash == rhs.wash && lhs.summary.sameListContent(as: rhs.summary)
+    }
+
+    var body: some View {
+        let _ = RenderProbe.count("SessionRow.body")
+        DemoRow(
+            icon: "bubble.left",
+            neutral: !wash,
+            wash: wash,
+            title: summary.displayTitle,
+            desc: summary.rowPreview,
+            micro: microText,
+            trailing: {
+                if wash {
+                    DemoPill(text: "进行中", state: .run, icon: DemoPillState.run.demoIcon)
+                } else {
+                    Text(relativeTime(summary.updatedAt))
+                        .font(.caption.monospacedDigit())
+                        .foregroundStyle(TomatoInk.tertiary)
+                }
+            },
+            action: { open(summary) }
+        )
+        .accessibilityIdentifier("session.row.\(summary.sessionId)")
+        // A row that scrolls into view warms its own page; the cache bounds how
+        // many pages stay warm, so this cannot grow without limit.
+        .task { await prefetch(summary) }
+        .listRowBackground(Color.clear)
+        .listRowSeparator(.hidden)
+        .listRowInsets(EdgeInsets(top: 4, leading: 18, bottom: 4, trailing: 18))
+        .swipeActions(edge: .trailing, allowsFullSwipe: false) {
+            Button {
+                draftTitle = summary.displayTitle
+                renaming = summary
+            } label: {
+                Label("重命名", systemImage: "pencil")
+            }
+            .tint(TomatoToken.brandPrimary)
+        }
+        .contextMenu {
+            if let preview = summary.rowPreview, !preview.isEmpty {
+                Button {
+                    UIPasteboard.general.string = preview
+                } label: {
+                    Label("复制消息", systemImage: "doc.on.doc")
+                }
+            }
+            Button {
+                draftTitle = summary.displayTitle
+                renaming = summary
+            } label: {
+                Label("重命名", systemImage: "pencil")
+            }
+        }
+    }
+
+    /// demo row micro: `<tok> tok`; omitted when the Session reported no usage.
+    private var microText: String? {
+        let tok = SessionRowUsage.tokens(of: summary, page: previews.page(for: summary.sessionId))
+        guard tok > 0 else { return nil }
+        return "\(SessionRowUsage.format(tok)) tok"
+    }
+}
+
+/// demo .plain: borderless completed history line with a checkmark glyph.
+private struct SessionPlainRow: View, Equatable {
+    let summary: SessionSummary
+    let open: (SessionSummary) -> Void
+    @Binding var renaming: SessionSummary?
+    @Binding var draftTitle: String
+    let prefetch: (SessionSummary) async -> Void
+
+    static func == (lhs: SessionPlainRow, rhs: SessionPlainRow) -> Bool {
+        lhs.summary.sameListContent(as: rhs.summary)
+    }
+
+    var body: some View {
+        let _ = RenderProbe.count("SessionPlainRow.body")
+        DemoPlain(
+            icon: "checkmark",
+            title: summary.displayTitle,
+            desc: summary.rowPreview,
+            when: relativeTime(summary.updatedAt),
+            action: { open(summary) }
+        )
+        .accessibilityIdentifier("session.recent.\(summary.sessionId)")
+        .task { await prefetch(summary) }
+        .listRowBackground(Color.clear)
+        .listRowSeparator(.hidden)
+        .listRowInsets(EdgeInsets(top: 0, leading: 14, bottom: 0, trailing: 14))
+        .contextMenu {
+            if let preview = summary.rowPreview, !preview.isEmpty {
+                Button {
+                    UIPasteboard.general.string = preview
+                } label: {
+                    Label("复制消息", systemImage: "doc.on.doc")
+                }
+            }
+            Button {
+                draftTitle = summary.displayTitle
+                renaming = summary
+            } label: {
+                Label("重命名", systemImage: "pencil")
+            }
+        }
+    }
+}
+
+// MARK: - Navigation
+
+extension SessionListView {
+    /// Open one conversation: remember it in the journal. The push belongs to
+    /// the page's own stack, which `SessionListContent` owns.
+    /// - Parameter summary: the row the reader tapped.
+    private func open(_ summary: SessionSummary) {
+        model.noteOpened(summary)
+    }
+}
+
+// MARK: - Deep links
+
+extension SessionListView {
+    /// Open the Session a deep link named on the page's stack, refreshing once
+    /// when the row is cold.
+    /// - Parameters:
+    ///   - opened: the page's push, so the row lands on its stack.
+    ///   - listing: the groups of the list the reader will see.
+    private func pendingOpen(opened: @escaping (SessionSummary) -> Void, listing: SessionListModel) async {
         guard let id = model.pendingSessionId else { return }
         if !model.sessions.contains(where: { $0.sessionId == id }) {
             await model.refreshSessions(force: true)
         }
         model.clearPendingSession()
-        if id == "latest", let newest = model.sessions.first(where: { $0.origin != "subagent" }) {
-            path.append(newest)
+        if id == "latest", let newest = listing.groups.visible.first(where: { $0.origin != "subagent" }) {
+            opened(newest)
             return
         }
         // `new` always creates a cold Session, so no writer handle can be held.
         if id == "new" {
-            if let created = await model.createSession() {
-                openedSessionId = created
-            }
+            _ = await model.createSession()
             return
         }
         // `recent` needs a Session the Host is not already writing: its Agent
         // holds the write handle for the one executing right now
         // (`session/writer-held`). A fresh Session is the fallback.
         if id == "recent" {
-            if let idle = model.sessions.first(where: { $0.origin != "subagent" && !$0.running && !$0.blank }) {
-                path.append(idle)
-            } else if let created = await model.createSession() {
-                openedSessionId = created
+            if let idle = listing.groups.visible.first(where: { $0.origin != "subagent" && !$0.running && !$0.blank }) {
+                opened(idle)
+            } else {
+                _ = await model.createSession()
             }
             return
         }
@@ -562,149 +928,19 @@ extension SessionListView {
             model.sessionsError = "「\(summary.displayTitle)」是智能体的运行记录，请在「智能体」页按机器人查看。"
             return
         }
-        path.append(summary)
+        opened(summary)
     }
 }
 
-/// One project folder and the conversations filed under it.
-private struct SessionFolder: Identifiable {
-    let id: String
-    let title: String
-    let path: String?
-    let items: [SessionSummary]
-    let latest: Double
+// MARK: - Row layout helpers
 
-    var runningCount: Int {
-        items.reduce(0) { total, summary in total + (summary.running ? 1 : 0) }
-    }
-}
-
-/// First-level row: the folder, its full path, and how much is filed under it.
-private struct FolderLabel: View {
-    let folder: SessionFolder
-    let isExpanded: Bool
-
-    var body: some View {
-        HStack(spacing: 9) {
-            Image(systemName: "folder")
-                .font(.footnote.weight(.medium))
-                .foregroundStyle(TomatoToken.labelCaption)
-            VStack(alignment: .leading, spacing: 1) {
-                Text(folder.title)
-                    .font(.footnote.weight(.semibold))
-                    .foregroundStyle(TomatoToken.labelPrimary)
-                    .lineLimit(1)
-                if let path = folder.path {
-                    Text(path)
-                        .font(.caption2)
-                        .foregroundStyle(TomatoToken.labelCaption)
-                        .lineLimit(1)
-                        .truncationMode(.middle)
-                }
-            }
-            Spacer(minLength: 6)
-            if folder.runningCount > 0 {
-                HStack(spacing: 4) {
-                    RunningDot()
-                    Text("\(folder.runningCount)")
-                        .font(.caption.weight(.semibold))
-                        .foregroundStyle(TomatoToken.brandPrimary)
-                }
-            }
-            Text("\(folder.items.count)")
-                .font(.caption.monospacedDigit())
-                .foregroundStyle(TomatoToken.labelCaption)
-            Image(systemName: isExpanded ? "chevron.down" : "chevron.right")
-                .font(.caption2.weight(.semibold))
-                .foregroundStyle(TomatoToken.labelDimmed)
-                .accessibilityHidden(true)
-        }
-        .contentShape(Rectangle())
-        .accessibilityElement(children: .combine)
-        .accessibilityLabel("\(folder.title)，\(folder.items.count) 个会话，\(isExpanded ? "已展开" : "已收起")")
-    }
-}
-
-/// One history row. Recent completions read like the reference drawer's plain
-/// history lines; project rows stay compact cards, with running work carrying
-/// the same brand wash as the running entry.
-private struct SessionRow: View {
-    let summary: SessionSummary
-    var recent = false
-
-    var body: some View {
-        if recent {
-            HStack(alignment: .top, spacing: 10) {
-                Image(systemName: "bubble.left")
-                    .font(.subheadline)
-                    .foregroundStyle(TomatoToken.labelCaption)
-                    .padding(.top, 2)
-                    .accessibilityHidden(true)
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(summary.displayTitle)
-                        .font(.subheadline.weight(.medium))
-                        .foregroundStyle(TomatoToken.labelPrimary)
-                        .lineLimit(1)
-                    if let preview = summary.rowPreview {
-                        Text(preview)
-                            .font(.footnote)
-                            .foregroundStyle(TomatoToken.labelCaption)
-                            .lineLimit(1)
-                    }
-                    Text(relativeTime(summary.updatedAt))
-                        .font(.caption2)
-                        .foregroundStyle(TomatoToken.labelDimmed)
-                }
-                Spacer(minLength: 6)
-                SessionStateBadge(state: summary.state)
-            }
-            .padding(.horizontal, 4)
-            .padding(.vertical, 8)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .contentShape(Rectangle())
-            .accessibilityElement(children: .combine)
-        } else {
-            HStack(alignment: .top, spacing: 12) {
-                IconChip(
-                    systemImage: "bubble.left.and.bubble.right",
-                    tint: summary.running ? TomatoToken.brandPrimary : TomatoToken.labelCaption,
-                    neutral: !summary.running,
-                    side: 32
-                )
-                VStack(alignment: .leading, spacing: 3) {
-                    HStack(spacing: 8) {
-                        Text(summary.displayTitle)
-                            .font(.subheadline.weight(.semibold))
-                            .foregroundStyle(TomatoToken.labelPrimary)
-                            .lineLimit(1)
-                        Spacer(minLength: 6)
-                        SessionStateBadge(state: summary.state)
-                    }
-                    if let preview = summary.rowPreview {
-                        Text(preview)
-                            .font(.footnote)
-                            .foregroundStyle(TomatoToken.labelCaption)
-                            .lineLimit(1)
-                    }
-                    Text(relativeTime(summary.updatedAt))
-                        .font(.caption2)
-                        .foregroundStyle(TomatoToken.labelDimmed)
-                }
-            }
-            .padding(.horizontal, 12)
-            .padding(.vertical, 10)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .background(
-                summary.running ? TomatoBrand.soft : TomatoSurface.card,
-                in: RoundedRectangle(cornerRadius: TomatoCorner.card, style: .continuous)
-            )
-            .overlay(
-                RoundedRectangle(cornerRadius: TomatoCorner.card, style: .continuous)
-                    .strokeBorder(summary.running ? TomatoLine.brandSoft : TomatoLine.hairline, lineWidth: 1)
-            )
-            .contentShape(RoundedRectangle(cornerRadius: TomatoCorner.card, style: .continuous))
-            .accessibilityElement(children: .combine)
-        }
+private extension View {
+    /// A group header row: DemoGroup supplies its own horizontal padding and
+    /// the top/bottom rhythm, so the List inset adds nothing.
+    var groupRow: some View {
+        listRowBackground(Color.clear)
+            .listRowSeparator(.hidden)
+            .listRowInsets(EdgeInsets(top: 0, leading: 0, bottom: 0, trailing: 0))
     }
 }
 
@@ -816,7 +1052,7 @@ private struct RenameSessionSheet: View {
                 .font(.body)
                 .padding(.horizontal, 14)
                 .frame(height: 46)
-                .background(TomatoToken.bgLayer2, in: RoundedRectangle(cornerRadius: TomatoRadius.md, style: .continuous))
+                .background(TomatoSurface.variant, in: RoundedRectangle(cornerRadius: TomatoRadius.md, style: .continuous))
                 .padding(.horizontal, 20)
             Spacer(minLength: 0)
             SheetPrimaryButton(

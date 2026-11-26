@@ -54,9 +54,8 @@ final class InteractionProbeTests: XCTestCase {
             scroll.swipeDown()
             Thread.sleep(forTimeInterval: 0.4)
             let first = app.staticTexts["第 1 轮：帮我看一下第 1 个问题"].firstMatch
-            let earlier = app.buttons["chat.loadEarlier"].firstMatch
-            print("PROBE back \(index): first=\(first.exists) earlier=\(earlier.exists) newest=\(frame(of: app, newest))")
-            if first.exists || earlier.exists {
+            print("PROBE back \(index): first=\(first.exists) newest=\(frame(of: app, newest))")
+            if first.exists {
                 break
             }
         }

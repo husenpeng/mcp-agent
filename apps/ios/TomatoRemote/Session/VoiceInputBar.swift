@@ -100,7 +100,7 @@ struct VoiceInputBar: View {
         if isCancelling {
             return TomatoToken.stateErrorPrimary.opacity(0.12)
         }
-        return dictation.phase == .listening ? TomatoToken.brandPrimary.opacity(0.1) : TomatoToken.bgLayer3
+        return dictation.phase == .listening ? TomatoToken.brandPrimary.opacity(0.1) : TomatoSurface.variant
     }
 
     /// Press to talk, drag up to abandon, release to convert. A short press

@@ -311,7 +311,7 @@ enum CapabilityCatalog {
             name: "系统架构评审",
             version: "1.0",
             summary: "沿请求路径检查扩展性、一致性、失败模式与可观测性。",
-            sourceName: "Tomato 内置",
+            sourceName: "Claude 内置",
             sourceURL: "https://github.com/donnemartin/system-design-primer",
             license: "原创内容",
             skillText: """
@@ -326,7 +326,7 @@ enum CapabilityCatalog {
             name: "技术选型",
             version: "1.0",
             summary: "按约束给候选打分，明确 PoC 验证点与退出条件。",
-            sourceName: "Tomato 内置",
+            sourceName: "Claude 内置",
             sourceURL: "https://github.com/donnemartin/system-design-primer",
             license: "原创内容",
             skillText: """
@@ -341,7 +341,7 @@ enum CapabilityCatalog {
             name: "安全威胁建模",
             version: "1.0",
             summary: "按资产与信任边界做 STRIDE 分析，给最小缓解措施。",
-            sourceName: "Tomato 内置",
+            sourceName: "Claude 内置",
             sourceURL: "https://owasp.org/www-community/Threat_Modeling",
             license: "原创内容",
             skillText: """
@@ -359,7 +359,7 @@ enum CapabilityCatalog {
             name: "GitHub 仓库助手",
             version: "1.0",
             summary: "用 DeepWiki 读公开仓库文档，回答架构、用法和实现问题。",
-            sourceName: "DeepWiki + Tomato",
+            sourceName: "DeepWiki + Claude",
             sourceURL: "https://docs.devin.ai/work-with-devin/deepwiki-mcp",
             license: "公开端点 · 无需 Key",
             skillText: """
@@ -374,7 +374,7 @@ enum CapabilityCatalog {
             name: "开发库文档助手",
             version: "1.0",
             summary: "用 Context7 按库名和版本读取官方文档，给出匹配当前版本的 API。",
-            sourceName: "Context7 + Tomato",
+            sourceName: "Context7 + Claude",
             sourceURL: "https://context7.com/docs/resources/all-clients",
             license: "公开端点 · 匿名限流",
             skillText: """
@@ -389,7 +389,7 @@ enum CapabilityCatalog {
             name: "微软技术文档助手",
             version: "1.0",
             summary: "用 Microsoft Learn 检索官方文档，回答 Azure、.NET 与 Microsoft 365 问题。",
-            sourceName: "Microsoft Learn + Tomato",
+            sourceName: "Microsoft Learn + Claude",
             sourceURL: "https://learn.microsoft.com/api/mcp",
             license: "Microsoft API 使用条款",
             skillText: """
@@ -405,7 +405,7 @@ enum CapabilityCatalog {
             name: "AWS 架构助手",
             version: "1.0",
             summary: "用 AWS 官方知识库做架构评审与云服务选型，引用文档链接。",
-            sourceName: "AWS Knowledge + Tomato",
+            sourceName: "AWS Knowledge + Claude",
             sourceURL: "https://aws.amazon.com/about-aws/whats-new/2025/10/aws-knowledge-mcp-server-generally-available",
             license: "公开端点 · 无需 AWS 账号",
             skillText: """

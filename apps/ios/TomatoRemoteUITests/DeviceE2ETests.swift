@@ -53,7 +53,7 @@ final class DeviceE2ETests: XCTestCase {
     /// The Host list arrives from the real Mac, not a fixture.
     func testPairingReachesTheHost() throws {
         let app = try launch(stage: false)
-        XCTAssertTrue(app.waitForTabBall(timeout: 30), "the floating destination control did not appear")
+        XCTAssertTrue(app.waitForTabDock(timeout: 30), "the floating destination control did not appear")
         app.openTab(.sessions)
         // Any row proves `session/list` answered; the Host always holds at least
         // the Session a pairing run just created.
@@ -85,7 +85,7 @@ final class DeviceE2ETests: XCTestCase {
     /// A task created and paused from the phone is accepted by the real Host.
     func testCreateThenPauseASchedule() throws {
         let app = try launch(stage: false)
-        XCTAssertTrue(app.waitForTabBall(timeout: 30), "the floating destination control did not appear")
+        XCTAssertTrue(app.waitForTabDock(timeout: 30), "the floating destination control did not appear")
         app.openTab(.home)
         let all = app.buttons["全部"]
         XCTAssertTrue(all.waitForExistence(timeout: 30), "schedule card missing")
@@ -158,7 +158,9 @@ extension DeviceE2ETests {
         // ready to hold or states why it cannot open the microphone.
         let bar = app.buttons["composer.holdToTalk"]
         XCTAssertTrue(bar.waitForExistence(timeout: 10), "no hold-to-talk bar")
-        let denied = app.staticTexts["需要麦克风和语音识别权限，请在系统设置里打开"]
+        let denied = app.staticTexts.containing(
+            NSPredicate(format: "label BEGINSWITH %@", "需要麦克风和语音识别权限")
+        ).firstMatch
         var ready = false
         for _ in 0 ..< 20 {
             if bar.label == "按住 说话" {
@@ -174,26 +176,35 @@ extension DeviceE2ETests {
         guard ready else {
             return
         }
-        // A hold records; on release the sentence is converted into the field,
-        // or the dock says that it heard nothing.
-        bar.press(forDuration: 1.6)
+        // A hold records; release opens a separate editable transcript. The
+        // formal input must keep its original value until explicit confirmation.
         let field = app.descendants(matching: .any)["composer.input"]
+        let originalDraft = field.value as? String
+        bar.press(forDuration: 1.6)
+        let review = app.descendants(matching: .any)["composer.transcriptPanel"]
         let heardNothing = app.staticTexts["没有听到声音，请再试一次"]
-        let notClear = app.staticTexts["没有听清，请再说一次"]
+        let notClear = app.staticTexts.containing(NSPredicate(format: "label BEGINSWITH %@", "没有听清")).firstMatch
         let failed = app.staticTexts.containing(NSPredicate(format: "label BEGINSWITH %@", "麦克风启动失败")).firstMatch
         // The live transcript lands first; when the phone heard nothing the
         // Host's second pass decides, so the dock settles a little later.
         var settled = false
         for _ in 0 ..< 30 {
-            if field.exists || heardNothing.exists || notClear.exists || failed.exists {
+            if review.exists || heardNothing.exists || notClear.exists || failed.exists {
                 settled = true
                 break
             }
             Thread.sleep(forTimeInterval: 0.5)
         }
-        XCTAssertTrue(settled, "the release neither converted nor reported why")
-        if field.exists {
-            XCTAssertTrue(app.buttons["composer.mic"].exists, "the dock stayed in voice mode after committing")
+        XCTAssertTrue(settled, "the release neither opened transcription review nor reported why")
+        if review.exists {
+            XCTAssertEqual(field.value as? String, originalDraft, "speech bypassed review and rewrote the formal input")
+            XCTAssertTrue(app.descendants(matching: .any)["composer.transcriptInput"].exists)
+            let confirm = app.buttons["composer.transcriptConfirm"]
+            if confirm.isEnabled {
+                confirm.tap()
+                XCTAssertTrue(review.waitForNonExistence(timeout: 5))
+                XCTAssertTrue(app.buttons["composer.mic"].exists, "the dock stayed in voice mode after confirming")
+            }
         }
     }
 }

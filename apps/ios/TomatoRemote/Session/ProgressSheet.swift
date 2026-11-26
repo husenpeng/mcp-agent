@@ -148,14 +148,15 @@ struct ProgressSheet: View {
                     .padding(.horizontal, 20)
                     .padding(.bottom, 24)
                 }
-                .background(TomatoToken.bgBase)
+                .background(TomatoSurface.page)
             }
             .navigationDestination(item: $openChild) { child in
                 ChatView(
                     sessionId: child.id,
                     title: child.label ?? "子代理",
                     parentSessionId: progress.sessionId,
-                    subagentMode: child.mode
+                    subagentMode: child.mode,
+                    model: model
                 )
             }
         }

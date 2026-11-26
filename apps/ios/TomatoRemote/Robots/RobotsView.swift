@@ -242,38 +242,25 @@ final class RobotListModel: ObservableObject {
 
 struct RobotsView: View {
     @ObservedObject var robotModel: RobotListModel
+    @EnvironmentObject private var model: AppModel
     /// One line of context under the page title.
-    private static let caption = "桌面端配置的机器人；这里启动、中断，并查看它们的对话记录。"
+    private static let caption = "桌面端配置的机器人；这里启动、中断，并查看对话记录。"
+    /// Pushed robot detail ids, driven by the rows' action closure.
+    @State private var path = NavigationPath()
     @State private var showsHire = false
 
     var body: some View {
-        NavigationStack {
+        NavigationStack(path: $path) {
             content
+                // A stable root anchor: the screen has no navigation title, and
+                // its content varies with the Host's registry.
+                .accessibilityIdentifier("robots.root")
                 .background(TomatoSurface.page)
-                // No page title: the caption and the rows are the page.
+                // No page title: the head and the rows are the page.
                 .navigationTitle("")
                 .navigationBarTitleDisplayMode(.inline)
+                .toolbar(.hidden, for: .navigationBar)
                 .tomatoFloatingTabs()
-                .toolbar {
-                    ToolbarItem(placement: .topBarTrailing) {
-                        Button {
-                            showsHire = true
-                        } label: {
-                            Image(systemName: "plus")
-                        }
-                        .disabled(robotModel.hub == nil)
-                        .accessibilityLabel("新建智能体")
-                    }
-                    ToolbarItem(placement: .topBarTrailing) {
-                        Button {
-                            robotModel.retry()
-                        } label: {
-                            Image(systemName: "arrow.clockwise")
-                        }
-                        .disabled(robotModel.isConnecting)
-                        .accessibilityLabel("刷新智能体")
-                    }
-                }
                 .sheet(isPresented: $showsHire) {
                     if let hub = robotModel.hub {
                         HireRobotSheet(hub: hub, templates: robotModel.templates) {
@@ -289,7 +276,7 @@ struct RobotsView: View {
                 }
                 .navigationDestination(for: RobotRun.self) { run in
                     if let sessionId = run.sessionId {
-                        ChatView(sessionId: sessionId, title: "对话记录")
+                        ChatView(sessionId: sessionId, title: "对话记录", model: model)
                     }
                 }
         }
@@ -300,7 +287,7 @@ struct RobotsView: View {
         if let error = robotModel.errorMessage, robotModel.robots.isEmpty {
             ScrollView {
                 VStack(alignment: .leading, spacing: 16) {
-                    PageCaption(caption: Self.caption)
+                    head
                     ErrorBanner(message: error) {
                         robotModel.retry()
                     }
@@ -310,124 +297,166 @@ struct RobotsView: View {
             .tomatoScrollEdge()
         } else if robotModel.isConnecting, robotModel.robots.isEmpty {
             ScrollView {
-                ProgressView("正在读取智能体…")
-                    .frame(maxWidth: .infinity)
-                    .padding(.top, 60)
+                VStack(alignment: .leading, spacing: 16) {
+                    head
+                    ProgressView("正在读取智能体…")
+                        .frame(maxWidth: .infinity)
+                }
+                .padding(20)
             }
+            .tomatoScrollEdge()
         } else if robotModel.robots.isEmpty {
             ScrollView {
                 VStack(alignment: .leading, spacing: 16) {
-                    PageCaption(caption: Self.caption)
-                    EmptyPlaceholder(
-                        systemImage: "brain.head.profile",
+                    head
+                    DemoEmpty(
+                        icon: "brain.head.profile",
                         title: "还没有智能体",
-                        detail: "在桌面端的 Tomato Rbot 里创建或聘用一个机器人，它就会出现在这里。"
+                        desc: "在桌面端的 Tomato Rbot 里创建或聘用一个机器人，它就会出现在这里。"
                     )
                 }
                 .padding(20)
             }
             .tomatoScrollEdge()
         } else {
-            List {
-                Section {
-                    ForEach(robotModel.ordered) { robot in
-                        NavigationLink(value: robot.id) {
+            ScrollView {
+                VStack(alignment: .leading, spacing: 12) {
+                    head
+                    VStack(spacing: 8) {
+                        ForEach(robotModel.ordered) { robot in
                             RobotRow(
                                 robot: robot,
                                 spec: robotModel.spec(for: robot),
                                 activeRun: robotModel.activeRun(for: robot.id),
-                                lastRun: robotModel.runs(for: robot.id).first
-                            )
-                        }
-                        .accessibilityIdentifier("robot.row.\(robot.id)")
-                        .listRowBackground(Color.clear)
-                        .listRowSeparator(.hidden)
-                        .listRowInsets(EdgeInsets(top: 2, leading: 12, bottom: 2, trailing: 12))
-                    }
-                } header: {
-                    VStack(alignment: .leading, spacing: 8) {
-                        PageCaption(caption: Self.caption)
-                        SectionHeader(title: "已发布") {
-                            Text("\(robotModel.ordered.count) 个")
-                                .font(.caption.monospacedDigit())
-                                .foregroundStyle(TomatoToken.labelCaption)
+                                lastRun: robotModel.runs(for: robot.id).first,
+                                identifier: "robot.row.\(robot.id)"
+                            ) {
+                                path.append(robot.id)
+                            }
                         }
                     }
-                    .textCase(nil)
-                    .padding(.leading, 4)
-                    .padding(.bottom, 2)
+                    .padding(.horizontal, 18)
                 }
+                .padding(.top, 14)
+                .padding(.bottom, 76)
             }
-            .listStyle(.plain)
-            .scrollContentBackground(.hidden)
-            .contentMargins(.bottom, 76, for: .scrollContent)
             .tomatoScrollEdge()
             .refreshable { robotModel.retry() }
         }
     }
+
+    // MARK: - Head (demo pageHead)
+
+    /// demo .page-head: medal + title + sub + status chips + head action.
+    private var head: some View {
+        DemoPageHead(
+            icon: "cpu",
+            title: "智能体",
+            sub: Self.caption,
+            chips: [
+                (TomatoBrand.solid, "运行", "\(runningCount)"),
+                (TomatoContainer.success.label, "空闲", "\(idleCount)"),
+                (TomatoContainer.warning.label, "暂停", "\(pausedCount)"),
+            ]
+        ) {
+            Button {
+                showsHire = true
+            } label: {
+                Image(systemName: "plus")
+                    .font(.system(size: 18, weight: .semibold))
+            }
+            .frame(width: 36, height: 36)
+            .background(TomatoSurface.card, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+            .overlay(
+                RoundedRectangle(cornerRadius: 10, style: .continuous)
+                    .strokeBorder(TomatoLine.hairline, lineWidth: 1)
+            )
+            .foregroundStyle(TomatoInk.secondary)
+            .disabled(robotModel.hub == nil)
+            .accessibilityLabel("新建智能体")
+        }
+        .padding(.horizontal, 18)
+        .padding(.top, 14)
+    }
+
+    private var runningCount: Int {
+        robotModel.robots.filter { $0.state == "running" }.count
+    }
+
+    private var idleCount: Int {
+        robotModel.robots.filter { $0.state == "idle" }.count
+    }
+
+    private var pausedCount: Int {
+        robotModel.robots.filter { $0.state == "paused" }.count
+    }
 }
+
+// MARK: - Robot row (demo .row)
 
 private struct RobotRow: View {
     let robot: Robot
     let spec: RobotSpec?
     let activeRun: RobotRun?
     let lastRun: RobotRun?
+    /// Stable identity of this row's button.
+    let identifier: String
+    let onSelect: () -> Void
 
     var body: some View {
-        HStack(alignment: .top, spacing: 12) {
-            IconChip(
-                systemImage: "cpu",
-                tint: robot.state == "running" ? TomatoToken.brandPrimary : TomatoToken.labelCaption,
-                neutral: robot.state != "running",
-                side: 36
-            )
-            VStack(alignment: .leading, spacing: 4) {
-                HStack(spacing: 8) {
-                    Text(robot.name)
-                        .font(.subheadline.weight(.semibold))
-                        .foregroundStyle(TomatoToken.labelPrimary)
-                        .lineLimit(1)
-                    Spacer(minLength: 6)
-                    StatusPill(text: robotStateLabel(robot.state), tone: robotStateTone(robot.state))
-                }
-                if let mission = spec?.goal.mission, !mission.isEmpty {
-                    Text(mission)
-                        .font(.footnote)
-                        .foregroundStyle(TomatoToken.labelCaption)
-                        .lineLimit(2)
-                }
-                HStack(spacing: 5) {
-                    if let activeRun {
-                        Image(systemName: "bolt.fill")
-                            .font(.caption2)
-                            .foregroundStyle(TomatoToken.brandPrimary)
-                        Text("这次运行：\(runStateLabel(activeRun.state))")
-                    } else if let lastRun {
-                        Image(systemName: "clock")
-                            .font(.caption2)
-                        Text("上次：\(runStateLabel(lastRun.state)) · \(relativeTime(lastRun.startedAt))")
-                    } else {
-                        Image(systemName: "circle.dashed")
-                            .font(.caption2)
-                        Text("还没有运行过")
-                    }
-                }
-                .font(.caption)
-                .foregroundStyle(TomatoToken.labelCaption)
-            }
+        DemoRow(
+            icon: "cpu",
+            neutral: robot.state != "running",
+            wash: robot.state == "running",
+            title: robot.name,
+            desc: mission,
+            micro: micro,
+            identifier: identifier,
+            trailing: {
+                DemoPill(text: pillText, state: pillState, icon: pillState.demoIcon)
+            },
+            action: onSelect
+        )
+    }
+
+    /// demo .row .d: the spec's mission line; omitted when the frame had none.
+    private var mission: String? {
+        let value = spec?.goal.mission ?? ""
+        return value.isEmpty ? nil : value
+    }
+
+    /// demo .row .micro: this run, the last run, or "never run".
+    private var micro: String {
+        if let activeRun {
+            return "这次运行：\(runStateLabel(activeRun.state)) · \(relativeTime(activeRun.startedAt))"
         }
-        .padding(.horizontal, 12)
-        .padding(.vertical, 10)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .background(
-            robot.state == "running" ? TomatoBrand.soft : TomatoSurface.card,
-            in: RoundedRectangle(cornerRadius: TomatoCorner.card, style: .continuous)
-        )
-        .overlay(
-            RoundedRectangle(cornerRadius: TomatoCorner.card, style: .continuous)
-                .strokeBorder(robot.state == "running" ? TomatoLine.brandSoft : TomatoLine.hairline, lineWidth: 1)
-        )
-        .contentShape(RoundedRectangle(cornerRadius: TomatoCorner.card, style: .continuous))
-        .accessibilityElement(children: .combine)
+        if let lastRun {
+            return "上次：\(runStateLabel(lastRun.state)) · \(relativeTime(lastRun.startedAt))"
+        }
+        return "还没有运行过"
+    }
+
+    // MARK: Demo pill() mapping
+
+    private var pillText: String {
+        switch robot.state {
+        case "running", "active": "进行中"
+        case "done", "idle": "完成"
+        case "tripped", "failed": "熔断"
+        case "paused": "暂停"
+        case "provisioning": "准备中"
+        case "stopped": "已停止"
+        default: robotStateLabel(robot.state)
+        }
+    }
+
+    private var pillState: DemoPillState {
+        switch robot.state {
+        case "running", "active", "provisioning": .run
+        case "done", "idle": .ok
+        case "tripped", "failed": .bad
+        case "paused": .warn
+        default: .idle
+        }
     }
 }

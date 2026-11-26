@@ -21,7 +21,7 @@ final class DeviceSmokeTests: XCTestCase {
 
         // A pinned device opens straight into the conversation; one without a
         // pairing stays on the pairing screen and has nothing to smoke.
-        guard app.buttons["app.tabBall"].waitForExistence(timeout: 30)
+        guard app.buttons["app.tab.home"].waitForExistence(timeout: 30)
             || app.buttons["chat.permission"].waitForExistence(timeout: 5)
         else {
             throw XCTSkip("the device has no stored pairing")

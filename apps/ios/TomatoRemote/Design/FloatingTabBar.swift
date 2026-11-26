@@ -37,7 +37,7 @@ extension AppModel.Tab: CaseIterable, Identifiable {
         switch self {
         case .home: "今天"
         case .sessions: "会话"
-        case .phoneAgent: "Tomato Phone"
+        case .phoneAgent: "Claude"
         case .robots: "智能体"
         case .rooms: "群聊"
         case .account: "账号"
@@ -78,7 +78,7 @@ extension AppModel.Tab: CaseIterable, Identifiable {
 /// opened it.
 @MainActor
 final class FloatingTabMenuState: ObservableObject {
-    @Published var expanded = false
+    @Published var expanded = true
 }
 
 // MARK: - Counts
@@ -374,8 +374,15 @@ private struct TabBadge: View {
 /// conversation or room hides the control with the root it belongs to. The tab
 /// bar itself is hidden on the same screen: the palette is the only destination
 /// control a reader sees.
+///
+/// The page fill reaches the physical bottom edge here, behind the dock. The
+/// dock owns the bottom inset inside the layout, so a background drawn only
+/// over the content stops at the top of that inset; where a scroll view draws no
+/// material over the band below it, the system's own window colour showed
+/// through as a white strip under the dock.
 private struct FloatingTabsModifier: ViewModifier {
     @EnvironmentObject private var menu: FloatingTabMenuState
+    @EnvironmentObject private var model: AppModel
     /// False on a screen whose bottom edge belongs to a composer; that screen
     /// opens the palette from its own inline trigger.
     let showsBall: Bool
@@ -383,18 +390,46 @@ private struct FloatingTabsModifier: ViewModifier {
     func body(content: Content) -> some View {
         content
             .toolbar(.hidden, for: .tabBar)
-            .overlay {
-                FloatingTabsLayer(showsBall: showsBall)
+            .background(TomatoSurface.page.ignoresSafeArea(edges: .bottom))
+            .safeAreaInset(edge: .bottom, spacing: 0) {
+                if showsBall {
+                    // Demo-standard fixed bottom dock (replaces the floating ball).
+                    DemoDock(
+                        tabs: [
+                            .init(id: "home", icon: "house", label: "首页"),
+                            .init(id: "sessions", icon: "bubble.left", label: "会话"),
+                            .init(id: "phoneAgent", icon: "sparkles", label: "Claude"),
+                            .init(id: "robots", icon: "cpu", label: "智能体"),
+                            .init(id: "rooms", icon: "person.3", label: "群聊"),
+                            .init(id: "account", icon: "person.crop.circle", label: "我的"),
+                        ],
+                        selected: tabId(model.tab),
+                        onSelect: { id in model.tab = tabFrom(id) }
+                    )
+                }
             }
-            .onAppear {
-                #if DEBUG
-                    // A design run can inspect the palette without a tap; a
-                    // release build never reads this argument.
-                    if ProcessInfo.processInfo.arguments.contains("-TOMATO_TAB_PALETTE") {
-                        menu.expanded = true
-                    }
-                #endif
-            }
+    }
+
+    private func tabId(_ t: AppModel.Tab) -> String {
+        switch t {
+        case .home: "home"
+        case .sessions: "sessions"
+        case .phoneAgent: "phoneAgent"
+        case .robots: "robots"
+        case .rooms: "rooms"
+        case .account: "account"
+        }
+    }
+
+    private func tabFrom(_ id: String) -> AppModel.Tab {
+        switch id {
+        case "sessions": .sessions
+        case "phoneAgent": .phoneAgent
+        case "robots": .robots
+        case "rooms": .rooms
+        case "account": .account
+        default: .home
+        }
     }
 }
 

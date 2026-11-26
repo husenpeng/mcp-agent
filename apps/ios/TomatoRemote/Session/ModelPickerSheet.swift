@@ -48,7 +48,7 @@ struct ModelPickerSheet: View {
                 .padding(.top, 4)
             }
         }
-        .background(TomatoToken.bgBase)
+        .background(TomatoSurface.page)
         .accessibilityIdentifier("model.sheet")
         .task { await models.load(hub: hub) }
         .onChange(of: chat.modelError) { _, error in

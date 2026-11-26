@@ -2,9 +2,9 @@
 //  ModelChips.swift
 //  Tomato Remote
 //
-//  The composer's two model chips, drawn the way Qwen's composer draws its
-//  model seat: the name in use with a chevron, and the reasoning level beside
-//  it, tinted while the model actually reasons.
+//  The composer's two model chips, drawn the way the demo composer draws its
+//  `.cchip`: the soft wash fill with the wash-line outline, the brand glyph,
+//  the name in use, and a quiet chevron.
 //
 
 import SwiftUI
@@ -22,9 +22,12 @@ struct ModelChoiceChip: View {
 
     var body: some View {
         Button(action: open) {
-            HStack(spacing: 4) {
+            HStack(spacing: 6) {
+                Image(systemName: "cpu")
+                    .font(.system(size: 12, weight: .medium))
+                    .foregroundStyle(TomatoBrand.solid)
                 Text(title)
-                    .font(.caption.weight(.medium))
+                    .font(.system(size: 12, weight: .semibold))
                     .lineLimit(1)
                     .truncationMode(.middle)
                     // A long provider id truncates here; the sheet still reads
@@ -35,14 +38,15 @@ struct ModelChoiceChip: View {
                         .controlSize(.mini)
                 } else {
                     Image(systemName: "chevron.down")
-                        .font(.system(size: 9, weight: .semibold))
+                        .font(.system(size: 8, weight: .semibold))
+                        .foregroundStyle(TomatoInk.tertiary)
                 }
             }
-            .foregroundStyle(TomatoToken.labelSecondary)
-            .padding(.horizontal, 9)
-            .padding(.vertical, 5)
-            .background(TomatoToken.bgLayer2, in: Capsule())
-            .overlay(Capsule().strokeBorder(TomatoToken.borderL2, lineWidth: 0.5))
+            .foregroundStyle(TomatoBrand.deep)
+            .padding(.horizontal, 12)
+            .frame(minHeight: 34)
+            .background(TomatoGradient.softWash, in: Capsule())
+            .overlay(Capsule().strokeBorder(TomatoLine.brandSoft, lineWidth: 1))
             .contentShape(Capsule())
         }
         .buttonStyle(.plain)
@@ -64,24 +68,24 @@ struct EffortChoiceChip: View {
 
     var body: some View {
         Button(action: open) {
-            HStack(spacing: 4) {
+            HStack(spacing: 6) {
                 Image(systemName: "brain")
-                    .font(.system(size: 10, weight: .medium))
+                    .font(.system(size: 12, weight: .medium))
                 Text(title)
-                    .font(.caption.weight(.medium))
+                    .font(.system(size: 12, weight: .semibold))
                     .lineLimit(1)
             }
-            .foregroundStyle(isActive ? TomatoToken.brandPrimary : TomatoToken.labelSecondary)
-            .padding(.horizontal, 9)
-            .padding(.vertical, 5)
+            .foregroundStyle(isActive ? TomatoBrand.deep : TomatoInk.secondary)
+            .padding(.horizontal, 12)
+            .frame(minHeight: 34)
             .background(
-                isActive ? TomatoToken.brandPrimary.opacity(0.10) : TomatoToken.bgLayer2,
+                isActive ? AnyShapeStyle(TomatoGradient.softWash) : AnyShapeStyle(TomatoSurface.card),
                 in: Capsule()
             )
             .overlay(
                 Capsule().strokeBorder(
-                    isActive ? TomatoToken.brandPrimary.opacity(0.30) : TomatoToken.borderL2,
-                    lineWidth: 0.5
+                    isActive ? TomatoLine.brandSoft : TomatoLine.hairline,
+                    lineWidth: 1
                 )
             )
             .contentShape(Capsule())

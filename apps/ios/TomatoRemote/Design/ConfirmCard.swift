@@ -49,7 +49,7 @@ struct ConfirmCard: View {
                         .foregroundStyle(TomatoToken.labelPrimary)
                         .frame(maxWidth: .infinity)
                         .frame(height: 48)
-                        .background(TomatoToken.bgLayer2, in: Capsule(style: .continuous))
+                        .background(TomatoSurface.variant, in: Capsule(style: .continuous))
                 }
                 .buttonStyle(TomatoPressableStyle())
                 Button {
@@ -72,7 +72,7 @@ struct ConfirmCard: View {
             .padding(.horizontal, 20)
             .padding(.bottom, 16)
         }
-        .background(TomatoToken.bgBase)
+        .background(TomatoSurface.page)
     }
 }
 

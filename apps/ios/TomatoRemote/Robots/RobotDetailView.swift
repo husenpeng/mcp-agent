@@ -67,7 +67,7 @@ struct RobotDetailView: View {
             .padding(.horizontal, 20)
             .padding(.bottom, 28)
         }
-        .background(TomatoToken.bgBase)
+        .background(TomatoSurface.page)
         .navigationTitle(robot?.name ?? "智能体")
         .navigationBarTitleDisplayMode(.inline)
         .toolbar(.hidden, for: .tabBar)
@@ -276,11 +276,11 @@ private struct RobotMessageSheet: View {
                         .accessibilityIdentifier("robot.message")
                         .font(.body)
                         .padding(12)
-                        .background(TomatoToken.bgLayer2, in: RoundedRectangle(cornerRadius: TomatoRadius.md, style: .continuous))
+                        .background(TomatoSurface.variant, in: RoundedRectangle(cornerRadius: TomatoRadius.md, style: .continuous))
                 }
                 .padding(20)
             }
-            .background(TomatoToken.bgBase)
+            .background(TomatoSurface.page)
             .navigationTitle(title)
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
@@ -334,7 +334,7 @@ private struct RobotInfoSheet: View {
                 }
                 .padding(20)
             }
-            .background(TomatoToken.bgBase)
+            .background(TomatoSurface.page)
             .navigationTitle("智能体")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {

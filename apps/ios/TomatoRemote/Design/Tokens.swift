@@ -7,7 +7,10 @@ import SwiftUI
 
 /** Resolve one token to the appearance the system currently asks for. */
 private func tomatoDynamic(light: Color, dark: Color) -> Color {
-  Color(uiColor: UIColor { traits in traits.userInterfaceStyle == .dark ? UIColor(dark) : UIColor(light) })
+  Color(uiColor: UIColor { traits in
+    RenderProbe.count("UIColor.dynamicToken")
+    return traits.userInterfaceStyle == .dark ? UIColor(dark) : UIColor(light)
+  })
 }
 
 private enum TomatoLight {

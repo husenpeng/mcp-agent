@@ -306,39 +306,33 @@ struct RoomsView: View {
     @ObservedObject var roomModel: RoomListModel
     /// Published robots a new room can seat; the composer needs at least two.
     let availableRobots: [Robot]
-    /// One line of context under the page title.
+    /// One line of context under the page title (demo pageHead `sub`).
     private static let caption = "一个群聊一条日志：成员、委派、回复和熔断都在这里。"
     @State private var path = NavigationPath()
     @State private var showsCompose = false
 
+    /// demo head chip: active rooms.
+    private var activeCount: Int {
+        roomModel.rooms.filter { $0.state == "active" }.count
+    }
+
+    /// demo head chip: tripped rooms.
+    private var trippedCount: Int {
+        roomModel.rooms.filter { $0.state == "tripped" }.count
+    }
+
     var body: some View {
         NavigationStack(path: $path) {
             content
+                // A stable root anchor: the screen has no navigation title, and
+                // its content varies with the Host's registry.
+                .accessibilityIdentifier("rooms.root")
                 .background(TomatoSurface.page)
-                // No page title: the caption and the rows are the page.
+                // No page title: the head card and the rows are the page.
                 .navigationTitle("")
                 .navigationBarTitleDisplayMode(.inline)
                 .tomatoFloatingTabs()
-                .toolbar {
-                    ToolbarItem(placement: .topBarTrailing) {
-                        Button {
-                            showsCompose = true
-                        } label: {
-                            Image(systemName: "plus")
-                        }
-                        .disabled(roomModel.hub == nil)
-                        .accessibilityLabel("新建群聊")
-                    }
-                    ToolbarItem(placement: .topBarTrailing) {
-                        Button {
-                            roomModel.retry()
-                        } label: {
-                            Image(systemName: "arrow.clockwise")
-                        }
-                        .disabled(roomModel.isConnecting)
-                        .accessibilityLabel("刷新群聊")
-                    }
-                }
+                .toolbar(.hidden, for: .navigationBar)
                 .sheet(isPresented: $showsCompose) {
                     if let hub = roomModel.hub {
                         RoomComposerSheet(hub: hub, robots: availableRobots) {
@@ -367,121 +361,172 @@ struct RoomsView: View {
         app.pendingRoomId = nil
     }
 
+    // MARK: - Demo page head (viewRooms · pageHead)
+
+    private var pageHead: some View {
+        DemoPageHead(
+            icon: "person.3",
+            title: "群聊",
+            sub: Self.caption,
+            chips: [
+                (color: TomatoContainer.success.label, label: "活跃", value: "\(activeCount)"),
+                (color: TomatoBrand.solid, label: "熔断", value: "\(trippedCount)"),
+            ]
+        ) {
+            // demo .icon-btn: 36x36, hairline border, card fill, mute glyph.
+            Button {
+                showsCompose = true
+            } label: {
+                Image(systemName: "plus")
+                    .font(.system(size: 18, weight: .semibold))
+                    .foregroundStyle(TomatoInk.secondary)
+                    .frame(width: 36, height: 36)
+                    .background(TomatoSurface.card, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                    .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous)
+                        .strokeBorder(TomatoLine.hairline, lineWidth: 1))
+            }
+            .disabled(roomModel.hub == nil)
+            .accessibilityLabel("新建群聊")
+        }
+        .padding(.horizontal, 18)
+        .padding(.top, 12)
+    }
+
     @ViewBuilder
     private var content: some View {
         if let error = roomModel.errorMessage, roomModel.rooms.isEmpty {
             ScrollView {
                 VStack(alignment: .leading, spacing: 16) {
-                    PageCaption(caption: Self.caption)
+                    pageHead
                     ErrorBanner(message: error) {
                         roomModel.retry()
                     }
+                    .padding(.horizontal, 18)
                 }
-                .padding(20)
+                .padding(.bottom, 24)
             }
             .tomatoScrollEdge()
+            .refreshable { roomModel.retry() }
         } else if roomModel.isConnecting, roomModel.rooms.isEmpty {
             ScrollView {
-                ProgressView("正在读取群聊…")
-                    .frame(maxWidth: .infinity)
-                    .padding(.top, 60)
+                VStack(alignment: .leading, spacing: 16) {
+                    pageHead
+                    ProgressView("正在读取群聊…")
+                        .frame(maxWidth: .infinity)
+                        .padding(.top, 40)
+                }
+                .padding(.bottom, 24)
             }
+            .tomatoScrollEdge()
         } else if roomModel.rooms.isEmpty {
             ScrollView {
                 VStack(alignment: .leading, spacing: 16) {
-                    PageCaption(caption: Self.caption)
-                    EmptyPlaceholder(
-                        systemImage: "person.3",
+                    pageHead
+                    DemoEmpty(
+                        icon: "person.3",
                         title: "还没有群聊",
-                        detail: "在桌面端的群聊页面新建一个群聊，选两个已发布的 Rbot 开始。"
+                        desc: "在桌面端的群聊页面新建一个群聊，选两个已发布的 Rbot 开始。"
                     )
                 }
-                .padding(20)
+                .padding(.bottom, 24)
             }
             .tomatoScrollEdge()
         } else {
-            List {
-                Section {
-                    ForEach(roomModel.ordered) { room in
-                        NavigationLink(value: room.id) {
-                            RoomRow(room: room)
-                        }
-                        .accessibilityIdentifier("room.row.\(room.id)")
-                        .listRowBackground(Color.clear)
-                        .listRowSeparator(.hidden)
-                        .listRowInsets(EdgeInsets(top: 2, leading: 12, bottom: 2, trailing: 12))
-                    }
-                } header: {
+            ScrollView {
+                VStack(alignment: .leading, spacing: 8) {
+                    pageHead
                     VStack(alignment: .leading, spacing: 8) {
-                        PageCaption(caption: Self.caption)
-                        SectionHeader(title: "协作空间") {
-                            Text("\(roomModel.ordered.count) 个")
-                                .font(.caption.monospacedDigit())
-                                .foregroundStyle(TomatoToken.labelCaption)
+                        ForEach(roomModel.ordered) { room in
+                            RoomRowCard(room: room, identifier: "room.row.\(room.id)") {
+                                path.append(room.id)
+                            }
                         }
                     }
-                    .textCase(nil)
-                    .padding(.leading, 4)
-                    .padding(.bottom, 2)
+                    .padding(.horizontal, 18)
+                    .padding(.top, 12)
                 }
+                .padding(.bottom, 24)
             }
-            .listStyle(.plain)
-            .scrollContentBackground(.hidden)
-            .contentMargins(.bottom, 76, for: .scrollContent)
             .tomatoScrollEdge()
             .refreshable { roomModel.retry() }
         }
     }
 }
 
-private struct RoomRow: View {
+// MARK: - Room row (demo .row, rooms)
+
+/// demo `.row` for a published room: tomato logo chip, name + charter, state
+/// pill; a tripped room rides the brand wash with a soft-red border.
+private struct RoomRowCard: View {
     let room: Room
+    /// Stable identity of this row's button.
+    let identifier: String
+    let action: () -> Void
+
+    private var isTripped: Bool {
+        room.state == "tripped"
+    }
+
+    /// The snapshot carries no last-message preview, so the charter (room
+    /// mission) stands in for the demo's `g.last` line; a charter-less room
+    /// falls back to its member count.
+    private var desc: String? {
+        room.charter.isEmpty ? "\(room.members.count) 个成员" : room.charter
+    }
 
     var body: some View {
-        HStack(alignment: .top, spacing: 12) {
-            IconChip(
-                systemImage: "person.3.fill",
-                tint: room.state == "tripped" ? TomatoToken.stateErrorPrimary : TomatoToken.labelCaption,
-                side: 36
-            )
-            VStack(alignment: .leading, spacing: 4) {
-                HStack(spacing: 8) {
+        Button(action: action) {
+            HStack(spacing: 12) {
+                TomatoLogoMark(width: 26)
+                    .frame(width: 36, height: 36)
+                    .background(TomatoBrand.soft, in: RoundedRectangle(cornerRadius: 11, style: .continuous))
+                VStack(alignment: .leading, spacing: 1) {
                     Text(room.name)
                         .font(.subheadline.weight(.semibold))
-                        .foregroundStyle(TomatoToken.labelPrimary)
+                        .foregroundStyle(TomatoInk.primary)
                         .lineLimit(1)
-                    Spacer(minLength: 6)
-                    StatusPill(text: roomStateLabel(room.state), tone: roomStateTone(room.state))
+                    if let desc {
+                        Text(desc)
+                            .font(.caption)
+                            .foregroundStyle(TomatoInk.secondary)
+                            .lineLimit(1)
+                    }
                 }
-                if !room.charter.isEmpty {
-                    Text(room.charter)
-                        .font(.footnote)
-                        .foregroundStyle(TomatoToken.labelCaption)
-                        .lineLimit(2)
-                }
-                HStack(spacing: 5) {
-                    Image(systemName: "person.2")
-                        .font(.caption2)
-                    Text("\(room.members.count) 个成员")
-                    Text("·")
-                    Text(relativeTime(room.updatedAt))
-                }
-                .font(.caption)
-                .foregroundStyle(TomatoToken.labelCaption)
+                Spacer(minLength: 6)
+                RoomStatePill(state: room.state)
             }
+            .padding(.horizontal, 14)
+            .padding(.vertical, 12)
+            .frame(minHeight: 56)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(isTripped ? AnyShapeStyle(TomatoGradient.softWash) : AnyShapeStyle(TomatoSurface.card))
+            .clipShape(RoundedRectangle(cornerRadius: TomatoCorner.card, style: .continuous))
+            .overlay(RoundedRectangle(cornerRadius: TomatoCorner.card, style: .continuous)
+                .strokeBorder(isTripped ? TomatoLine.brandSoft : TomatoLine.hairline, lineWidth: 1))
         }
-        .padding(.horizontal, 12)
-        .padding(.vertical, 10)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .background(
-            room.state == "tripped" ? TomatoContainer.error.fill : TomatoSurface.card,
-            in: RoundedRectangle(cornerRadius: TomatoCorner.card, style: .continuous)
-        )
-        .overlay(
-            RoundedRectangle(cornerRadius: TomatoCorner.card, style: .continuous)
-                .strokeBorder(room.state == "tripped" ? TomatoToken.stateErrorPrimary.opacity(0.18) : TomatoLine.hairline, lineWidth: 1)
-        )
-        .contentShape(RoundedRectangle(cornerRadius: TomatoCorner.card, style: .continuous))
+        .buttonStyle(TomatoPressableStyle())
+        // Stable identity on the row's own button: an identifier on the wrapper
+        // renamed the container and left the button unreachable by its id.
+        .accessibilityIdentifier(identifier)
         .accessibilityElement(children: .combine)
+    }
+}
+
+/// demo `pill(state)` mapping for room lifecycle states.
+private struct RoomStatePill: View {
+    let state: String
+
+    private var pill: (text: String, state: DemoPillState) {
+        switch state {
+        case "active", "running": ("进行中", .run)
+        case "tripped", "failed": ("熔断", .bad)
+        case "paused": ("暂停", .warn)
+        case "done", "idle": ("完成", .ok)
+        default: (state, .idle)
+        }
+    }
+
+    var body: some View {
+        DemoPill(text: pill.text, state: pill.state, icon: pill.state.demoIcon)
     }
 }

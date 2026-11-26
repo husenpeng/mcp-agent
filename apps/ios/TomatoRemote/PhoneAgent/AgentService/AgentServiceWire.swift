@@ -43,6 +43,76 @@ struct AgentServiceTurnAccepted: Decodable, Equatable {
     var status: String?
 }
 
+/// One session's detail (`GET /sessions/{id}`): the pins carry the effective
+/// session-level model route and thinking depth as snake_case members.
+struct AgentServiceSessionDetail: Decodable, Equatable {
+    var sessionId: String
+    var title: String?
+    var status: String?
+    /// Effective model route pin; nil follows the agent default.
+    var modelRoute: String?
+    /// Effective thinking depth pin; nil follows the route default.
+    var thinkingLevel: String?
+
+    private enum CodingKeys: String, CodingKey {
+        case sessionId, title, status, pins
+    }
+
+    init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        sessionId = try container.decode(String.self, forKey: .sessionId)
+        title = container.tolerantString(.title)
+        status = container.tolerantString(.status)
+        let pins = (try? container.decodeIfPresent(JSONValue.self, forKey: .pins)) ?? nil
+        modelRoute = pins?["model_route"]?.stringValue.flatMap { $0.isEmpty ? nil : $0 }
+        thinkingLevel = pins?["thinking_level"]?.stringValue.flatMap { $0.isEmpty ? nil : $0 }
+    }
+}
+
+/// One turn's status (`GET /sessions/{id}/turns/{turnId}`); `queued`/`running`
+/// mean a reader opening the conversation must resume its stream.
+struct AgentServiceTurnDetail: Decodable, Equatable {
+    var turnId: String
+    var sessionId: String
+    var status: String
+
+    /// Whether the turn is still executing on the service.
+    var isActive: Bool {
+        status == "queued" || status == "running"
+    }
+}
+
+/// One attachment's metadata with freshly signed links
+/// (`GET /attachments/{id}?sessionId=`). Only the id is required; link fields
+/// decay to nil when the service signs none.
+struct AgentServiceAttachment: Decodable, Equatable {
+    var attachmentId: String
+    var filename: String
+    var mimeType: String?
+    var sizeBytes: Int?
+    /// Signed download link (attachment disposition, correct file name on disk).
+    var downloadUrl: String?
+    /// Signed inline-render link; nil for types the service cannot render.
+    var previewUrl: String?
+    /// `image` / `pdf` / `html` / `text` / `none`.
+    var previewKind: String?
+
+    private enum CodingKeys: String, CodingKey {
+        case attachmentId, filename, mimeType, sizeBytes, downloadUrl, previewUrl, previewKind
+    }
+
+    init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        attachmentId = try container.decode(String.self, forKey: .attachmentId)
+        filename = container.tolerantString(.filename) ?? ""
+        mimeType = container.tolerantString(.mimeType)
+        sizeBytes = container.tolerantNumber(.sizeBytes).map { Int($0.rounded(.towardZero)) }
+        downloadUrl = container.tolerantString(.downloadUrl)
+        previewUrl = container.tolerantString(.previewUrl)
+        previewKind = container.tolerantString(.previewKind)
+    }
+}
+
 /// One row of the service conversation list.
 ///
 /// Every member after the id decodes leniently: the list is a page the phone
@@ -97,9 +167,11 @@ struct AgentServiceMessage: Decodable, Equatable {
     var kind: String
     var text: String
     var data: JSONValue?
+    /// Turn this message belongs to; the resume read finds the last turn here.
+    var turnId: String?
 
     private enum CodingKeys: String, CodingKey {
-        case messageId, seq, role, kind, text, data
+        case messageId, seq, role, kind, text, data, turnId
     }
 
     init(from decoder: Decoder) throws {
@@ -110,7 +182,33 @@ struct AgentServiceMessage: Decodable, Equatable {
         kind = container.tolerantString(.kind) ?? "message"
         text = container.tolerantString(.text) ?? ""
         data = try? container.decodeIfPresent(JSONValue.self, forKey: .data)
+        turnId = container.tolerantString(.turnId)
     }
+
+    /// Attachment references a user message carries (`data.attachments`, the
+    /// same shape the live send uses). A pure-attachment turn has empty text
+    /// and must still render, or replay drops the whole turn.
+    var attachmentRefs: [AgentServiceAttachmentRef] {
+        (data?["attachments"]?.arrayValue ?? []).compactMap { item in
+            guard let id = item["attachmentId"]?.stringValue, !id.isEmpty,
+                  let filename = item["filename"]?.stringValue, !filename.isEmpty
+            else { return nil }
+            return AgentServiceAttachmentRef(
+                attachmentId: id,
+                filename: filename,
+                mimeType: item["mimeType"]?.stringValue ?? "",
+                sizeBytes: item["sizeBytes"]?.doubleValue.map { Int($0) } ?? 0
+            )
+        }
+    }
+}
+
+/// One attachment reference on a history user message (`data.attachments[]`).
+struct AgentServiceAttachmentRef: Equatable {
+    var attachmentId: String
+    var filename: String
+    var mimeType: String
+    var sizeBytes: Int
 }
 
 /// One page of history messages.
@@ -151,8 +249,7 @@ extension KeyedDecodingContainer {
     /// - Parameter key: member to read.
     /// - Returns: the text, or nil when the member is missing or not text-like.
     func tolerantString(_ key: Key) -> String? {
-        guard let value = try? decodeIfPresent(JSONValue.self, forKey: key) else { return nil }
-        guard let text = value.stringValue else { return nil }
+        guard let value = try? decodeIfPresent(JSONValue.self, forKey: key), let text = value.stringValue else { return nil }
         return text.isEmpty ? nil : text
     }
 
@@ -308,12 +405,40 @@ struct AgentServiceEvent: Equatable {
         return owner == turnId
     }
 
-    /// Text blocks of an `assistant/message` event.
+    /// Text blocks of an `assistant/message` event; a payload without blocks
+    /// falls back to its plain `text` member, matching the web reader.
     var assistantText: String {
-        let blocks = payload?["blocks"]?.arrayValue ?? []
+        if let blocks = payload?["blocks"]?.arrayValue {
+            return blocks.compactMap { block in
+                block["type"]?.stringValue == "text" ? block["text"]?.stringValue : nil
+            }.joined()
+        }
+        return payload?["text"]?.stringValue ?? ""
+    }
+
+    /// Reasoning blocks of an `assistant/message`, kept out of the answer text.
+    /// Token deltas carry only answer text, so the final message is where the
+    /// phone obtains the thinking it can offer behind the fold.
+    var assistantReasoning: String {
+        guard name == "assistant/message", let blocks = payload?["blocks"]?.arrayValue else { return "" }
         return blocks.compactMap { block in
-            block["type"]?.stringValue == "text" ? block["text"]?.stringValue : nil
+            block["type"]?.stringValue == "reasoning" ? block["text"]?.stringValue : nil
         }.joined()
+    }
+
+    /// Failure text of a `turn/end` event: the service writes
+    /// `{status:"failed", error:{code, message}}`; the message is what the
+    /// owner can act on, the code is the fallback.
+    var turnEndError: String? {
+        guard name == "turn/end", payload?["status"]?.stringValue == "failed" else { return nil }
+        let error = payload?["error"]
+        if let message = error?["message"]?.stringValue, !message.isEmpty {
+            return message
+        }
+        if let code = error?["code"]?.stringValue, !code.isEmpty {
+            return code
+        }
+        return "服务端执行失败"
     }
 
     /// One token delta.
@@ -327,6 +452,9 @@ struct AgentServiceEvent: Equatable {
 
 /// Incremental parser for the service's SSE frames.
 struct AgentServiceSSEParser {
+    /// Control frames carry no business event; the web reader drops them too.
+    private static let controlEvents: Set<String> = ["connected", "heartbeat"]
+
     private var event: String?
     private var id: String?
     private var data = ""
@@ -335,10 +463,12 @@ struct AgentServiceSSEParser {
     mutating func ingest(_ line: String) -> AgentServiceEvent? {
         if line.isEmpty {
             defer { event = nil; id = nil; data = "" }
-            guard let name = event, !name.isEmpty, !data.isEmpty, data != "[DONE]", let value = try? JSONDecoder().decode(
-                JSONValue.self,
-                from: Data(data.utf8)
-            ) else { return nil }
+            guard let name = event, !name.isEmpty, !Self.controlEvents.contains(name),
+                  !data.isEmpty, data != "[DONE]", let value = try? JSONDecoder().decode(
+                      JSONValue.self,
+                      from: Data(data.utf8)
+                  )
+            else { return nil }
             return AgentServiceEvent(name: name, id: id, data: value)
         }
         if line.hasPrefix("event:") {

@@ -12,7 +12,8 @@ import XCTest
 final class PhoneTranscriptTests: XCTestCase {
     private let call = AgentToolCall(id: "call_1", name: "web_search", arguments: .object([:]))
 
-    /// One turn's thinking, narration, and tool result fold before its answer.
+    /// A turn's narration reads on the page; its thinking and tool result fold
+    /// ahead of the answer.
     func testTurnFoldsThinkingAndToolsBeforeTheAnswer() {
         let messages = [
             AgentMessage(id: "u", role: .user, text: "查一下"),
@@ -23,15 +24,20 @@ final class PhoneTranscriptTests: XCTestCase {
 
         let entries = PhoneTranscript.entries(from: messages)
 
-        XCTAssertEqual(entries.count, 3)
+        XCTAssertEqual(entries.count, 4)
         XCTAssertEqual(entries[0].id, "u")
-        XCTAssertEqual(entries[1], .process(id: "process-a1", items: [
+        // The narration before the call reads on the page, without its thinking.
+        guard case let .message(note) = entries[1] else {
+            return XCTFail("narration before a call should read as a message")
+        }
+        XCTAssertEqual(note.text, "我查一下")
+        XCTAssertNil(note.reasoning)
+        XCTAssertEqual(entries[2], .process(id: "process-a1", items: [
             .thinking(id: "a1-thinking", text: "先拆解"),
-            .note(id: "a1", text: "我查一下"),
             .tool(id: "t", name: "web_search", result: "搜索结果"),
             .thinking(id: "a2-thinking", text: "整理"),
-        ], running: false))
-        guard case let .message(answer) = entries[2] else {
+        ], running: false, open: false))
+        guard case let .message(answer) = entries[3] else {
             return XCTFail("the answer is not a visible message")
         }
         XCTAssertEqual(answer.text, "答案")
@@ -58,9 +64,11 @@ final class PhoneTranscriptTests: XCTestCase {
             AgentMessage(id: "a2", role: .assistant, text: "第二件答案", reasoning: "想第二件"),
         ]
         let entries = PhoneTranscript.entries(from: messages)
+        // Each message and its thinking stay one per turn, so the groups sit at
+        // 1 and 4.
         XCTAssertEqual(entries.count, 6)
-        guard case let .process(firstID, _, _) = entries[1],
-              case let .process(secondID, _, _) = entries[4]
+        guard case let .process(firstID, _, _, _) = entries[1],
+              case let .process(secondID, _, _, _) = entries[4]
         else {
             return XCTFail("each turn should keep its own process group")
         }
@@ -93,7 +101,7 @@ final class PhoneTranscriptTests: XCTestCase {
         XCTAssertEqual(entries.count, 2)
         XCTAssertEqual(entries[1], .process(id: "live-process", items: [
             .thinking(id: "live-thinking", text: "正在拆解"),
-        ], running: true))
+        ], running: true, open: true))
     }
 
     /// Only the newest group is marked running; settled groups stay closed.
@@ -106,12 +114,63 @@ final class PhoneTranscriptTests: XCTestCase {
             AgentMessage(id: "t", role: .tool, text: "结果", toolName: "web_search", toolCallId: "call_1"),
         ]
         let entries = PhoneTranscript.entries(from: messages, isRunning: true)
-        guard case let .process(_, _, firstRunning) = entries[1],
-              case let .process(_, _, secondRunning) = entries[4]
+        guard case let .process(_, _, firstRunning, firstOpen) = entries[1],
+              case let .process(_, _, secondRunning, secondOpen) = entries[4]
         else {
             return XCTFail("the two turns should keep their groups")
         }
         XCTAssertFalse(firstRunning)
         XCTAssertTrue(secondRunning, "the live turn's group is the one that runs")
+        XCTAssertFalse(firstOpen, "a settled turn folds its work away")
+        XCTAssertTrue(secondOpen, "the live turn keeps its work open")
+    }
+
+    /// A group the owner opened stays open after its turn settles.
+    func testOpenedGroupStaysOpenWhenTheTurnSettles() {
+        let messages = [
+            AgentMessage(id: "u", role: .user, text: "查一下"),
+            AgentMessage(id: "a", role: .assistant, text: "", toolCalls: [call], reasoning: "先拆解"),
+            AgentMessage(id: "t", role: .tool, text: "结果", toolName: "web_search", toolCallId: "call_1"),
+        ]
+        let entries = PhoneTranscript.entries(from: messages, opened: ["process-u", "process-a"])
+        guard case let .process(_, _, running, open) = entries[1] else {
+            return XCTFail("the tool call should fold under one group")
+        }
+        XCTAssertFalse(running)
+        XCTAssertTrue(open, "the reader opened this turn's work")
+    }
+
+    /// The phase names the tool still waiting for its result, even when another
+    /// parallel call settles first; answer text and approvals take precedence.
+    func testTurnPhaseUsesThePendingToolResult() {
+        let second = AgentToolCall(id: "call_2", name: "read_file", arguments: .object([:]))
+        var messages = [
+            AgentMessage(id: "u", role: .user, text: "查一下"),
+            AgentMessage(id: "a", role: .assistant, text: "", toolCalls: [call, second]),
+        ]
+        XCTAssertEqual(PhoneTurnStatus.phase(messages: messages, streamingText: "", isRunning: true),
+                       .tool(name: "web_search"))
+
+        messages.append(AgentMessage(
+            id: "t2", role: .tool, text: "文件", toolName: "read_file", toolCallId: "call_2"
+        ))
+        XCTAssertEqual(PhoneTurnStatus.phase(messages: messages, streamingText: "", isRunning: true),
+                       .tool(name: "web_search"), "an out-of-order result must not complete the wrong call")
+        XCTAssertEqual(PhoneTurnStatus.phase(messages: messages, streamingText: "答案", isRunning: true),
+                       .writing)
+        XCTAssertEqual(PhoneTurnStatus.phase(
+            messages: messages, streamingText: "", isRunning: true, approvalTool: "bash"
+        ), .approval(name: "bash"))
+        XCTAssertEqual(PhoneTurnStatus.phase(messages: messages, streamingText: "", isRunning: false), .idle)
+    }
+
+    /// Local transcripts saved before tool result ids still use sequential results.
+    func testPendingToolFallsBackToSequentialResultsWithoutIDs() {
+        let second = AgentToolCall(id: "call_2", name: "read_file", arguments: .object([:]))
+        let messages = [
+            AgentMessage(id: "a", role: .assistant, text: "", toolCalls: [call, second]),
+            AgentMessage(id: "t1", role: .tool, text: "搜索", toolName: "web_search"),
+        ]
+        XCTAssertEqual(PhoneTurnStatus.pendingTool(in: messages), "read_file")
     }
 }

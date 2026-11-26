@@ -20,7 +20,7 @@ extension View {
         presentationDetents(detents)
             .presentationDragIndicator(.visible)
             .presentationCornerRadius(28)
-            .presentationBackground(TomatoToken.bgBase)
+            .presentationBackground(TomatoSurface.page)
     }
 
     /// A sheet that fills the screen and needs no drag handle.
@@ -28,13 +28,13 @@ extension View {
         presentationDetents([.large])
             .presentationDragIndicator(.hidden)
             .presentationCornerRadius(28)
-            .presentationBackground(TomatoToken.bgBase)
+            .presentationBackground(TomatoSurface.page)
     }
 
     /// Keep form and list rows sitting on the sheet's own background.
     func tomatoSheetContent() -> some View {
         scrollContentBackground(.hidden)
-            .background(TomatoToken.bgBase)
+            .background(TomatoSurface.page)
     }
 }
 
@@ -64,7 +64,7 @@ struct SheetHeader: View {
                         .font(.footnote.weight(.semibold))
                         .foregroundStyle(TomatoToken.labelCaption)
                         .frame(width: 28, height: 28)
-                        .background(TomatoToken.bgLayer2, in: Circle())
+                        .background(TomatoSurface.variant, in: Circle())
                         // The visible circle stays 28 pt; the touch target meets
                         // the 44 pt minimum this sheet's only close affordance
                         // deserves.
@@ -92,7 +92,7 @@ struct SheetPrimaryButton: View {
         Button(action: action) {
             ZStack {
                 Capsule(style: .continuous)
-                    .fill(isEnabled ? TomatoToken.brandPrimary : TomatoToken.bgLayer2)
+                    .fill(isEnabled ? TomatoToken.brandPrimary : TomatoSurface.variant)
                 if isBusy {
                     ProgressView()
                         .tint(.white)

@@ -69,7 +69,7 @@ struct PairingFlow: View {
                                 .keyboardType(.URL)
                                 .font(.callout)
                                 .padding(10)
-                                .background(TomatoToken.bgLayer2)
+                                .background(TomatoSurface.variant)
                                 .clipShape(RoundedRectangle(cornerRadius: TomatoRadius.md, style: .continuous))
                             Text("整段粘贴 Desktop 打印的 `tomato web: …` 链接即可，token 会自动从里面读出来。")
                                 .font(.caption2)
@@ -89,7 +89,7 @@ struct PairingFlow: View {
                                 .autocorrectionDisabled()
                                 .font(.system(.footnote, design: .monospaced))
                                 .padding(10)
-                                .background(TomatoToken.bgLayer2)
+                                .background(TomatoSurface.variant)
                                 .clipShape(RoundedRectangle(cornerRadius: TomatoRadius.md, style: .continuous))
                         }
                     }
@@ -121,7 +121,7 @@ struct PairingFlow: View {
                 }
                 .padding(20)
             }
-            .background(TomatoToken.bgBase.ignoresSafeArea())
+            .background(TomatoSurface.page.ignoresSafeArea())
             // `.immediately` fires when the scroll gesture begins; the
             // interactive mode waits for real scrolling, which a screen this
             // short never produces.

@@ -132,6 +132,19 @@ struct PhoneConversation: Codable, Equatable, Identifiable {
         text.split(whereSeparator: \.isWhitespace).joined(separator: " ")
     }
 
+    /// Name a history row after the text it already holds.
+    ///
+    /// A session the service has not named is shown by its first message, which
+    /// arrives whole; the row keeps one short line, so the same cut that names a
+    /// phone-written conversation applies here.
+    /// - Parameter text: the prompt or title a row would draw.
+    /// - Returns: a title that fits the history row.
+    static func rowTitle(_ text: String) -> String {
+        let line = collapsed(text)
+        guard !line.isEmpty else { return untitled }
+        return clipped(line, limit: 18)
+    }
+
     /// Cut one line to the length its row can show.
     /// - Parameters:
     ///   - text: already collapsed text.

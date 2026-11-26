@@ -46,8 +46,34 @@ struct HubClient: Sendable {
     // MARK: Endpoints
 
     func listSessions(cursor: String? = nil) async throws -> [SessionSummary] {
-        let value = try await call("session/list", argName: "_request", body: SessionListRequest(cursor: cursor), as: SessionListValue.self)
-        return value.items
+        try await sessionList(cursor: cursor).items
+    }
+
+    /// The `session/list` answer, decoded off the main thread.
+    ///
+    /// The list is the largest answer this client reads — several hundred
+    /// sessions, around 600 KB — and `Decodable` has no cheaper entry point on
+    /// the main actor: `JSONDecoder` runs wherever the call runs, so the screen's
+    /// own thread paid the whole parse. The request and the parse run on a
+    /// background task; only the finished rows cross back.
+    /// - Parameter cursor: page address, or nil for the newest rows.
+    /// - Returns: the decoded list value.
+    func sessionList(cursor: String? = nil) async throws -> SessionListValue {
+        let client = self
+        let request = SessionListRequest(cursor: cursor)
+        return try await Task.detached(priority: .userInitiated) {
+            let value = try await client.call(
+                "session/list",
+                argName: "_request",
+                body: request,
+                as: SessionListValue.self
+            )
+            // The newest-first order is part of the answer: sorting six thousand
+            // rows on the main actor cost a frame per refresh.
+            return RenderProbe.measure("SessionList.sort", detail: "\(value.items.count) 行") {
+                SessionListValue(items: value.items.sorted { $0.updatedAt > $1.updatedAt })
+            }
+        }.value
     }
 
     func createSession(cwd: String? = nil, agentPreset: String? = nil) async throws -> SessionCreateValue {
@@ -214,7 +240,28 @@ private struct ClientRequestEnvelope: Encodable {
 }
 
 /// One `server-response`; `result` carries either a value or a typed failure.
-private struct ServerResponse: Decodable {
+///
+/// The value is decoded straight into the caller's own type where it can be.
+/// Reading a whole answer as `JSONValue` first meant a 600 KB session list was
+/// parsed into a tree of enum values, encoded back to bytes, and parsed again —
+/// twice over, on the thread that owns the screen.
+private struct ServerResponse<Value: Decodable>: Decodable {
+    struct Failure: Decodable {
+        let code: String
+        let message: String
+    }
+
+    struct Result: Decodable {
+        let ok: Bool
+        let value: Value?
+        let error: Failure?
+    }
+
+    let result: Result
+}
+
+/// One `server-response` whose value is read as raw JSON.
+private struct RawServerResponse: Decodable {
     struct Failure: Decodable {
         let code: String
         let message: String
@@ -387,6 +434,25 @@ extension HubClient {
     }
 
     private func invoke(_ endpoint: String, args: [String: JSONValue]) async throws -> JSONValue {
+        let response = try await rawResponse(ServerResponse<JSONValue>.self, endpoint: endpoint, args: args)
+        return response.result.value ?? .null
+    }
+
+    /// Post one RPC call and read its answer with the caller's own type.
+    ///
+    /// The answer body is parsed once, straight into `Value`, instead of being
+    /// read as `JSONValue`, encoded back to bytes, and parsed again — a round trip
+    /// a list of several hundred sessions paid for on the main thread.
+    /// - Parameters:
+    ///   - endpoint: `namespace/method`.
+    ///   - args: the method's argument map.
+    ///   - type: the answer's type.
+    /// - Returns: the decoded answer, with its failure checked.
+    private func rawResponse<Value: Decodable>(
+        _ type: ServerResponse<Value>.Type,
+        endpoint: String,
+        args: [String: JSONValue]
+    ) async throws -> ServerResponse<Value> {
         let envelope = ClientRequestEnvelope(
             rpcId: UUID().uuidString,
             method: endpoint,
@@ -397,14 +463,20 @@ extension HubClient {
             method: "POST",
             body: JSONEncoder().encode(envelope)
         )
-        let response = try decode(ServerResponse.self, from: data)
+        let response = try RenderProbe.measure(
+            "HubClient.decode",
+            key: "HubClient.decode.\(endpoint)",
+            detail: "\(data.count) 字节"
+        ) {
+            try decode(type, from: data)
+        }
         guard response.result.ok else {
             throw HubError.remote(
                 code: response.result.error?.code ?? "unknown",
                 message: response.result.error?.message ?? "Host 返回了失败"
             )
         }
-        return response.result.value ?? .null
+        return response
     }
 
     func call<Result: Decodable>(
@@ -413,8 +485,38 @@ extension HubClient {
         body: some Encodable,
         as: Result.Type
     ) async throws -> Result {
-        let value = try await invoke(endpoint, argName: argName, body: body)
-        guard Self.hasContent(value) else {
+        let value = try await invokeValue(Result.self, endpoint, argName: argName, body: body)
+        if Result.self == JSONValue.self {
+            guard Self.hasContent(value) else {
+                AppLog.warning(.network, "Host 响应缺少内容，版本可能不匹配", detail: endpoint)
+                throw HubError.notFound
+            }
+        }
+        return value
+    }
+
+    /// Post one call whose answer is decoded directly into `Result`.
+    /// - Parameters:
+    ///   - type: the answer's type.
+    ///   - endpoint: `namespace/method`.
+    ///   - argName: the parameter key, or nil for a method that takes none.
+    ///   - body: the parameter value.
+    /// - Returns: the decoded answer.
+    private func invokeValue<Result: Decodable>(
+        _ type: Result.Type,
+        _ endpoint: String,
+        argName: String?,
+        body: some Encodable
+    ) async throws -> Result {
+        let args: [String: JSONValue]
+        if let argName {
+            let value = try JSONDecoder().decode(JSONValue.self, from: encode(body))
+            args = [argName: value.omittingNullMembers()]
+        } else {
+            args = [:]
+        }
+        let response = try await rawResponse(ServerResponse<Result>.self, endpoint: endpoint, args: args)
+        guard let value = response.result.value, Self.hasContent(value) else {
             // A Host from another build answers `ok` with an empty value for
             // methods it does not implement. Decoding would report a missing
             // field and send the reader hunting for a parse bug this app does
@@ -422,7 +524,7 @@ extension HubClient {
             AppLog.warning(.network, "Host 响应缺少内容，版本可能不匹配", detail: endpoint)
             throw HubError.notFound
         }
-        return try decode(Result.self, from: JSONEncoder().encode(value))
+        return value
     }
 
     /// Whether a successful result carries fields to decode.
@@ -434,6 +536,16 @@ extension HubClient {
         }
         if let object = value.objectValue {
             return !object.isEmpty
+        }
+        return true
+    }
+
+    /// Whether a decoded answer carries fields, for a value read as its own type.
+    /// - Parameter value: the decoded `result.value`, when the Host sent one.
+    /// - Returns: false only for a raw JSON value with no members.
+    static func hasContent(_ value: some Any) -> Bool {
+        if let raw = value as? JSONValue {
+            return hasContent(raw)
         }
         return true
     }
@@ -471,7 +583,11 @@ extension HubClient {
             (data, response) = try await Self.transport.data(for: request)
         } catch {
             let failure = HubError.transport(from: error)
-            AppLog.error(.network, "\(method) \(path) 连接失败", detail: describe(failure))
+            if HubError.isCancellation(error) {
+                AppLog.debug(.network, "\(method) \(path) 请求已取消", detail: "页面离开或任务取消")
+            } else {
+                AppLog.error(.network, "\(method) \(path) 连接失败", detail: describe(failure))
+            }
             throw failure
         }
         guard let http = response as? HTTPURLResponse else {
@@ -491,7 +607,7 @@ extension HubClient {
             throw HubError.notFound
         default:
             // A non-2xx may still carry the RPC envelope with a structured failure.
-            if let envelope = try? decode(ServerResponse.self, from: data),
+            if let envelope = try? decode(RawServerResponse.self, from: data),
                let failure = envelope.result.error
             {
                 AppLog.error(.network, "\(method) \(path) 被拒绝", detail: "\(failure.code)：\(failure.message)")

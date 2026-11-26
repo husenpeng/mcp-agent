@@ -7,9 +7,8 @@
 //  Everything reads `TomatoToken`/`TomatoRadius`.
 //
 
-import SwiftUI
 import Foundation
-
+import SwiftUI
 
 /// Inline, dismissible failure report. Nothing fails silently in this app.
 struct ErrorBanner: View {
@@ -45,11 +44,10 @@ struct ErrorBanner: View {
     }
 }
 
-/// Two-column fact row used by the account and desktop screens.
-///
-/// The value is right-aligned and set in tabular digits so a column of live
-/// numbers (tokens, rounds, counts) does not jitter as it updates.
-
+// Two-column fact row used by the account and desktop screens.
+//
+// The value is right-aligned and set in tabular digits so a column of live
+// numbers (tokens, rounds, counts) does not jitter as it updates.
 
 /// A goal's round progress: a determinate linear fill when the cap is known,
 /// with the "第 X / Y 轮" count beneath. Length encodes the quantity; an
@@ -73,9 +71,8 @@ struct GoalRoundsProgress: View {
     }
 }
 
-/// Persistent, non-blocking advisory strip. Used where a degraded state is the
-/// user's own configuration rather than a failure of the last action.
-
+// Persistent, non-blocking advisory strip. Used where a degraded state is the
+// user's own configuration rather than a failure of the last action.
 
 /// Persistent, non-blocking advisory strip. Used where a degraded state is the
 /// user's own configuration rather than a failure of the last action.
@@ -97,8 +94,7 @@ struct NoticeBar: View {
     }
 }
 
-/// Section heading with an optional trailing accessory.
-
+// Section heading with an optional trailing accessory.
 
 /// Centered placeholder for empty collections.
 struct EmptyPlaceholder: View {
@@ -132,13 +128,12 @@ struct EmptyPlaceholder: View {
     }
 }
 
-/// The welcome a conversation shows before its first turn.
-///
-/// Deliberately not `EmptyPlaceholder`: a conversation's first screen is the one
-/// place the app says who answers, what gets recorded, and what a first message
-/// can look like. The starters put a sentence in the dock rather than sending
-/// it, so the owner can edit before the Agent sees it.
-
+// The welcome a conversation shows before its first turn.
+//
+// Deliberately not `EmptyPlaceholder`: a conversation's first screen is the one
+// place the app says who answers, what gets recorded, and what a first message
+// can look like. The starters put a sentence in the dock rather than sending
+// it, so the owner can edit before the Agent sees it.
 
 /// The welcome a conversation shows before its first turn.
 ///
@@ -281,12 +276,11 @@ struct ConversationWelcome: View {
     ]
 }
 
-/// Page-level header: a large title, one explanatory line, and an optional
-/// accessory that belongs to the title row.
-///
-/// A page that keeps its title in the navigation bar uses
-/// `CaptionFallback` instead, so the same line is stated once either way.
-
+// Page-level header: a large title, one explanatory line, and an optional
+// accessory that belongs to the title row.
+//
+// A page that keeps its title in the navigation bar uses
+// `CaptionFallback` instead, so the same line is stated once either way.
 
 /// Page-level header: a large title, one explanatory line, and an optional
 /// accessory that belongs to the title row.
@@ -296,45 +290,76 @@ struct ConversationWelcome: View {
 struct PageHeader<Accessory: View>: View {
     let title: String
     let caption: String?
+    var systemImage: String = "sparkles"
     private let accessory: Accessory
 
-    init(title: String, caption: String? = nil, @ViewBuilder accessory: () -> Accessory) {
+    init(title: String, caption: String? = nil, systemImage: String = "sparkles", @ViewBuilder accessory: () -> Accessory) {
         self.title = title
         self.caption = caption
+        self.systemImage = systemImage
         self.accessory = accessory()
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 6) {
-            HStack(alignment: .firstTextBaseline) {
+        HStack(alignment: .top, spacing: 13) {
+            // Gradient medal: the demo page-head's leading mark.
+            Image(systemName: systemImage)
+                .font(.system(size: 19, weight: .semibold))
+                .foregroundStyle(TomatoInk.onRed)
+                .frame(width: 42, height: 42)
+                .background(TomatoGradient.signature, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                .shadow(color: TomatoShadow.glow.color, radius: 10, x: 0, y: 4)
+            VStack(alignment: .leading, spacing: 3) {
                 Text(title)
-                    .font(.largeTitle.weight(.bold))
-                    .foregroundStyle(TomatoToken.labelPrimary)
-                Spacer(minLength: 8)
-                accessory
+                    .font(.title3.weight(.heavy))
+                    .foregroundStyle(TomatoInk.primary)
+                if let caption {
+                    Text(caption)
+                        .font(.caption)
+                        .foregroundStyle(TomatoInk.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
             }
-            if let caption {
-                Text(caption)
-                    .font(.footnote)
-                    .foregroundStyle(TomatoToken.labelCaption)
-                    .fixedSize(horizontal: false, vertical: true)
-            }
+            Spacer(minLength: 8)
+            accessory
         }
+        .padding(.horizontal, 16)
+        .padding(.vertical, 15)
         .frame(maxWidth: .infinity, alignment: .leading)
+        .background(TomatoSurface.card)
+        .overlay(alignment: .topTrailing) {
+            // Tech flare, clipped to the panel.
+            Circle()
+                .fill(RadialGradient(colors: [TomatoBrand.solid.opacity(0.16), .clear], center: .center, startRadius: 0, endRadius: 70))
+                .frame(width: 140, height: 90)
+                .offset(x: 30, y: -30)
+                .allowsHitTesting(false)
+        }
+        .clipShape(RoundedRectangle(cornerRadius: TomatoCorner.card, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: TomatoCorner.card, style: .continuous)
+                .strokeBorder(TomatoLine.hairline, lineWidth: 1)
+        )
+        .overlay(alignment: .leading) {
+            UnevenRoundedRectangle(topLeadingRadius: TomatoCorner.card, bottomLeadingRadius: TomatoCorner.card)
+                .fill(TomatoGradient.spine)
+                .frame(width: 4)
+        }
+        .clipShape(RoundedRectangle(cornerRadius: TomatoCorner.card, style: .continuous))
         .padding(.top, 8)
         .padding(.bottom, 2)
+        .accessibilityElement(children: .contain)
+        .accessibilityAddTraits(.isHeader)
     }
 }
-
 
 extension PageHeader where Accessory == EmptyView {
-    init(title: String, caption: String? = nil) {
-        self.init(title: title, caption: caption) { EmptyView() }
+    init(title: String, caption: String? = nil, systemImage: String = "sparkles") {
+        self.init(title: title, caption: caption, systemImage: systemImage) { EmptyView() }
     }
 }
 
-/// Compact state chip: a coloured dot with a short label.
-
+// Compact state chip: a coloured dot with a short label.
 
 /// The explanatory line of a page whose title lives in the navigation bar.
 ///
@@ -358,12 +383,11 @@ struct CaptionFallback: View {
     }
 }
 
-/// The explanatory line of a page whose title stays in an inline navigation bar.
-///
-/// On iOS 26 `navigationSubtitle` grows the bar, and a plain `List` under it drew
-/// its first row over the caption. The caption lives in the content instead, so
-/// the bar keeps its standard height and the list keeps a correct top inset.
-
+// The explanatory line of a page whose title stays in an inline navigation bar.
+//
+// On iOS 26 `navigationSubtitle` grows the bar, and a plain `List` under it drew
+// its first row over the caption. The caption lives in the content instead, so
+// the bar keeps its standard height and the list keeps a correct top inset.
 
 /// The explanatory line of a page whose title stays in an inline navigation bar.
 ///
@@ -382,9 +406,8 @@ struct PageCaption: View {
     }
 }
 
-/// The conversation's liveness, as every list row and the conversation header
-/// reports it. Colour alone never carries the state: the label says it too.
-
+// The conversation's liveness, as every list row and the conversation header
+// reports it. Colour alone never carries the state: the label says it too.
 
 /// A few skeleton rows shaped like a conversation, used before its first page
 /// lands.
@@ -410,12 +433,11 @@ struct ChatSkeleton: View {
     }
 }
 
-/// Relative timestamp used by list rows and messages.
-///
-/// One formatter is reused: creating a `RelativeDateTimeFormatter` per row on
-/// every scroll frame is a measurable cost, and the formatter is immutable
-/// after configuration.
-
+// Relative timestamp used by list rows and messages.
+//
+// One formatter is reused: creating a `RelativeDateTimeFormatter` per row on
+// every scroll frame is a measurable cost, and the formatter is immutable
+// after configuration.
 
 /// Relative timestamp used by list rows and messages.
 ///
@@ -429,10 +451,9 @@ private let relativeTimeFormatter: RelativeDateTimeFormatter = {
     return formatter
 }()
 
-/// Format one epoch-millisecond timestamp relative to now.
-/// - Parameter milliseconds: Unix epoch milliseconds.
-/// - Returns: the localized short relative time.
-
+// Format one epoch-millisecond timestamp relative to now.
+// - Parameter milliseconds: Unix epoch milliseconds.
+// - Returns: the localized short relative time.
 
 /// Format one epoch-millisecond timestamp relative to now.
 /// - Parameter milliseconds: Unix epoch milliseconds.

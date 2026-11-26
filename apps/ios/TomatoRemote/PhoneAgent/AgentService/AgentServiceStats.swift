@@ -59,7 +59,7 @@ struct AgentServiceTimingStats: Equatable {
     /// Decoded tokens per second, or nil without a measured decode window.
     var tokensPerSecond: Double? {
         guard decodeMs > 0, decodeTokens > 0 else { return nil }
-        return Double(decodeTokens) * 1_000 / Double(decodeMs)
+        return Double(decodeTokens) * 1000 / Double(decodeMs)
     }
 }
 
@@ -86,12 +86,12 @@ enum AgentServiceStats {
         let prompt = stats.promptTokens
         guard prompt > 0 else { return nil }
         guard stats.cacheRead < prompt else { return "100" }
-        let tenths = (stats.cacheRead * 1_000 + prompt / 2) / prompt
+        let tenths = (stats.cacheRead * 1000 + prompt / 2) / prompt
         let whole = tenths / 10
         let fraction = tenths % 10
         let rounded = fraction == 0 ? "\(whole)" : "\(whole).\(fraction)"
         guard whole == 100 else { return rounded }
-        let gapTenths = ((prompt - stats.cacheRead) * 1_000 + prompt - 1) / prompt
+        let gapTenths = ((prompt - stats.cacheRead) * 1000 + prompt - 1) / prompt
         return gapTenths > 1 ? rounded : "99.9"
     }
 
@@ -205,6 +205,6 @@ enum AgentServiceStats {
     ///   - end: later stamp.
     /// - Returns: the gap, never negative.
     private static func milliseconds(from start: Date, to end: Date) -> Int {
-        max(0, Int((end.timeIntervalSince(start) * 1_000).rounded()))
+        max(0, Int((end.timeIntervalSince(start) * 1000).rounded()))
     }
 }

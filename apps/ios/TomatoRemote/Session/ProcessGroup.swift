@@ -2,107 +2,210 @@
 //  ProcessGroup.swift
 //  Tomato Remote
 //
-//  One turn's work details: every tool call and every note the Agent wrote on
-//  the way, folded under a single disclosure so the transcript reads as a
-//  conversation — the person's message, one line about the work, the answer.
+//  One turn's callable work: the tools the Agent asked for, folded under one
+//  line so the transcript reads as a conversation — the person's message, the
+//  Agent's narration and answer as text, one line naming the calls.
 //
 
 import SwiftUI
 
-/// What the transcript draws at one position: a row, or one turn's folded work.
-enum TranscriptEntry: Identifiable {
+/// The callable work of one turn: its narration, and the tools it asked for.
+///
+/// The narration is drawn in the transcript the moment it arrives; the calls
+/// fold under one line, which opens to the calls at the reader's tap.
+struct ProcessHole: Equatable {
+    /// Narration rows, shown in the transcript.
+    let notes: [ChatItem]
+    /// Tool calls and injected context, shown when the fold is open.
+    let steps: [ChatItem]
+    /// Whether the turn behind them is still working.
+    let running: Bool
+    /// Whether the calls are drawn open: live while the turn calls, then the
+    /// reader's own choice.
+    let open: Bool
+
+    var isExpanded: Bool {
+        open && !steps.isEmpty
+    }
+}
+
+/// How a turn's callable work is drawn, decided once per grouping.
+enum ProcessFolding {
+    /// Whether one hole's calls are open when the screen has not been told
+    /// otherwise.
+    ///
+    /// A turn that is still working shows what it is calling as it calls it;
+    /// the calls fold the moment the turn narrates, answers, or settles. The
+    /// reader's own tap comes last, so a tap during the turn is honoured and a
+    /// tap on a settled turn reopens or closes it.
+    /// - Parameters:
+    ///   - steps: the calls the turn asked for.
+    ///   - live: whether the turn is still working.
+    ///   - running: whether every row of the group is behind the running turn.
+    ///   - remembered: the reader's earlier tap on this group, if any.
+    ///   - tapped: whether this build follows a tap right now.
+    /// - Returns: whether the calls are drawn open.
+    static func callsOpen(
+        steps: [ChatItem],
+        live: Bool,
+        running: Bool,
+        remembered: Bool?,
+        tapped: Bool = false
+    ) -> Bool {
+        let hasCalls = steps.contains { $0.kind == .tool }
+        // Only the group the turn is actively calling into stays open. A group
+        // that merely belongs to the running turn (its work settled while the
+        // turn moved on to narrate or answer) folds: keeping it open pushed
+        // the reply down the page and re-opened height on every regroup.
+        let drawn = hasCalls && live
+        guard tapped else { return remembered ?? drawn }
+        return !(remembered ?? drawn)
+    }
+
+    /// Build the hole one turn's work is drawn from.
+    /// - Parameters:
+    ///   - notes: narration rows, drawn in the transcript.
+    ///   - steps: calls and injected context, drawn under the fold.
+    ///   - live: whether the turn is still working.
+    ///   - running: whether every row of the group is behind the running turn.
+    ///   - remembered: the reader's earlier tap on this group, if any.
+    ///   - tapped: whether this build follows a tap right now.
+    /// - Returns: the hole with its fold resolved.
+    static func hole(
+        notes: [ChatItem],
+        steps: [ChatItem],
+        live: Bool,
+        running: Bool,
+        remembered: Bool?,
+        tapped: Bool = false
+    ) -> ProcessHole {
+        let open = callsOpen(steps: steps, live: live, running: running, remembered: remembered, tapped: tapped)
+        return ProcessHole(notes: notes, steps: steps, running: running, open: open)
+    }
+}
+
+/// What the transcript draws at one position: a row, or one turn's callable work.
+///
+/// Equatable by what each case holds, so a publish that carries an unchanged
+/// turn hands the transcript the same value it drew before and that row is not
+/// evaluated again.
+enum TranscriptEntry: Identifiable, Equatable {
     case single(ChatItem)
-    case process(steps: [ChatItem], running: Bool)
+    case process(ProcessHole)
 
     var id: String {
         switch self {
         case let .single(item): "row-\(item.id)"
-        case let .process(steps, _): "process-\(steps.first?.id ?? "none")"
+        // The group is keyed by the FIRST row it owns: a live turn appends
+        // calls and notes at the tail, and an identity that followed the last
+        // row changed on every arrival — the lazy stack then removed and
+        // re-inserted the whole group each time, which read as a shake while
+        // the turn wrote. The first row never changes once the group exists.
+        case let .process(hole): "process-\(hole.notes.first?.id ?? hole.steps.first?.id ?? "none")"
+        }
+    }
+
+    /// Whether the folded calls are drawn.
+    var isExpanded: Bool {
+        switch self {
+        case .single: false
+        case let .process(hole): hole.isExpanded
         }
     }
 }
 
-/// Equality is the step list and the running flag; the reader's own fold choice
-/// lives in `@State` and invalidates the view on its own.
 extension ProcessGroup: Equatable {
     static func == (lhs: ProcessGroup, rhs: ProcessGroup) -> Bool {
-        lhs.steps == rhs.steps && lhs.running == rhs.running
+        lhs.hole.sameContent(as: rhs.hole)
     }
 }
 
+/// One turn's tool calls under a plain line: the line names them and opens the
+/// list; the list is a flat column of calls, with no second rail.
 struct ProcessGroup: View {
-    let steps: [ChatItem]
-    /// Whether the turn behind this group is still working.
-    let running: Bool
-    let open: (ChatItem) -> Void
+    let hole: ProcessHole
+    let reveal: (ChatItem) -> Void
 
-    /// A reader's own choice for this group; until they make one, a live turn
-    /// stays open and a settled turn folds away.
-    @State private var choice: Bool?
+    private var steps: [ChatItem] {
+        hole.steps
+    }
 
-    private var expanded: Bool {
-        choice ?? running
+    private var running: Bool {
+        hole.running
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
+        let _ = RenderProbe.count("ProcessGroup.body")
+        VStack(alignment: .leading, spacing: 6) {
             header
-            if expanded {
-                ForEach(steps) { step in
-                    detail(step)
-                }
+            if hole.open {
+                stepsBody
             }
         }
+        .frame(maxWidth: .infinity, alignment: .leading)
     }
 
+    /// A caption line with the status dot, the step count, and a chevron. The
+    /// dot is brand red while the turn runs, leaf green once it has settled.
+    ///
+    /// The tap hands the line's step to the transcript, which owns the fold: the
+    /// group never animates its own height, so the disclosure opens together
+    /// with the scroll that keeps the newest text on screen.
     private var header: some View {
         Button {
-            withAnimation(.easeOut(duration: 0.15)) { choice = !expanded }
+            if let anchor = steps.first ?? steps.last {
+                reveal(anchor)
+            }
         } label: {
             HStack(spacing: 6) {
-                if running {
-                    ProgressView().controlSize(.mini)
-                } else {
-                    Image(systemName: "checkmark.circle")
-                        .font(.caption2)
-                }
+                Circle()
+                    .fill(running ? TomatoBrand.solid : TomatoContainer.success.label)
+                    .frame(width: 6, height: 6)
                 Text(title)
-                    .font(.caption.weight(.medium))
+                    .font(.footnote)
                     .lineLimit(1)
                     .layoutPriority(1)
                 Spacer(minLength: 0)
-                Text(trailing)
-                    .font(.caption2.monospacedDigit())
-                    .lineLimit(1)
-                    .truncationMode(.tail)
-                Image(systemName: expanded ? "chevron.down" : "chevron.right")
+                if let trailing {
+                    Text(trailing)
+                        .font(.caption2.monospacedDigit())
+                        .lineLimit(1)
+                        .truncationMode(.tail)
+                }
+                Image(systemName: hole.open ? "chevron.down" : "chevron.right")
                     .font(.caption2.weight(.semibold))
             }
-            .foregroundStyle(TomatoToken.labelCaption)
-            .padding(.horizontal, 10)
-            .padding(.vertical, 7)
-            .background(TomatoToken.bgLayer2, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
-            // The caption row is ~30 pt tall; the fold it toggles is the main way
-            // into a turn's work, so the touch area grows past the capsule.
-            .contentShape(RoundedRectangle(cornerRadius: 10, style: .continuous).inset(by: -7))
+            .foregroundStyle(TomatoInk.secondary)
+            .frame(minHeight: 32)
+            .contentShape(Rectangle())
         }
-        .buttonStyle(TomatoPressableStyle())
+        .buttonStyle(.plain)
         .accessibilityIdentifier("chat.row.process")
+        .accessibilityLabel("\(title)，\(hole.open ? "已展开" : "已收起")")
+        .accessibilityHint(hole.open ? "收起工具调用" : "查看工具调用")
     }
 
-    /// "正在处理 · 4 次工具调用" while live, "已完成 · 4 次工具调用" once settled.
-    private var title: String {
-        var parts = [running ? "正在处理" : "已完成"]
-        let tools = steps.filter { $0.tool != nil }.count
-        if tools > 0 {
-            parts.append("\(tools) 次工具调用")
+    /// The calls, one under another: the tool rows carry their own card, so a
+    /// rail beside them only crowded the column.
+    private var stepsBody: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            ForEach(steps) { step in
+                detail(step)
+            }
         }
-        return parts.joined(separator: " · ")
+        .padding(.leading, 12)
+    }
+
+    /// "4 个工具调用" — the count names only the calls; the narration is on the
+    /// page, not folded.
+    private var title: String {
+        let tools = steps.filter { $0.tool != nil }.count
+        return "\(max(tools, 1)) 个工具调用"
     }
 
     /// What sits at the trailing edge: the tools of a live turn, the settled
     /// turn's own duration, or the tool names when the log kept no timestamps.
-    private var trailing: String {
+    private var trailing: String? {
         if running {
             return toolNames
         }
@@ -132,40 +235,14 @@ struct ProcessGroup: View {
         switch step.kind {
         case .tool:
             if let tool = step.tool {
-                ToolCard(tool: tool) { open(step) }
+                ToolCard(tool: tool) { reveal(step) }
             }
-        case .assistant:
-            ProcessNote(text: step.text)
         case .context:
-            ContextRow(label: step.label ?? "上下文注入", text: step.text)
+            // A group lists the calls a turn made; injected context is not a
+            // call, and the transcript no longer holds such rows either.
+            EmptyView()
         default:
             EmptyView()
         }
-    }
-}
-
-/// One note the Agent wrote between tool calls: folded by default, readable in
-/// full on a tap.
-private struct ProcessNote: View {
-    let text: String
-
-    @State private var expanded = false
-
-    var body: some View {
-        Text(text)
-            .font(.footnote)
-            .foregroundStyle(TomatoToken.labelSecondary)
-            .lineSpacing(3)
-            .lineLimit(expanded ? nil : 3)
-            .fixedSize(horizontal: false, vertical: true)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .contentShape(Rectangle())
-            .onTapGesture { expanded.toggle() }
-            .contextMenu {
-                Button("复制") { UIPasteboard.general.string = text }
-            }
-            .padding(.horizontal, 12)
-            .padding(.vertical, 8)
-            .background(TomatoToken.bgLayer1, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
     }
 }

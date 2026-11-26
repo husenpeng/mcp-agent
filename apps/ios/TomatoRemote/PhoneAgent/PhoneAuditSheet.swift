@@ -286,7 +286,7 @@ struct PhoneAuditSheet: View {
     /// Minutes and seconds, as the desktop's statistics card writes them.
     /// - Parameter ms: duration in milliseconds.
     private func formatDuration(_ ms: Int) -> String {
-        let seconds = ms / 1_000
+        let seconds = ms / 1000
         guard seconds >= 60 else { return "\(seconds) 秒" }
         return "\(seconds / 60) 分 \(seconds % 60) 秒"
     }
@@ -294,7 +294,7 @@ struct PhoneAuditSheet: View {
     /// One decimal second under a minute, rounded as the desktop card does.
     /// - Parameter ms: duration in milliseconds.
     private func formatSeconds(_ ms: Int) -> String {
-        String(format: "%.1f 秒", Double(ms) / 1_000)
+        String(format: "%.1f 秒", Double(ms) / 1000)
     }
 
     /// Exact integer with thousands separators.
@@ -314,11 +314,11 @@ struct PhoneAuditSheet: View {
     /// Compact token count: 2K / 87.2K / 1M.
     /// - Parameter value: token count.
     private func compact(_ value: Int) -> String {
-        if value < 1_000 {
+        if value < 1000 {
             return "\(value)"
         }
         if value < 1_000_000 {
-            return scaled(Double(value) / 1_000) + "K"
+            return scaled(Double(value) / 1000) + "K"
         }
         return scaled(Double(value) / 1_000_000) + "M"
     }

@@ -53,6 +53,14 @@
                     )
                     ScrollView {
                         VStack(alignment: .leading, spacing: 18) {
+                            #if DEBUG
+                                if ProcessInfo.processInfo.arguments.contains("-TOMATO_PROCESS_PREVIEW") {
+                                    // Live page: the preview marks the turn as
+                                    // running for the real fold to read.
+                                    ProcessGroupPreview(running: phase != .idle)
+                                        .padding(.leading, 36)
+                                }
+                            #endif
                             UserRow(
                                 text: "会话列表点进去没反应，帮我看看",
                                 photos: ChatImages()
@@ -79,7 +87,7 @@
                     }
                     .tomatoScrollEdge()
                 }
-                .background(TomatoToken.bgBase)
+                .background(TomatoSurface.page)
                 .tomatoBottomBar {
                     VStack(spacing: 6) {
                         Picker("阶段", selection: $phase) {
@@ -143,6 +151,8 @@
             )
         )
 
+        @EnvironmentObject private var model: AppModel
+
         var body: some View {
             // The shipped screen is pushed from a list inside the tab container,
             // which is where the bottom edge differs from a bare NavigationStack.
@@ -151,7 +161,7 @@
                     Color.clear
                         .navigationTitle("会话")
                         .navigationDestination(isPresented: $pushed) {
-                            ChatView(summary: Self.fixture)
+                            ChatView(summary: Self.fixture, model: model)
                         }
                         .onAppear { pushed = true }
                 }
@@ -161,5 +171,74 @@
         }
 
         @State private var pushed = false
+    }
+#endif
+
+#if DEBUG
+    /// The fold rules of the real transcript, driven by a preview screen.
+    ///
+    /// The preview draws the shipped rows over sample prompts, so it asks the
+    /// shipped rule rather than a copy: a live turn's calls stay open, and a
+    /// person's tap closes them.
+    @MainActor
+    final class TranscriptFoldModelPreview: ObservableObject {
+        private var running = false
+        private var chosen: [String: Bool] = [:]
+
+        func turnRunning(_ value: Bool) {
+            running = value
+        }
+
+        /// One hole for the preview's own rows.
+        func process(notes: [ChatItem], steps: [ChatItem], tapped: Bool = false) -> ProcessHole {
+            let hole = ProcessFolding.hole(
+                notes: notes,
+                steps: steps,
+                live: running,
+                running: running,
+                remembered: chosen[steps.first?.id ?? ""],
+                tapped: tapped
+            )
+            if tapped {
+                chosen[steps.first?.id ?? ""] = hole.open
+            }
+            return hole
+        }
+    }
+
+    /// The tool-call line under sample rows, so its shape can be checked on a
+    /// simulator with no Host: one collapsed turn and one the reader opened.
+    private struct ProcessGroupPreview: View {
+        let running: Bool
+        @StateObject private var folds = TranscriptFoldModelPreview()
+        private func call(_ id: String, _ name: String, _ arguments: String) -> ChatItem {
+            ChatItem(
+                id: id,
+                kind: .tool,
+                text: "",
+                tool: ToolDetail(
+                    callId: id,
+                    name: name,
+                    arguments: arguments,
+                    result: "ok",
+                    status: .done,
+                    startedAt: 0,
+                    finishedAt: 320
+                )
+            )
+        }
+
+        var body: some View {
+            let steps = [
+                call("t1", "bash", #"{"command":"grep -rn ChatView ."}"#),
+                call("t2", "read", #"{"file_path":"Session/ChatView.swift"}"#),
+                call("t3", "edit", #"{"file_path":"Session/ProcessGroup.swift"}"#),
+            ]
+            VStack(alignment: .leading, spacing: 14) {
+                ProcessGroup(hole: folds.process(notes: [], steps: steps)) { _ in }
+                ProcessGroup(hole: folds.process(notes: [], steps: steps, tapped: true)) { _ in }
+                    .onAppear { folds.turnRunning(running) }
+            }
+        }
     }
 #endif

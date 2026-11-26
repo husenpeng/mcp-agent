@@ -113,7 +113,7 @@ struct MermaidView: View {
             .accessibilityLabel("流程图源码")
         } else {
             ZStack {
-                TomatoToken.bgLayer2
+                TomatoSurface.variant
                 HStack(spacing: 6) {
                     ProgressView()
                         .controlSize(.mini)
@@ -189,7 +189,7 @@ struct MermaidDiagramSheet: View {
 
     var body: some View {
         ZStack {
-            TomatoToken.bgBase.ignoresSafeArea()
+            TomatoSurface.page.ignoresSafeArea()
             if svg.isEmpty {
                 VStack(spacing: 8) {
                     ProgressView()

@@ -17,6 +17,11 @@ enum AgentServiceError: LocalizedError {
     case rejected(Int, String)
     /// A response body, or the field a call needs, did not match the wire types.
     case malformed(String)
+    /// The BFF answered 404 without a service envelope: this deployment does
+    /// not mount the `/api/agent-v2/*` routes (Next's HTML 404 page, or a bare
+    /// upstream `{"detail":"Not Found"}`). Retrying or re-signing-in cannot fix
+    /// it; the deployment has to ship the routes.
+    case notDeployed(String)
 
     var errorDescription: String? {
         switch self {
@@ -28,6 +33,8 @@ enum AgentServiceError: LocalizedError {
             message.isEmpty ? "服务端返回 \(code)" : message
         case let .malformed(detail):
             "服务端回应无法解析：\(detail)"
+        case let .notDeployed(detail):
+            "对话服务尚未部署到这个环境（\(detail)）。请联系管理员更新服务端后再试。"
         }
     }
 }
@@ -126,6 +133,15 @@ struct AgentServiceClient {
         _ = try await raw(.patch, "/api/agent-v2/sessions/\(sessionId)", body: .object(body))
     }
 
+    /// One session's detail: title and the pins that carry the effective
+    /// model route and thinking depth (`pins.model_route` / `pins.thinking_level`,
+    /// snake_case as the service writes them).
+    /// - Parameter sessionId: session to read.
+    /// - Returns: the detail the web assistant reads on open.
+    func session(sessionId: String) async throws -> AgentServiceSessionDetail {
+        try await send(.get, "/api/agent-v2/sessions/\(sessionId)")
+    }
+
     /// Read one session's event log (the audit trail the panel shows).
     func events(sessionId: String, afterSeq: Int = 0, limit: Int = 200) async throws -> AgentServiceEventList {
         try await send(
@@ -177,6 +193,16 @@ struct AgentServiceClient {
             "attachments": .array(attachmentIds.map { .string($0) }),
         ])
         return try await send(.post, "/api/agent-v2/sessions/\(sessionId)/turns", body: body)
+    }
+
+    /// One turn's status; opening a conversation reads it to decide whether the
+    /// last turn is still running and its stream must be resumed.
+    /// - Parameters:
+    ///   - sessionId: session that owns the turn.
+    ///   - turnId: turn to read.
+    /// - Returns: the turn detail (`queued`/`running` mean resume).
+    func turn(sessionId: String, turnId: String) async throws -> AgentServiceTurnDetail {
+        try await send(.get, "/api/agent-v2/sessions/\(sessionId)/turns/\(turnId)")
     }
 
     /// Cancel one running turn.
@@ -258,6 +284,17 @@ struct AgentServiceClient {
         return attachmentId
     }
 
+    /// One attachment's metadata with freshly signed download/preview links.
+    /// The upload response's direct link may be unreachable; this read is the
+    /// one to call before previewing or downloading, and again after a signature expires.
+    /// - Parameters:
+    ///   - sessionId: session the attachment belongs to.
+    ///   - attachmentId: attachment to read.
+    /// - Returns: the metadata the web assistant reads for preview.
+    func attachment(sessionId: String, attachmentId: String) async throws -> AgentServiceAttachment {
+        try await send(.get, "/api/agent-v2/attachments/\(attachmentId)?sessionId=\(sessionId)")
+    }
+
     // MARK: - Transport
 
     private enum Method: String {
@@ -320,6 +357,11 @@ struct AgentServiceClient {
             if status == 401 {
                 throw AgentServiceError.notSignedIn
             }
+            // A BFF without the agent-v2 routes answers Next's HTML 404 page.
+            // That is a missing deployment, not a body this client failed to read.
+            if status == 404 {
+                throw AgentServiceError.notDeployed("HTTP 404")
+            }
             let contentType = (response as? HTTPURLResponse)?.value(forHTTPHeaderField: "Content-Type") ?? "?"
             throw AgentServiceError.malformed("HTTP \(status) 返回的不是 JSON（\(contentType)）")
         }
@@ -328,6 +370,11 @@ struct AgentServiceClient {
         // which is still the sign-in being gone rather than a request error.
         if status == 401 || code == 40101 {
             throw AgentServiceError.notSignedIn
+        }
+        // A 404 without a service error code is an unmounted route (the bare
+        // FastAPI `{"detail":"Not Found"}`), never a refusal of this request.
+        if status == 404, code < 40000 {
+            throw AgentServiceError.notDeployed("HTTP 404")
         }
         if !(200 ..< 300).contains(status) || code >= 40000 {
             throw AgentServiceError.rejected(code, value["message"]?.stringValue ?? "")

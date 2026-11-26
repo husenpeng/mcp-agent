@@ -88,6 +88,17 @@ final class PhoneConversationsTests: XCTestCase {
         XCTAssertNil(PhoneConversation.preview(from: [AgentMessage(role: .tool, text: "{}", toolName: "x")]))
     }
 
+    /// Starting a cloud conversation must echo the first prompt immediately;
+    /// the remote session-list read owns the history rows, not this transcript.
+    @MainActor
+    func testServicePromptAppearsBeforeRemoteHistoryReturns() {
+        let model = PhoneAgentModel()
+        model.send("新会话的第一条消息")
+        XCTAssertEqual(model.messages.map(\.text), ["新会话的第一条消息"])
+        XCTAssertEqual(model.messages.first?.role, .user)
+        model.stop()
+    }
+
     // MARK: - Store
 
     /// Each conversation keeps its transcript in its own file, newest first.
@@ -194,5 +205,21 @@ final class PhoneConversationsTests: XCTestCase {
         XCTAssertEqual(conversation.summary.title, "季度复盘")
         XCTAssertEqual(conversation.summary.preview, "这是一版提纲。")
         XCTAssertEqual(conversation.summary.messageCount, 2)
+    }
+
+    /// A service row named after its own prompt keeps one short line, and the
+    /// prompt is not drawn a second time underneath it.
+    func testRowTitleCutsAnUnnamedPromptToOneLine() {
+        let prompt = "# 角色 你是我的个人知识库架构师。任务不是撰写业务内容，而是把我的个人文档池整理成分层 wiki"
+
+        let title = PhoneConversation.rowTitle(prompt)
+        XCTAssertTrue(title.hasSuffix("…"))
+        XCTAssertEqual(title.count, 19)
+        XCTAssertFalse(title.contains("\n"))
+    }
+
+    /// A blank prompt still names the row.
+    func testRowTitleFallsBackToTheDefaultName() {
+        XCTAssertEqual(PhoneConversation.rowTitle("   \n  "), PhoneConversation.untitled)
     }
 }

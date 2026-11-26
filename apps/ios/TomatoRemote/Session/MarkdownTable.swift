@@ -14,6 +14,12 @@ struct MarkdownTable: View {
     let header: [String]
     let rows: [[String]]
     let alignments: [MarkdownTableAlignment]
+    @State private var showAllRows = false
+
+    /// Rows drawn now; a long table shows its head until the reader asks.
+    private var visible: (shown: [[String]], hidden: Int) {
+        MarkdownRenderBudget.clip(rows, limit: MarkdownRenderBudget.tableRows, expanded: showAllRows)
+    }
 
     var body: some View {
         if usesCards {
@@ -32,8 +38,12 @@ struct MarkdownTable: View {
 
     private var cards: some View {
         VStack(alignment: .leading, spacing: 8) {
-            ForEach(Array(rows.enumerated()), id: \.offset) { _, row in
-                card(row)
+            let clipped = visible
+            ForEach(clipped.shown.indices, id: \.self) { index in
+                card(clipped.shown[index])
+            }
+            if clipped.hidden > 0 {
+                MarkdownMoreButton(hidden: clipped.hidden, unit: "行") { showAllRows = true }
             }
         }
         .accessibilityIdentifier("markdown.table")
@@ -69,7 +79,7 @@ struct MarkdownTable: View {
         }
         .padding(10)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(TomatoToken.bgLayer1, in: RoundedRectangle(cornerRadius: TomatoRadius.sm, style: .continuous))
+        .background(TomatoSurface.card, in: RoundedRectangle(cornerRadius: TomatoRadius.sm, style: .continuous))
         .overlay(
             RoundedRectangle(cornerRadius: TomatoRadius.sm, style: .continuous)
                 .strokeBorder(TomatoToken.borderL1, lineWidth: 1)
@@ -93,33 +103,46 @@ struct MarkdownTable: View {
     /// Short cells stay a grid: side-by-side comparison is the reason a table
     /// exists, and a horizontal scroll keeps even a wide one readable.
     private var grid: some View {
-        ScrollView(.horizontal, showsIndicators: true) {
-            VStack(alignment: .leading, spacing: 0) {
-                HStack(spacing: 0) {
-                    ForEach(header.indices, id: \.self) { index in
-                        cell(header[index], index: index, header: true)
-                    }
-                }
-                .background(TomatoToken.bgLayer2)
-                ForEach(Array(rows.enumerated()), id: \.offset) { index, row in
-                    Divider()
-                        .overlay(TomatoToken.borderL1)
-                    HStack(spacing: 0) {
-                        ForEach(header.indices, id: \.self) { column in
-                            cell(row.indices.contains(column) ? row[column] : "", index: column, header: false)
-                        }
-                    }
-                    .background(index.isMultiple(of: 2) ? Color.clear : TomatoToken.bgLayer2.opacity(0.45))
-                }
+        let clipped = visible
+        return VStack(alignment: .leading, spacing: 6) {
+            ScrollView(.horizontal, showsIndicators: true) {
+                gridBody(clipped.shown)
             }
-            .background(TomatoToken.bgLayer1)
-            .clipShape(RoundedRectangle(cornerRadius: TomatoRadius.sm, style: .continuous))
-            .overlay(
-                RoundedRectangle(cornerRadius: TomatoRadius.sm, style: .continuous)
-                    .strokeBorder(TomatoToken.borderL1, lineWidth: 1)
-            )
+            if clipped.hidden > 0 {
+                MarkdownMoreButton(hidden: clipped.hidden, unit: "行") { showAllRows = true }
+            }
         }
         .accessibilityIdentifier("markdown.table")
+    }
+
+    /// Header and the given rows as one bordered grid.
+    /// - Parameter rows: rows to draw.
+    /// - Returns: the grid without its horizontal scroll.
+    private func gridBody(_ rows: [[String]]) -> some View {
+        VStack(alignment: .leading, spacing: 0) {
+            HStack(spacing: 0) {
+                ForEach(header.indices, id: \.self) { index in
+                    cell(header[index], index: index, header: true)
+                }
+            }
+            .background(TomatoSurface.variant)
+            ForEach(Array(rows.enumerated()), id: \.offset) { index, row in
+                Divider()
+                    .overlay(TomatoToken.borderL1)
+                HStack(spacing: 0) {
+                    ForEach(header.indices, id: \.self) { column in
+                        cell(row.indices.contains(column) ? row[column] : "", index: column, header: false)
+                    }
+                }
+                .background(index.isMultiple(of: 2) ? Color.clear : TomatoSurface.variant.opacity(0.45))
+            }
+        }
+        .background(TomatoSurface.card)
+        .clipShape(RoundedRectangle(cornerRadius: TomatoRadius.sm, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: TomatoRadius.sm, style: .continuous)
+                .strokeBorder(TomatoToken.borderL1, lineWidth: 1)
+        )
     }
 
     /// One grid cell.

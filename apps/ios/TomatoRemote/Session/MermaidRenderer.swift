@@ -110,7 +110,9 @@ final class MermaidRenderer: NSObject, WKNavigationDelegate {
     /// while the reader browses the Session list removes that wait from the
     /// first chat they open.
     func warmIfUsedBefore() async {
-        guard UserDefaults.standard.bool(forKey: Self.usedKey), !isWarming else { return }
+        // Both run on the main actor: once a view exists, `diagram` reuses it,
+        // so a second warm-up would only prepare a view nobody draws.
+        guard UserDefaults.standard.bool(forKey: Self.usedKey), !isWarming, web == nil else { return }
         isWarming = true
         defer { isWarming = false }
         AppLog.debug(.ui, "Mermaid 预热开始")

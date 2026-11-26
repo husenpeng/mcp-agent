@@ -149,17 +149,19 @@ final class AgentServiceFailureTests: XCTestCase {
         XCTAssertEqual(page.items.last?.text, "")
     }
 
-    /// A 404 HTML page names the status and content type, so an unshipped BFF
-    /// route reads as one instead of a generic parse failure.
-    func testHtmlNotFoundNamesTheStatusAndType() async throws {
+    /// A 404 HTML page is the deployment missing the agent-v2 routes, not a
+    /// body this client failed to read; it names the status and the fix.
+    /// (Superseded the old `.malformed` expectation: a parse-failure wording
+    /// sent owners re-signing-in against a route that was never shipped.)
+    func testHtmlNotFoundReadsAsMissingDeployment() async throws {
         let client = try client(status: 404, body: "<!DOCTYPE html><html>Not Found</html>")
 
         do {
             _ = try await client.listModels()
             XCTFail("an HTML 404 must not produce a model list")
         } catch let error as AgentServiceError {
-            guard case let .malformed(detail) = error else {
-                return XCTFail("expected .malformed, got \(error)")
+            guard case let .notDeployed(detail) = error else {
+                return XCTFail("expected .notDeployed, got \(error)")
             }
             XCTAssertTrue(detail.contains("HTTP 404"), detail)
         }

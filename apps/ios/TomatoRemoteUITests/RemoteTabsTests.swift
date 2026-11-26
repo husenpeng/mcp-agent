@@ -2,8 +2,8 @@
 //  RemoteTabsTests.swift
 //  TomatoRemoteUITests
 //
-//  The robot and room surfaces must be reachable from the floating destination
-//  palette even when the Host does not answer: an unreachable Mac is a state the
+//  The robot and room surfaces must be reachable from the bottom destination
+//  dock even when the Host does not answer: an unreachable Mac is a state the
 //  screens report, not a reason to hide the destination.
 //
 
@@ -22,48 +22,55 @@ final class RemoteTabsTests: XCTestCase {
         return app
     }
 
-    /// The palette offers every destination, one tap from any root.
+    /// The dock offers every destination, one tap from any root.
     func testPaletteOffersEveryDestination() {
         let app = launch()
-        let ball = app.buttons["app.tabBall"]
-        XCTAssertTrue(ball.waitForExistence(timeout: 20), "the floating destination control did not appear")
-        ball.tap()
+        XCTAssertTrue(
+            app.buttons["app.tab.home"].waitForExistence(timeout: 20),
+            "the bottom destination dock did not appear"
+        )
         for tab in [TomatoTab.home, .sessions, .phoneAgent, .robots, .rooms, .account] {
             XCTAssertTrue(
                 app.buttons["app.tab.\(tab.rawValue)"].waitForExistence(timeout: 5),
-                "the palette is missing \(tab.rawValue)"
+                "the dock is missing \(tab.rawValue)"
             )
         }
-        // The scrim behind the palette closes it without changing destination.
-        ball.tap()
-        XCTAssertFalse(app.buttons["app.tab.robots"].waitForExistence(timeout: 2), "the palette stayed open")
 
-        // Rooms and account share one system slot; the ball must still reach both.
+        // Rooms and account share one dock slot widget; both stay reachable.
         app.openTab(.account)
-        XCTAssertTrue(app.descendants(matching: .any)["account.memory"].firstMatch.waitForExistence(timeout: 5), "账号 destination did not open")
+        XCTAssertTrue(
+            app.descendants(matching: .any)["account.memory"].firstMatch.waitForExistence(timeout: 5),
+            "账号 destination did not open"
+        )
         app.openTab(.rooms)
-        XCTAssertTrue(app.buttons["刷新群聊"].waitForExistence(timeout: 5), "群聊 destination did not reopen")
+        XCTAssertTrue(
+            app.descendants(matching: .any)["rooms.root"].firstMatch.waitForExistence(timeout: 5),
+            "群聊 destination did not reopen"
+        )
     }
 
     /// Both new destinations exist, open their own page, and state their empty case.
     func testRobotAndRoomDestinationsOpen() {
         let app = launch()
-        XCTAssertTrue(app.waitForTabBall(timeout: 20), "the floating destination control did not appear")
+        XCTAssertTrue(app.waitForTabDock(timeout: 20), "the floating destination control did not appear")
 
         app.openTab(.robots)
-        XCTAssertTrue(app.buttons["刷新智能体"].waitForExistence(timeout: 5), "智能体 destination did not open")
+        XCTAssertTrue(
+            app.descendants(matching: .any)["robots.root"].firstMatch.waitForExistence(timeout: 5),
+            "智能体 destination did not open"
+        )
         // The toolbar proves the page rendered; the list itself reports the
         // unreachable Host in its own body.
-        XCTAssertTrue(app.buttons["刷新智能体"].waitForExistence(timeout: 10), "智能体 toolbar is missing")
+        XCTAssertTrue(app.descendants(matching: .any)["robots.root"].firstMatch.waitForExistence(timeout: 10), "智能体 toolbar is missing")
 
         app.openTab(.rooms)
-        XCTAssertTrue(app.buttons["刷新群聊"].waitForExistence(timeout: 5), "群聊 destination did not open")
-        XCTAssertTrue(app.buttons["刷新群聊"].waitForExistence(timeout: 10), "群聊 toolbar is missing")
+        XCTAssertTrue(app.descendants(matching: .any)["rooms.root"].firstMatch.waitForExistence(timeout: 5), "群聊 destination did not open")
+        XCTAssertTrue(app.descendants(matching: .any)["rooms.root"].firstMatch.waitForExistence(timeout: 10), "群聊 toolbar is missing")
     }
 
-    /// A composer screen has no bottom corner: its own control opens the same palette,
-    /// and selecting a destination still switches the root.
-    func testComposerOpensTheSamePalette() {
+    /// Claude opens on its home page, including the app's first launch. Only
+    /// the explicit new-conversation action enters the conversation route.
+    func testClaudeOpensHomeBeforeItsConversation() {
         let app = XCUIApplication()
         app.launchArguments = [
             "-TOMATO_NO_LOCK",
@@ -71,18 +78,37 @@ final class RemoteTabsTests: XCTestCase {
             "-TOMATO_PHONE_TAB",
         ]
         app.launch()
-        let trigger = app.buttons["phone.tabMenu"]
-        XCTAssertTrue(trigger.waitForExistence(timeout: 20), "the composer has no destination control")
-        trigger.tap()
         XCTAssertTrue(
-            app.buttons["app.tab.home"].waitForExistence(timeout: 5),
-            "the composer palette did not open"
+            app.buttons["phone.market.hero"].waitForExistence(timeout: 20),
+            "the Claude tab did not open on its home page"
         )
-        app.buttons["app.tab.home"].tap()
+        XCTAssertFalse(app.descendants(matching: .any)["phone.transcript"].firstMatch.exists)
+        XCTAssertTrue(app.buttons["app.tab.home"].exists, "the Claude home page has no destination dock")
+
+        app.buttons["phone.newConversation"].tap()
         XCTAssertTrue(
-            app.descendants(matching: .any)["home.memory"].firstMatch.waitForExistence(timeout: 10),
-            "selecting a destination from the composer palette did not switch"
+            app.descendants(matching: .any)["phone.transcript"].firstMatch.waitForExistence(timeout: 5),
+            "the explicit new-conversation action did not open the conversation"
         )
+        XCTAssertFalse(app.buttons["app.tab.home"].exists, "the conversation should not draw the bottom dock")
+    }
+
+    /// The conversation has a direct route back to Claude's entry page and
+    /// keeps its composer clear of the app-wide destination dock.
+    func testClaudeConversationBackOmitsModuleDock() {
+        let app = XCUIApplication()
+        app.launchArguments = [
+            "-TOMATO_NO_LOCK",
+            "-TOMATO_PREVIEW_PAIRING", "http://127.0.0.1:9",
+            "-TOMATO_PHONE_TAB", "-TOMATO_PHONE_OPEN_CHAT",
+        ]
+        app.launch()
+        XCTAssertTrue(app.descendants(matching: .any)["phone.transcript"].firstMatch.waitForExistence(timeout: 20))
+        XCTAssertFalse(app.buttons["app.tab.home"].exists, "the conversation should not draw the bottom destination dock")
+
+        app.buttons["phone.chat.back"].tap()
+        XCTAssertTrue(app.buttons["phone.market.hero"].waitForExistence(timeout: 5), "back did not return to Claude's entry page")
+        XCTAssertTrue(app.buttons["app.tab.home"].waitForExistence(timeout: 5), "the entry page lost its destination dock")
     }
 
     /// The deep links a notification would use land on the same pages.
@@ -94,6 +120,9 @@ final class RemoteTabsTests: XCTestCase {
             "-TOMATO_OPEN_URL", "tomato://rooms",
         ]
         app.launch()
-        XCTAssertTrue(app.buttons["刷新群聊"].waitForExistence(timeout: 20), "tomato://rooms did not open 群聊")
+        XCTAssertTrue(
+            app.descendants(matching: .any)["rooms.root"].firstMatch.waitForExistence(timeout: 20),
+            "tomato://rooms did not open 群聊"
+        )
     }
 }

@@ -268,6 +268,21 @@ enum HubError: LocalizedError, Equatable {
 }
 
 extension HubError {
+    /// Whether the carrier failed because this client cancelled the request.
+    ///
+    /// A SwiftUI `.task` ends when its view leaves the screen, and the warm-up
+    /// page reads it carried die with it. That is the lifecycle working, not a
+    /// connection failure, so the carrier reports it apart from one.
+    /// - Parameter error: the failure the HTTP carrier threw.
+    /// - Returns: true for Swift task cancellation and URLSession's cancelled code.
+    static func isCancellation(_ error: Error) -> Bool {
+        if error is CancellationError {
+            return true
+        }
+        let failure = error as NSError
+        return failure.domain == NSURLErrorDomain && failure.code == NSURLErrorCancelled
+    }
+
     /// Wrap a URLSession failure in the sentence the reader needs.
     ///
     /// CFNetwork's own sentence names neither the cause nor the fix, and the
@@ -362,6 +377,13 @@ enum SessionPageLimit {
 /// also forwards as notifications, so the list replaces them in place instead of
 /// waiting for the next read.
 struct SessionSummary: Codable, Identifiable, Hashable, Sendable {
+    /// The facts a conversation page follows: whether a turn is executing and
+    /// whether an Agent is attached.
+    struct Liveness: Equatable, Sendable {
+        let running: Bool
+        let agentAttached: Bool
+    }
+
     struct Projections: Codable, Hashable, Sendable {
         let kind: String?
         let asOfSeq: Double?
@@ -431,16 +453,71 @@ struct SessionSummary: Codable, Identifiable, Hashable, Sendable {
         origin == "subagent"
     }
 
-    /// Whether this Session is the transcript of a Tomato Rbot run.
+    /// Whether this Session belongs to a Tomato Rbot conversation or a legacy run.
     ///
     /// The browser keeps those out of the workspace tree and lists them under
     /// the robot; this app does the same, so an agent the person configured
     /// does not read as an ordinary conversation.
     var isRobotRun: Bool {
+        if let conversation = projections?.values?["robotConversation"], !conversation.isNull {
+            return true
+        }
         guard let value = projections?.values?["robotRun"] else { return false }
         return !value.isNull
     }
+
+    /// Whether two rows draw the same list content, decided without walking the
+    /// projection dictionary.
+    ///
+    /// The list's hot path compares thousands of rows on every forwarded change;
+    /// the synthesized `Equatable` recurses through every `JSONValue` in
+    /// `projections.values`, which measured as seconds of main-thread block at
+    /// six thousand rows. The drawn content is the identity, the liveness flags,
+    /// the folder, the activity stamp, and the projected title/preview/usage.
+    /// The projection watermark advances with that content, so equal watermarks
+    /// draw equal text and the dictionary is never opened.
+    /// - Parameter other: the row to compare against.
+    /// - Returns: true when the list would draw the same row.
+    func sameListContent(as other: SessionSummary) -> Bool {
+        guard sessionId == other.sessionId,
+              updatedAt == other.updatedAt,
+              running == other.running,
+              blank == other.blank,
+              agentAvailable == other.agentAvailable,
+              cwd == other.cwd
+        else { return false }
+        if projections?.asOfSeq == other.projections?.asOfSeq {
+            return true
+        }
+        return displayTitle == other.displayTitle
+            && rowPreview == other.rowPreview
+            && listUsage == other.listUsage
+    }
+
+    /// The token pair the row's micro shows, read from the projection block.
+    private var listUsage: (Double, Double) {
+        let values = projections?.values
+        let usage = values?["usage"] ?? values?["totals"] ?? values?["tokenTotals"]
+        return (usage?["inputTokens"]?.doubleValue ?? 0, usage?["outputTokens"]?.doubleValue ?? 0)
+    }
+
+    /// Whether two lists draw the same rows in the same order, compared with
+    /// `sameListContent(as:)` rather than the deep synthesized equality.
+    /// - Parameters:
+    ///   - lhs: one list.
+    ///   - rhs: the other list.
+    /// - Returns: true when every position draws the same row.
+    static func sameListRows(_ lhs: [SessionSummary], _ rhs: [SessionSummary]) -> Bool {
+        guard lhs.count == rhs.count else { return false }
+        for (a, b) in zip(lhs, rhs) where !a.sameListContent(as: b) {
+            return false
+        }
+        return true
+    }
 }
+
+/// `session/list` address.
+struct SessionListRequest: Encodable, Sendable { let cursor: String? }
 
 /// `session/list` value.
 struct SessionListValue: Decodable, Sendable {
@@ -526,7 +603,6 @@ struct CommandExecutionWire: Decodable, Sendable {
 
 // MARK: - Requests
 
-struct SessionListRequest: Encodable { let cursor: String? }
 struct SessionCreateRequest: Encodable { let cwd: String?; let agentPreset: String? }
 struct SessionRenameRequest: Encodable { let sessionId: String; let title: String }
 struct SessionCancelRequest: Encodable { let sessionId: String }
