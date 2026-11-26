@@ -16,6 +16,7 @@ import { FsError, FsTargetKey, FsVersion, fsErrorFromErrno } from '@tomato/fs'
 import { copyFileDaclWin32, replaceFileWin32 } from './win32.ts'
 
 const BINARY_SAMPLE_BYTES = 8192
+const NUL_BYTE = 0
 const realpath = promisify(realpathCallback.native)
 // Bound one non-abortable FileHandle.read so cancellation is observed between chunks.
 const DIFF_BASIS_READ_CHUNK_BYTES = 64 * 1024
@@ -387,16 +388,19 @@ async function statRegularFile(target: LocalTarget, verb: 'read', signal?: Abort
 
 /**
  * Read a whole regular UTF-8 text file into a single decoded string. Rejects
- * non-regular files, invalid UTF-8, and NUL-byte binary samples.
+ * non-regular files, invalid UTF-8, and any NUL byte in the file.
  * @param target - the resolved file to read.
  * @param signal - aborts the read (`FS_ABORTED`).
  * @returns the full decoded text, byte-for-byte (no normalization).
+ * @throws `FS_NOT_TEXT` for a NUL byte anywhere in the file or invalid UTF-8.
  */
 export async function readWholeText(target: LocalTarget, signal?: AbortSignal): Promise<string> {
   await statRegularFile(target, 'read', signal)
   const raw = await readFileAbortable(target.targetKey, target.displayPath, 'read', signal)
   throwIfAborted(signal, 'read')
-  if (raw.subarray(0, BINARY_SAMPLE_BYTES).includes(0)) {
+  // Bounded sample first: most binary files declare themselves in the first
+  // pages, and the whole-file scan costs a linear pass on every text read.
+  if (raw.subarray(0, BINARY_SAMPLE_BYTES).includes(NUL_BYTE) || raw.includes(NUL_BYTE)) {
     throw new FsError(`cannot read "${target.displayPath}": binary file`, 'FS_NOT_TEXT')
   }
   return decodeUtf8(raw, 'read', target.displayPath)
@@ -486,37 +490,31 @@ export async function readByteWindow(
 
 /**
  * Stream a whole regular UTF-8 text file as decoded text chunks. Same text
- * semantics as {@link readWholeText} (regular-file check, binary/NUL rejection,
+ * semantics as {@link readWholeText} (regular-file check, NUL rejection,
  * cross-chunk UTF-8 decoding), but never holds the whole file in memory.
  * @param target - the resolved file to stream.
  * @param signal - aborts the stream, including between chunks (`FS_ABORTED`).
  * @returns decoded text chunks in file order; chunk boundaries carry no meaning.
+ * @throws `FS_NOT_TEXT` for a NUL byte anywhere in the stream or invalid UTF-8.
  */
 export async function* streamWholeText(target: LocalTarget, signal?: AbortSignal): AsyncIterable<string> {
   await statRegularFile(target, 'read', signal)
   const stream = createReadStream(target.targetKey, signal ? { signal } : {})
   const decoder = new TextDecoder('utf-8', { fatal: true })
-  let sampledBytes = 0
-
-  function scanBinarySample(chunk: Buffer): void {
-    if (sampledBytes >= BINARY_SAMPLE_BYTES) return
-    const sample = chunk.subarray(0, Math.min(chunk.length, BINARY_SAMPLE_BYTES - sampledBytes))
-    if (sample.includes(0)) {
-      throw new FsError(`cannot read "${target.displayPath}": binary file`, 'FS_NOT_TEXT')
-    }
-    sampledBytes += sample.length
-  }
 
   try {
     for await (const chunk of stream as AsyncIterable<Buffer>) {
-      scanBinarySample(chunk)
+      if (chunk.includes(NUL_BYTE)) {
+        throw new FsError(`cannot read "${target.displayPath}": binary file`, 'FS_NOT_TEXT')
+      }
       yield decodeUtf8Stream(decoder, chunk, 'read', target.displayPath)
     }
     yield decodeUtf8Stream(decoder, undefined, 'read', target.displayPath)
   } catch (error: unknown) {
     /* v8 ignore next -- a mid-stream abort needs cancellation racing an active read; pre-abort is caught by throwIfAborted. */
     if (isAbortError(error)) throw new FsError('read aborted', 'FS_ABORTED')
-    /* v8 ignore next -- needs a permission fault after a successful stat; Windows chmod cannot deny reads, POSIX covers it. */
+    /* v8 ignore next 2 -- a NUL chunk throws FS_NOT_TEXT here, while errno translation needs a permission fault after a successful stat. */
+    if (error instanceof FsError) throw error
     throw fsErrorFromErrno('read', target.displayPath, error)
   }
 }

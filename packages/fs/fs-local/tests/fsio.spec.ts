@@ -348,11 +348,15 @@ describe('readWholeText', () => {
     await expect(readWholeText(localTarget(dir))).rejects.toMatchObject({ code: 'FS_NOT_REGULAR_FILE' })
   })
 
-  it('rejects binary and invalid UTF-8', async () => {
-    await writeFile(join(dir, 'bin'), Buffer.from([0x68, 0x00, 0x69]))
-    await expect(readWholeText(localTarget(join(dir, 'bin')))).rejects.toMatchObject({ code: 'FS_NOT_TEXT' })
+  it('rejects invalid UTF-8', async () => {
     await writeFile(join(dir, 'bad'), Buffer.from([0x68, 0xff, 0x69]))
     await expect(readWholeText(localTarget(join(dir, 'bad')))).rejects.toMatchObject({ code: 'FS_NOT_TEXT' })
+  })
+
+  it('rejects a NUL byte beyond the first 8192 bytes', async () => {
+    const file = join(dir, 'late-nul.txt')
+    await writeFile(file, Buffer.concat([Buffer.alloc(9000, 0x61), Buffer.from([0x00]), Buffer.from('tail')]))
+    await expect(readWholeText(localTarget(file))).rejects.toMatchObject({ code: 'FS_NOT_TEXT' })
   })
 
   it('honors a pre-aborted signal', async () => {
@@ -657,13 +661,17 @@ describe('streamWholeText', () => {
     expect(await collect(streamWholeText(localTarget(file)))).toBe(content)
   })
 
-  it('rejects a missing file, directory, binary, and invalid UTF-8', async () => {
+  it('rejects a missing file, directory, and invalid UTF-8', async () => {
     await expect(collect(streamWholeText(localTarget(join(dir, 'nope'))))).rejects.toMatchObject({ code: 'FS_NOT_FOUND' })
     await expect(collect(streamWholeText(localTarget(dir)))).rejects.toMatchObject({ code: 'FS_NOT_REGULAR_FILE' })
-    await writeFile(join(dir, 'bin'), Buffer.from([0x68, 0x00, 0x69]))
-    await expect(collect(streamWholeText(localTarget(join(dir, 'bin'))))).rejects.toMatchObject({ code: 'FS_NOT_TEXT' })
     await writeFile(join(dir, 'bad'), Buffer.from([0x68, 0xff, 0x69]))
     await expect(collect(streamWholeText(localTarget(join(dir, 'bad'))))).rejects.toMatchObject({ code: 'FS_NOT_TEXT' })
+  })
+
+  it('rejects a NUL byte beyond the first 8192 bytes', async () => {
+    const file = join(dir, 'late-nul.txt')
+    await writeFile(file, Buffer.concat([Buffer.alloc(9000, 0x61), Buffer.from([0x00]), Buffer.from('tail')]))
+    await expect(collect(streamWholeText(localTarget(file)))).rejects.toMatchObject({ code: 'FS_NOT_TEXT' })
   })
 
   it('honors a pre-aborted signal', async () => {
