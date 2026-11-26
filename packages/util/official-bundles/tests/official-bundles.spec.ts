@@ -5,7 +5,8 @@
 
 import { describe, expect, it } from 'vitest'
 import {
-  DEFAULT_ENABLED_OPTIONAL_BUNDLES, OFFICIAL_ON_DEMAND_CATALOG, ON_DEMAND_BUNDLES, OPTIONAL_BUNDLES, PROFILE_TEMPLATES,
+  DEFAULT_ENABLED_OPTIONAL_BUNDLES, HIDDEN_BUNDLES, OFFICIAL_ON_DEMAND_CATALOG, ON_DEMAND_BUNDLES, OPTIONAL_BUNDLES,
+  PROFILE_TEMPLATES, RETIRED_BUNDLES,
 } from '../src/index.ts'
 
 describe('Official on-demand catalog', () => {
@@ -42,7 +43,6 @@ describe('Shipped profile templates', () => {
           '@tomato/base',
           '@tomato/web-app',
           '@tomato/experimental-browser-use-playwright-bundle',
-          '@tomato/plugin-tomato-market',
         ],
       },
       headless: { bundles: ['@tomato/base', '@tomato/headless'] },
@@ -56,9 +56,12 @@ describe('Shipped profile templates', () => {
     expect(OPTIONAL_BUNDLES).toContain('@tomato/experimental-browser-use-playwright-bundle')
   })
 
-  it('mounts the plugin markets in the Web and Desktop profile', () => {
-    expect(PROFILE_TEMPLATES.web!.bundles).toContain('@tomato/plugin-tomato-market')
+  it('retires the plugin markets bundle the Web composition mounts itself', () => {
+    expect(PROFILE_TEMPLATES.web!.bundles).not.toContain('@tomato/plugin-tomato-market')
     expect(OPTIONAL_BUNDLES).not.toContain('@tomato/plugin-tomato-market')
+    expect(RETIRED_BUNDLES.has('@tomato/plugin-tomato-market')).toBe(true)
+    expect(RETIRED_BUNDLES.has('tomato-market')).toBe(true)
+    expect(HIDDEN_BUNDLES.has('@tomato/plugin-tomato-market')).toBe(true)
   })
 })
 

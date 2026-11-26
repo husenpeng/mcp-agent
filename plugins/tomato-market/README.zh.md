@@ -9,7 +9,7 @@ kind: "package-reference"
 
 ## 概要
 
-插件市场的 Host 半：读取开源 Tomato 插件目录及其 GitHub 星标，读取某个已列版本发布的清单与 README，提供随包打包的营销清单，并安装该清单里的 MCP 服务器与 Skill。Web 与 Desktop profile 把它写进出厂组合包，因此 [通用市场与营销市场标签页](../../packages/client/ui-tomato-market/README.zh.md) 无需安装就出现在插件页。
+插件市场的 Host 半：读取开源 Tomato 插件目录及其 GitHub 星标，读取某个已列版本发布的清单与 README，提供随包打包的营销清单，并安装该清单里的 MCP 服务器与 Skill。出厂 Web 组合直接挂载本包，因此 Web 与 Desktop profile 的插件页无需安装就出现 [通用市场与营销市场标签页](../../packages/client/ui-tomato-market/README.zh.md)；本包是内置插件，不是可选组合包。
 
 ## 目录
 
@@ -105,6 +105,6 @@ kind: "package-reference"
 <details>
 <summary>给维护者的工作背景——点击展开</summary>
 
-本组合包以 `@tomato/plugin-tomato-market` 发布。0.2.2 之前的版本在 Desktop profile 里挂载的是单独打包的插件 `tomato-market`，它的浏览器半无法加载。Desktop 现在会改写仍然写着旧组合包的 profile，旧包保持退役状态。
+本包以 `@tomato/plugin-tomato-market` 发布，是 Web 组合的内置插件，而非可选组合包。旧组合包名 `@tomato/plugin-tomato-market` 与 `tomato-market` 均已退役：app-boot 会把它们从已存 profile 的组合包列表移除，因为组合本身已挂载 Host 半，再选组合包会重复注册其 Fetch 路由。
 
 </details>

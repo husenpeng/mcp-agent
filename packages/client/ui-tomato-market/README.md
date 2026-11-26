@@ -25,7 +25,7 @@ Two tabs open the plugin markets inside the **Plugins** page, between **Installe
 <a id="use-this-package"></a>
 ## Use this package
 
-Open **Plugins** and choose either market tab. Both tabs render only while this package is mounted; it is part of the plugin markets bundle, so a profile without that bundle shows neither tab.
+Open **Plugins** and choose either market tab. Both tabs render only while this package is mounted; the shipped Web composition mounts it, so every Web and Desktop profile shows both tabs.
 
 **Marketing market** counts the catalog by kind (**plugin**, **MCP**, **Skill**), filters by category, and searches names, platforms, categories, and skill names. Each row shows the entry's artwork, kind and access tags (**Free key needed**, **Self-hosted**, **Login needed**, **Manual install**, **Installed**), a two-line description, and its license, last update, and repository. The entry page shows the full description, the pinned package and version or the pinned commit, the Skills an install writes, the environment variables the entry reads, the account-risk notice for an entry that uses the reader's own login, and the repository README. **Install** on an MCP server or Skill opens a confirmation that shows the command that runs, the `cordis.patch.yml` rows it appends or the directories it writes, and any skill-name conflict; confirming runs the Host's install and reports whether the profile applied it now or after a restart. Uninstalling removes only what that entry installed.
 

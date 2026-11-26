@@ -394,7 +394,10 @@ describe('loadProfile', () => {
     ])
   })
 
-  it.each(['@tomato/experimental-schedule-bundle', '@tomato/experimental-agent-team-profile'])('removes retired %s and keeps the rest of an application-owned manifest', (retired) => {
+  it.each([
+    '@tomato/experimental-schedule-bundle', '@tomato/experimental-agent-team-profile',
+    '@tomato/plugin-tomato-market', 'tomato-market',
+  ])('removes retired %s and keeps the rest of an application-owned manifest', (retired) => {
     const anchor = stageInstallation({
       '@tomato/base': { patch: '[]\n' },
       'custom-bundle': { patch: '[]\n' },

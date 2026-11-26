@@ -9,7 +9,7 @@ English | [中文](README.zh.md)
 
 ## Summary
 
-The host half of the plugin markets: it reads the open Tomato plugin catalog and its GitHub star counts, reads one listed version's published manifest and README, serves the curated marketing catalog bundled with the package, and installs that catalog's MCP servers and Skills. The Web and Desktop profiles mount it as part of their shipped bundle list, so the [General market and Marketing market tabs](../../packages/client/ui-tomato-market/README.md) appear in the Plugins page without installing anything.
+The host half of the plugin markets: it reads the open Tomato plugin catalog and its GitHub star counts, reads one listed version's published manifest and README, serves the curated marketing catalog bundled with the package, and installs that catalog's MCP servers and Skills. The shipped Web composition mounts it directly, so the [General market and Marketing market tabs](../../packages/client/ui-tomato-market/README.md) appear in the Plugins page of every Web and Desktop profile without installing anything; it is a built-in plugin, not a selectable bundle.
 
 ## Table of Contents
 
@@ -104,6 +104,6 @@ None.
 <details>
 <summary>Working context for maintainers — click to expand</summary>
 
-The bundle ships as `@tomato/plugin-tomato-market`; the bundle a release before 0.2.2 mounted in the Desktop profile, `tomato-market`, was a separately packed plugin whose browser half could not load. Desktop rewrites a profile that still names the former bundle, and the former package stays retired.
+The package ships as `@tomato/plugin-tomato-market`, a built-in plugin of the Web composition rather than a selectable bundle. The bundle names `@tomato/plugin-tomato-market` and `tomato-market` are retired: app-boot removes them from stored profile bundle lists, because the composition already mounts the host half and a bundle layer double-registered its Fetch route.
 
 </details>

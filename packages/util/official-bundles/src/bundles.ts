@@ -12,8 +12,8 @@ export const PROFILE_TEMPLATES: Record<string, ProfileTemplate> = {
     bundles: ['@tomato/base', '@tomato/acp-app'],
   },
   web: {
-    // The plugin markets: the Marketing plugins and General plugins tabs.
-    bundles: ['@tomato/base', '@tomato/web-app', '@tomato/experimental-browser-use-playwright-bundle', '@tomato/plugin-tomato-market'],
+    // The Web composition mounts the plugin markets itself; no bundle layer selects them.
+    bundles: ['@tomato/base', '@tomato/web-app', '@tomato/experimental-browser-use-playwright-bundle'],
   },
   headless: {
     bundles: ['@tomato/base', '@tomato/headless'],
@@ -42,6 +42,10 @@ export const RETIRED_BUNDLES: ReadonlySet<string> = new Set([
   // Replaced by the upstream agent-team capability; the fork profile that mounted
   // this bundle is migrated to the shipped compositions instead.
   '@tomato/experimental-agent-team-profile',
+  // The Web composition mounts the plugin markets itself; the selectable bundle
+  // layer, and its pre-0.2.2 name, only double-mounted the host half.
+  '@tomato/plugin-tomato-market',
+  'tomato-market',
 ])
 
 /** The bundle list a `tomato plugin` init uses for a name with no shipped template. */

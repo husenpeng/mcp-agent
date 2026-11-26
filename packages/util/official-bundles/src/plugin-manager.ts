@@ -18,8 +18,8 @@ export const PROTECTED_PLUGINS: ReadonlySet<string> = new Set([
 ])
 
 /**
- * Built-in profile bundles, persistent terminals, and the standalone worktree tool, which have no plugin manager page.
- * Their Host availability and activation stay intact.
+ * Built-in profile bundles and plugins, persistent terminals, and the standalone worktree tool, which have no plugin
+ * manager page. Their Host availability and activation stay intact.
  */
 export const HIDDEN_BUNDLES: ReadonlySet<string> = new Set([
   '@tomato/base',
@@ -30,6 +30,7 @@ export const HIDDEN_BUNDLES: ReadonlySet<string> = new Set([
   '@tomato/sdk-minimal',
   '@tomato/experimental-terminal-bundle',
   '@tomato/experimental-tool-worktree',
+  '@tomato/plugin-tomato-market',
 ])
 
 /**
