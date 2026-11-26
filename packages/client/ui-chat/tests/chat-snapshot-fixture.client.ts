@@ -451,6 +451,8 @@ export function chatSnapshotFixture(input: {
       answerAnchorSeq: answer?.finalNode.seq ?? null,
       answerStep: answer?.step ?? null,
       inlineReasoning: answer !== undefined && inlineReasoning,
+      hasProcessActivity: assistants.length > 1 || assistants.some(assistant =>
+        assistant.blocks.some(block => block.kind === 'reasoning' && block.text.trim() !== '')),
       messageCount: answer === undefined
         ? assistants.filter(candidate => hasAssistantReplyContent(candidate.blocks)).length
         : assistants.filter(candidate => candidate.step < answer.step

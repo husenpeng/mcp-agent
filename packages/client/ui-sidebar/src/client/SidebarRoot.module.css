@@ -416,7 +416,10 @@
 }
 
 /* New Session: 38px bar, 12px radius (figma 133:7634 geometry, squared-off
-   corners); collapsed it renders as the rail's plain icon control. */
+   corners). The expanded bar carries the brand CTA gradient with on-color
+   ink — the composer send action's treatment — in both themes and on every
+   platform, so no glass or elevated wash replaces it; hover keeps the fill
+   unchanged. Collapsed it renders as the rail's plain icon control. */
 .newSession {
   container-type: inline-size;
   position: relative;
@@ -429,34 +432,16 @@
   padding: 8px 12px;
   margin: 0 calc(var(--tomato-sidebar-paint-inset) + 1px);
   box-sizing: border-box;
-  border: 0.5px solid var(--dsw-alias-border-l3);
+  border: none;
   border-radius: var(--dsw-radius-md);
-  background: var(--dsw-alias-button-elevated-fill);
-  color: var(--dsw-alias-label-primary);
+  background-color: var(--dsw-alias-button-primary-fill);
+  background-image: var(--dsw-brand-gradient-cta);
+  color: var(--dsw-alias-label-on-color);
   font-size: 14px;
   font-weight: 500;
   line-height: 22px;
   cursor: pointer;
   overflow: hidden;
-}
-
-@media (hover: hover) {
-  .newSession:hover {
-    background: var(--dsw-alias-button-floating-hover);
-  }
-}
-
-/* macOS: the themed elevated fill reads as a foreign slab on the vibrancy
-   sidebar; a white wash sits in the glass like native macOS sidebar
-   controls; the glass tokens lower its alpha in dark mode. */
-:global([data-platform='darwin']) :where(.root:not([role='dialog'])) .newSession {
-  background: var(--dsw-specific-sidebar-glass-fill);
-}
-
-@media (hover: hover) {
-  :global([data-platform='darwin']) :where(.root:not([role='dialog'])) .newSession:hover {
-    background: var(--dsw-specific-sidebar-glass-hover);
-  }
 }
 
 .collapsed .newSession {
@@ -468,6 +453,7 @@
   gap: 0;
   border-color: transparent;
   background: transparent;
+  color: var(--dsw-alias-label-primary);
 }
 
 @media (hover: hover) {
@@ -518,6 +504,12 @@
   flex: none;
   pointer-events: none;
   font-weight: 400;
+}
+
+/* The shortcut keycaps share the bar's on-color ink: the brand gradient is
+   too saturated for the tertiary label step (same rule as selected rows). */
+.newSessionShortcut > * {
+  color: inherit;
 }
 
 .newSession:focus-visible .newSessionShortcut {

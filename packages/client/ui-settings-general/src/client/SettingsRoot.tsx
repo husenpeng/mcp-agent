@@ -18,8 +18,9 @@ import { createPortal } from 'react-dom'
 import clsx from 'clsx'
 import {
   ConnectionIndicator, Tooltip, useModalLayer,
-  IconAgentPresetOutlineMedium, IconArchiveOutlineMedium, IconCloseOutlineRegular, IconDataOutlineMedium,
-  IconPersonalizationOutlineMedium, IconSettingsOutlineMedium, IconUserOutlineMedium,
+  IconAgentPresetOutlineMedium, IconArchiveOutlineMedium, IconCloseOutlineRegular, IconCodeOutlineMedium,
+  IconDataOutlineMedium, IconLinkOutlineMedium, IconPersonalizationOutlineMedium, IconSettingsOutlineMedium,
+  IconShieldOutlineMedium, IconSlidersTwoOutlineMedium, IconUserOutlineMedium,
 } from '@tomato/client-ui-primitives'
 import type { ConnectionIndicatorState } from '@tomato/client-ui-primitives'
 import type { SettingsRootComponentProps, SettingsSectionRow } from './shell-contract.ts'
@@ -31,9 +32,14 @@ const RECOVERY_CONFIRMATION_MS = 2_000
 /** Minimum visible time for the connecting pill; shorter attempts read as flicker. */
 const CONNECTING_MIN_VISIBLE_MS = 800
 
-/** Nav glyph by section id; unknown ids fall back to the settings gear. */
+/** Nav glyph by section id: one distinct glyph per known row, so no two
+ * built-in sections share an icon; unknown ids fall back to the settings gear. */
 function navIcon(id: string) {
   if (id === 'account') return <IconUserOutlineMedium size={16} />
+  if (id === 'account-access') return <IconShieldOutlineMedium size={16} />
+  if (id === 'general') return <IconSlidersTwoOutlineMedium size={16} />
+  if (id === 'developer') return <IconCodeOutlineMedium size={16} />
+  if (id === 'remote') return <IconLinkOutlineMedium size={16} />
   if (id === 'models') return <IconDataOutlineMedium size={16} />
   if (id === 'agent-presets') return <IconAgentPresetOutlineMedium size={16} />
   if (id === 'plugins') return <IconPersonalizationOutlineMedium size={16} />

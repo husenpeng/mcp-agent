@@ -97,10 +97,14 @@
   --tomato-chat-flow-gap: 12px;
 }
 
-/* Settled-flow identity boundary. It is neutral until it becomes the natural
-   measurement/mount unit for a virtualizer without changing the column gap. */
+/* Settled-flow identity boundary. Each row is also the browser's rendering
+   window: newly prepended history above the viewport keeps its layout size but
+   skips painting and descendant layout until the reader approaches it. `auto`
+   remembers the last real size, so returning to a rendered row does not jump. */
 .flowItem {
   min-width: 0;
+  content-visibility: auto;
+  contain-intrinsic-block-size: auto 48px;
 }
 
 /* Bottom room: sized by the viewport owner while rows above the reader close,
@@ -289,30 +293,33 @@
   overflow: hidden;
 }
 
-.runningWhaleAnimated {
-  display: none;
-  position: absolute;
-  inset: 0;
+.runningMarkStill {
+  display: block;
+  width: 100%;
+  height: 100%;
+  transform-origin: center;
 }
 
-.runningWhaleStill {
-  display: initial;
+@media (prefers-reduced-motion: no-preference) {
+  .runningMarkStill {
+    animation: running-mark-pulse 1.2s ease-in-out infinite;
+  }
 }
 
-@supports (mask-mode: alpha) and (mask-image: url('')) {
-  @media (prefers-reduced-motion: no-preference) and (forced-colors: none) {
-    .runningWhaleAnimated {
-      display: block;
-      background: currentColor;
-      mask: url('../assets/running-whale@2x.png') center / 100% 100% no-repeat;
-      mask-mode: alpha;
-      /* Keep animated-mask repaints on an icon-sized composited layer. */
-      will-change: transform;
-    }
+@keyframes running-mark-pulse {
+  0%,
+  100% {
+    transform: scale(1);
+  }
 
-    .runningWhaleStill {
-      display: none;
-    }
+  50% {
+    transform: scale(0.84);
+  }
+}
+
+@media (forced-colors: active) {
+  .runningMarkStill {
+    animation: none;
   }
 }
 

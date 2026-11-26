@@ -4,7 +4,7 @@ import type {
   ISessions, SessionReference,
 } from '@tomato/api-session-controller/client'
 import type { ResourceProvider } from '@tomato/client-resources/client'
-import type { ConversationViewsProps } from '@tomato/client-ui-conversation/client'
+import type {} from '@tomato/client-ui-conversation/client'
 import type { SidebarRightTabDefinition } from '@tomato/client-ui-sidebar-right/client'
 import type {
   PropsRenderFactories, PropsRenderSlots, PropsRuntime, TranslateNS,
@@ -117,31 +117,14 @@ function subagentChatResourceProvider(sessions: ISessions): ResourceProvider<'su
   }
 }
 
-/** Fixed Chat selection used by an embedded Conversation occurrence. */
-export function FixedChatConversationView(props: ConversationViewsProps) {
-  return <>{props.renderSlot('conversation.session', { view: 'chat' })}</>
-}
-
 /** Props supplied to the child-Session Conversation host. */
 export type ConversationSlotPanelProps = PropsRuntime<'sidebar.chat.conversation'> & PropsRenderFactories
 
 /** Render the shared Conversation content for one explicitly provided child Session. */
 export function ConversationSlotPanel({
-  sessionId, useSession, useConversation, useSessions, renderFactorySlot,
+  renderFactorySlot,
 }: ConversationSlotPanelProps) {
-  const session = useSession(value => value)
-  const conversation = useConversation(value => value)
-  const active = conversation.activeTargets.size > 0
-    || (!session.blank && !session.awaitingFirstTurn)
-    || session.running
-  const shellPhase = active ? 'active' : session.promptAttempted ? 'engaging' : 'blank'
-  const summaryBlank = useSessions(state => state.byId[sessionId]?.blank)
-  const settling = (shellPhase === 'blank' && session.openState === 'loading' && summaryBlank !== true)
-  const hero = shellPhase === 'blank' && (session.openState === 'open' || summaryBlank === true)
-  const phase = settling ? 'settling' : hero ? 'hero' : 'active'
-  return renderFactorySlot('conversation.content', { variant: 'embedded', phase, hero }, {
-    slots: { views: FixedChatConversationView },
-  })
+  return renderFactorySlot('conversation.embedded', {})
 }
 
 /** Props supplied to the parent-Session Sidebar tab body. */

@@ -26,10 +26,12 @@ Mount it in the browser roster after `ui-settings` and `locale`. It registers tw
 
 | Slot | Surface |
 |---|---|
-| `settings.launcher` | Sidebar account entry and menu |
+| `settings.launcher` | Sidebar account entry, its menu, and the direct Settings / Sign out actions |
 | `settings.section` | Account page inside Settings |
 
 The client service keeps `loading`, `signed-in`, `signed-out`, and `unavailable` states. It reads the gateway on mount, on window focus, and after the login popup posts `tomato-auth-result`; it never polls. Sign-out calls `POST /api/auth/logout` on Web or the Desktop bridge, then refreshes the projection. A remote revoke that auth_service does not confirm becomes a dismissible notice.
+
+In the wide sidebar the launcher row places two direct icon actions to the right of the account identity: a Settings gear that opens the settings panel, and, while signed in, a Sign out glyph that signs out immediately. Both are 28px square buttons with padding on both sides of the row, carry localized accessible names instead of tooltips, and the Settings action exposes the shell-supplied key combination through aria-keyshortcuts. The identity and actions share one row-level hover background. The collapsed rail keeps only the account entry. A signed-in identity is display-only and opens no menu or tooltip; signed-out and unavailable entries retain their menus for Sign in and Retry respectively.
 
 The page presents the account as one settings card: a 48px circular avatar, the name with its email line, and the state action share a row, and the action drops to its own line when the pane is too narrow. A signed-in session adds a green dot and the Signed in caption beside the name; the checking, signed-out, and unavailable states name the state in place of an identity, and the unavailable state adds the gateway hint beneath the identity.
 

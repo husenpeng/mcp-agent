@@ -55,6 +55,23 @@ describe('SidebarRoot.module.css', () => {
     expect(declarations('.collapsed .panelEntryActive .panelRow')?.get('color')).toBe('var(--dsw-alias-label-on-color)')
   })
 
+  it('paints the expanded New Session bar with the brand CTA gradient and on-color ink', () => {
+    const bar = declarations('.newSession')
+    expect(bar?.get('border')).toBe('none')
+    expect(bar?.get('background-color')).toBe('var(--dsw-alias-button-primary-fill)')
+    expect(bar?.get('background-image')).toBe('var(--dsw-brand-gradient-cta)')
+    expect(bar?.get('color')).toBe('var(--dsw-alias-label-on-color)')
+    // Hover keeps the fill unchanged, like the composer send action.
+    expect(declarations('.newSession:hover')).toBeUndefined()
+    // No platform wash replaces the gradient on the expanded bar.
+    expect(css).not.toContain(":global([data-platform='darwin']) :where(.root:not([role='dialog'])) .newSession")
+    // The rail control returns to a plain icon wash with primary ink.
+    expect(declarations('.collapsed .newSession')?.get('background')).toBe('transparent')
+    expect(declarations('.collapsed .newSession')?.get('color')).toBe('var(--dsw-alias-label-primary)')
+    // Shortcut keycaps share the bar's on-color ink over the saturated fill.
+    expect(declarations('.newSessionShortcut > *')?.get('color')).toBe('inherit')
+  })
+
   it('keeps the flat hover and focus wash on the unselected launcher row only', () => {
     // An entry that nests a subnav is taller than its launcher, so the wash
     // stays on the row: an entry-level fill would paint the whole stacked block.

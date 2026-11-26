@@ -1,12 +1,12 @@
-import { memo } from 'react'
+import { memo, useEffect, useState } from 'react'
 import { IconChevronDownOutlineRegular } from '@tomato/client-ui-primitives'
 import type { ChatNodeViewProps } from '../contract/slots.ts'
 import { turnProcessAlwaysOpen } from '../contract/turn-process.ts'
-import { formatRunDuration } from './message-chrome.ts'
+import { formatRunDuration, LIVE_RUN_CLOCK_INTERVAL_MS } from './message-chrome.ts'
 import a11yCss from './accessibility.module.css'
 import css from './TurnProcessNodeView.module.css'
 
-/** Settled Turn duration and process disclosure above its content. */
+/** Live or settled whole-Turn duration and process disclosure above its content. */
 export const TurnProcessNodeView = memo(function TurnProcessNodeView({
   node, turnProcess, t,
 }: ChatNodeViewProps<'turn-process'>) {
@@ -15,29 +15,49 @@ export const TurnProcessNodeView = memo(function TurnProcessNodeView({
   const turn = node.location.kind === 'turn' || node.location.kind === 'step'
     ? node.location.turn
     : undefined
-  if (turn?.status !== 'closed') return null
-  const canCollapse = turnProcess.foldable && turnProcess.hasContent && !turnProcessAlwaysOpen(node)
-  const reason = turn.end?.data.reason.kind
+  const live = turn !== undefined && turn.status !== 'closed'
+  const startTime = turn?.start?.time
+  const paused = turnProcess.paused === true
+  const [now, setNow] = useState(Date.now)
+  useEffect(() => {
+    if (!live || startTime === undefined || paused) return
+    setNow(Date.now())
+    const timer = setInterval(() => { setNow(Date.now()) }, LIVE_RUN_CLOCK_INTERVAL_MS)
+    return () => { clearInterval(timer) }
+  }, [live, startTime, paused])
+  // A direct answer has no process summary. Loaded history also renders this
+  // same static branch, so reopening a Session never starts a live clock.
+  const reason = turn?.end?.data.reason.kind
   const stopped = reason === 'aborted' || reason === 'interrupted'
-  const elapsedMs = turn.start === undefined || turn.end === undefined ? undefined
-    : Math.max(1000, turn.end.time - turn.start.time)
+  const terminalStatus = stopped || reason === 'error'
+  const liveActivity = node.data.hasProcessActivity
+    || node.data.toolCallCount > 0 || node.data.subagentCount > 0
+  if (turn === undefined || !turnProcess.hasContent && !terminalStatus || live && !liveActivity) return null
+  const canCollapse = !live && turnProcess.foldable && turnProcess.hasContent && !turnProcessAlwaysOpen(node)
+  const endTime = live ? now : turn.end?.time
+  const elapsedMs = startTime === undefined || endTime === undefined ? undefined
+    : Math.max(1000, endTime - startTime)
   const duration = elapsedMs === undefined || stopped || reason === 'error' ? undefined
     : formatRunDuration(elapsedMs, t)
-  // Other end reasons retain elapsed time; only stops and failure replace it.
-  const label = stopped ? t('message.stopped')
-    : reason === 'error' ? t('message.turnProcess.failed')
-      : duration === undefined ? t('message.turnProcess.worked')
-        : t('message.turnProcess.took')
-  const announcement = stopped ? t('message.stopped')
-    : reason === 'error' ? t('message.turnProcess.failed')
-      : t('message.turnProcess.worked')
+  const label = live ? t('message.turnProcess.processing')
+    : stopped ? t('message.stopped')
+      : reason === 'error' ? t('message.turnProcess.failed')
+        : duration === undefined ? t('message.turnProcess.worked')
+          : t('message.turnProcess.took')
+  const announcement = live ? undefined
+    : stopped ? t('message.stopped')
+      : reason === 'error' ? t('message.turnProcess.failed')
+        : t('message.turnProcess.worked')
   return (
     <>
-      <span className={a11yCss.visuallyHidden} role="status" aria-live="polite" aria-atomic="true">{announcement}</span>
+      {announcement === undefined ? null : (
+        <span className={a11yCss.visuallyHidden} role="status" aria-live="polite" aria-atomic="true">{announcement}</span>
+      )}
       <button
         type="button"
         className={css.root}
         data-open={open || undefined}
+        data-state={live ? 'running' : 'complete'}
         data-turn-process={node.data.turn}
         data-turn-process-messages={node.data.messageCount}
         data-turn-process-tool-calls={node.data.toolCallCount}

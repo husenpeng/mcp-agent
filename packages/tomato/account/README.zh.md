@@ -26,10 +26,12 @@ kind: "package-reference"
 
 | 槽位 | 界面 |
 |---|---|
-| `settings.launcher` | 侧栏账户入口与菜单 |
+| `settings.launcher` | 侧栏账户入口、其菜单与直达的设置 / 退出操作 |
 | `settings.section` | 设置内的账户页 |
 
 Client service 维护 `loading`、`signed-in`、`signed-out`、`unavailable` 四态。挂载、窗口获得焦点、登录弹窗发出 `tomato-auth-result` 后各读一次网关；不做轮询。登出在 Web 调 `POST /api/auth/logout`，在 Desktop 走 preload 桥，然后刷新投影；auth_service 未确认远端吊销时显示可关闭提示。
+
+宽侧栏中，入口行在账户信息右侧放置两个直达 icon 操作：打开设置面板的设置齿轮，以及已登录时立即退出的退出图标。两者均为 28px 方形按钮，整行左右保留内边距，以本地化无障碍名称代替 tooltip；设置操作通过 aria-keyshortcuts 暴露外壳传入的组合键。账户信息与操作共用整行 hover 背景。收起的窄栏只保留账户入口。已登录账户信息仅用于展示，点击不打开菜单或 tooltip；未登录与服务不可用入口分别保留「登录」和「重试」菜单。
 
 该页把账户呈现为一张设置卡片：48px 圆形头像、姓名与其邮箱行、状态操作同处一行，面板过窄时操作换到下一行。已登录会话在姓名旁加上绿点与「已登录」；检查中、未登录、不可用三种状态直接以状态名代替身份，不可用时另加网关提示。侧栏入口以 24px 显示同一头像。
 

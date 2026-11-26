@@ -106,6 +106,8 @@ describe('target-neutral Conversation apply wiring', () => {
       .toEqual({ kind: 'single', scope: 'session-maybe' })
     expect(b.runtime.factoryOf('conversation.content').slots)
       .toMatchObject({ views: { scope: 'session' } })
+    expect(b.runtime.factoryOf('conversation.embedded')).toBeDefined()
+    expect(b.runtime.factoryOf('conversation.embedded').slots).toBeUndefined()
     expect(b.runtime.slots.entries('conversation.session')).toHaveLength(1)
     expect(b.runtime.slots.entries('conversation.session.header')).toHaveLength(1)
     expect(b.runtime.slots.spec('conversation.header')).toEqual({ kind: 'single', scope: 'session-maybe' })

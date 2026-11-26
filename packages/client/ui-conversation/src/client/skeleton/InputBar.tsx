@@ -14,7 +14,7 @@
  */
 
 import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
-import type { ChangeEvent, KeyboardEvent, MouseEvent } from 'react'
+import type { ChangeEvent, KeyboardEvent, MouseEvent, PointerEvent } from 'react'
 import clsx from 'clsx'
 import {
   focusWithoutRing, IconPlusOutlineMedium, IconTriangleRightFillRegular, IconWarningOutlineRegular, isMobileDevice, Toast, Tooltip,
@@ -41,6 +41,47 @@ import { ContextMeter } from './ContextMeter.tsx'
 import { observeControlRow } from './control-row-layout.ts'
 import css from './InputBar.module.css'
 
+/**
+ * How close one pointer position sits to the card's edge, 0 at the centre and
+ * 1 on the boundary. The hero composer's glow only reaches full strength as
+ * the pointer approaches the stroke, so the panel stays quiet while the
+ * pointer works inside the text area.
+ * @param rect - the card's box in viewport coordinates.
+ * @param x - pointer x, relative to the box's left edge.
+ * @param y - pointer y, relative to the box's top edge.
+ * @returns proximity in 0..1.
+ */
+export function edgeProximityOf(rect: { width: number; height: number }, x: number, y: number): number {
+  const cx = rect.width / 2
+  const cy = rect.height / 2
+  const dx = x - cx
+  const dy = y - cy
+  let kx = Infinity
+  let ky = Infinity
+  if (dx !== 0) kx = cx / Math.abs(dx)
+  if (dy !== 0) ky = cy / Math.abs(dy)
+  return Math.min(Math.max(1 / Math.min(kx, ky), 0), 1)
+}
+
+/**
+ * The glow cone's direction: the pointer's bearing from the card's centre,
+ * rotated so 0deg points up, matching the conic gradient `from` origin.
+ * @param rect - the card's box in viewport coordinates.
+ * @param x - pointer x, relative to the box's left edge.
+ * @param y - pointer y, relative to the box's top edge.
+ * @returns degrees in 0..360.
+ */
+export function cursorAngleOf(rect: { width: number; height: number }, x: number, y: number): number {
+  const dx = x - rect.width / 2
+  const dy = y - rect.height / 2
+  if (dx === 0 && dy === 0) return 0
+  const degrees = Math.atan2(dy, dx) * (180 / Math.PI) + 90
+  return degrees < 0 ? degrees + 360 : degrees
+}
+
+/** How long one opening sweep of the hero composer's glow runs. */
+export const GLOW_INTRO_MS = 2200
+
 export type InputBarProps = ComposerBarProps
 
 export const InputBar = memo(function InputBar({
@@ -53,6 +94,7 @@ export const InputBar = memo(function InputBar({
   workspacePickerOpen = false, onRequestWorkspace,
   placeholder, accessory,
 }: InputBarProps) {
+  const hero = variant === 'hero'
   const input = useInput(s => s)
   const notice = useNotices(s => s)
   const busyEnter = useBusyEnter(s => s)
@@ -150,6 +192,52 @@ export const InputBar = memo(function InputBar({
   }, [])
   const cardRef = useRef<HTMLDivElement | null>(null)
   const scrollRef = useRef<HTMLDivElement | null>(null)
+
+  // The hero composer carries the client-monorepo BorderGlow hover: the stroke
+  // cone and its halo follow the pointer and fade in as it nears the edge.
+  // Writes ride one rAF per frame, because a pointermove can outpace paint.
+  const glowFrame = useRef<number | undefined>(undefined)
+  const glowPointer = useRef<{ x: number; y: number } | undefined>(undefined)
+  // One opening turn per new-conversation composer; the first pointer move
+  // ends it early so the pointer owns the cone from then on.
+  const [glowIntro, setGlowIntro] = useState(false)
+  const applyGlow = useCallback((): void => {
+    const card = cardRef.current
+    const pointer = glowPointer.current
+    if (card === null || pointer === undefined) return
+    card.style.setProperty('--tomato-composer-hover-angle', `${cursorAngleOf(card.getBoundingClientRect(), pointer.x, pointer.y).toFixed(3)}deg`)
+    card.style.setProperty('--tomato-composer-edge-proximity', `${(edgeProximityOf(card.getBoundingClientRect(), pointer.x, pointer.y) * 100).toFixed(3)}`)
+  }, [])
+  const onGlowPointerMove = useCallback((event: PointerEvent<HTMLDivElement>): void => {
+    const card = cardRef.current
+    if (card === null) return
+    setGlowIntro(false)
+    const rect = card.getBoundingClientRect()
+    glowPointer.current = { x: event.clientX - rect.left, y: event.clientY - rect.top }
+    if (glowFrame.current !== undefined) return
+    glowFrame.current = requestAnimationFrame(() => {
+      glowFrame.current = undefined
+      applyGlow()
+    })
+  }, [applyGlow])
+  const onGlowPointerLeave = useCallback((): void => {
+    const card = cardRef.current
+    glowPointer.current = undefined
+    if (glowFrame.current !== undefined) {
+      cancelAnimationFrame(glowFrame.current)
+      glowFrame.current = undefined
+    }
+    card?.style.setProperty('--tomato-composer-edge-proximity', '0')
+  }, [])
+  useEffect(() => () => {
+    if (glowFrame.current !== undefined) cancelAnimationFrame(glowFrame.current)
+  }, [])
+  useEffect(() => {
+    if (!hero) return
+    setGlowIntro(true)
+    const timer = setTimeout(() => setGlowIntro(false), GLOW_INTRO_MS)
+    return () => clearTimeout(timer)
+  }, [hero, sessionId])
 
   const continuable = subagent?.address.mode === 'continuable'
   const disabled = removed || inert || !live || blocked !== undefined
@@ -458,12 +546,15 @@ export const InputBar = memo(function InputBar({
       <div
         ref={cardRef}
         tabIndex={-1}
-        className={clsx(css.card, workspaceTrigger && css.cardWorkspaceTrigger)}
+        className={clsx(css.card, workspaceTrigger && css.cardWorkspaceTrigger, glowIntro && css.glowIntro)}
         data-composer-card
         onClick={workspaceTrigger ? onRequestWorkspace : undefined}
         onPointerDown={workspaceTrigger ? (e) => { e.stopPropagation() } : undefined}
         onMouseDown={onCardMouseDown}
+        onPointerMove={hero ? onGlowPointerMove : undefined}
+        onPointerLeave={hero ? onGlowPointerLeave : undefined}
       >
+        {hero ? <span className={css.edgeGlow} aria-hidden="true" /> : null}
         {sessionId !== undefined && (
           <div className={css.overlayAnchor} data-composer-overlay>{renderSlot('conversation.input.overlay', {})}</div>
         )}

@@ -288,6 +288,8 @@ export interface TurnProcessOwnerProps {
   readonly spec: TurnProcessSpec
   readonly foldable: boolean
   readonly open: boolean
+  /** Freeze a live process clock while the Host connection is recovering. */
+  readonly paused?: boolean
   setOpen(open: boolean): void
 }
 

@@ -9,6 +9,8 @@ export interface TurnProcessSpec {
   readonly answerAnchorSeq: number | null
   readonly answerStep: number | null
   readonly inlineReasoning: boolean
+  /** Reasoning, Tool, or multi-stage reply activity that warrants a live process summary. */
+  readonly hasProcessActivity: boolean
   /** Reply-bearing durable Assistant messages before the final answer. */
   readonly messageCount: number
   /** Durable non-subagent Tool calls recorded by this Turn. */
@@ -30,6 +32,7 @@ export function sameTurnProcessSpec(left: TurnProcessSpec, right: TurnProcessSpe
     && left.answerAnchorSeq === right.answerAnchorSeq
     && left.answerStep === right.answerStep
     && left.inlineReasoning === right.inlineReasoning
+    && left.hasProcessActivity === right.hasProcessActivity
     && left.messageCount === right.messageCount
     && left.toolCallCount === right.toolCallCount
     && left.subagentCount === right.subagentCount

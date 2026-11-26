@@ -10,6 +10,12 @@ import { en } from '../src/client/locales.ts'
 import { OVERLAY_STORAGE_KEY } from '../src/client/overlay-layout.ts'
 import type { SystemSampleFrame } from '@tomato/api-system-monitor-controller/types'
 
+// A drag commits its position once per animation frame. jsdom runs its own
+// frames on a timer, so a test reads the form after flushing the next one.
+const flushFrame = (): Promise<void> => new Promise<void>((resolve) => {
+  setTimeout(resolve, 20)
+})
+
 const GIB = 1024 ** 3
 const MIB = 1024 ** 2
 
@@ -215,7 +221,7 @@ describe('SystemMonitorDock', () => {
     expect(watch).toHaveBeenCalledTimes(2)
   })
 
-  it('drags the card by its title bar and keeps the offset', () => {
+  it('drags the card by its title bar and keeps the offset', async () => {
     storeLayout(100, 100)
     mount()
     const header = document.querySelector('[data-drag-handle]') as HTMLElement
@@ -224,23 +230,43 @@ describe('SystemMonitorDock', () => {
     fireEvent.pointerDown(header, { button: 0, pointerId: 1, clientX: 150, clientY: 120 })
     expect(capture).toHaveBeenCalledWith(1)
     fireEvent.pointerMove(header, { pointerId: 1, clientX: 250, clientY: 200 })
+    await flushFrame()
     expect(cardOffsets()).toEqual({ left: '200px', top: '180px' })
     fireEvent.pointerUp(header, { pointerId: 1 })
     expect(JSON.parse(localStorage.getItem(OVERLAY_STORAGE_KEY) ?? '{}')).toMatchObject({ x: 200, y: 180 })
   })
 
-  it('drags the card by its surface, but leaves the readings to their own rows', () => {
+  it('moves the form without its resting transition only while the drag lasts', () => {
+    storeLayout(100, 100)
+    mount()
+    const header = document.querySelector('[data-drag-handle]') as HTMLElement
+    header.setPointerCapture = vi.fn()
+    // The dragged card is the monitor surface the handlers were spread on.
+    const form = document.querySelector('[data-system-monitor-card]') as HTMLElement
+    fireEvent.pointerDown(header, { button: 0, pointerId: 1, clientX: 150, clientY: 120 })
+    // Below the threshold the press is still a click, so nothing is marked.
+    fireEvent.pointerMove(header, { pointerId: 1, clientX: 151, clientY: 120 })
+    expect(form.hasAttribute('data-dragging')).toBe(false)
+    fireEvent.pointerMove(header, { pointerId: 1, clientX: 200, clientY: 160 })
+    expect(form.hasAttribute('data-dragging')).toBe(true)
+    fireEvent.pointerUp(header, { pointerId: 1 })
+    expect(form.hasAttribute('data-dragging')).toBe(false)
+  })
+
+  it('drags the card by its surface, but leaves the readings to their own rows', async () => {
     storeLayout(100, 100)
     mount()
     const card = screen.getByLabelText('System monitor')
     fireEvent.pointerDown(card, { button: 0, pointerId: 9, clientX: 150, clientY: 220 })
     fireEvent.pointerMove(card, { pointerId: 9, clientX: 260, clientY: 230 })
+    await flushFrame()
     expect(cardOffsets()).toEqual({ left: '210px', top: '110px' })
     fireEvent.pointerUp(card, { pointerId: 9 })
     const row = screen.getByText('WindowServer')
     expect(row.closest('li')).toBeTruthy()
     fireEvent.pointerDown(row.closest('li')!, { button: 0, pointerId: 10, clientX: 260, clientY: 230 })
     fireEvent.pointerMove(card, { pointerId: 10, clientX: 400, clientY: 400 })
+    await flushFrame()
     expect(cardOffsets()).toEqual({ left: '210px', top: '110px' })
   })
 
@@ -450,39 +476,43 @@ describe('SystemMonitorDock', () => {
     expect(ball.style.top).toBe(`${400 - 22 - 22}px`)
   })
 
-  it('leaves a header control press to the control', () => {
+  it('leaves a header control press to the control', async () => {
     storeLayout(100, 100)
     const { watch } = mount()
     const header = document.querySelector('[data-drag-handle]') as HTMLElement
     const pause = screen.getByRole('button', { name: 'Pause sampling' })
     fireEvent.pointerDown(pause, { button: 0, pointerId: 7, clientX: 150, clientY: 120 })
     fireEvent.pointerMove(header, { pointerId: 7, clientX: 400, clientY: 400 })
+    await flushFrame()
     expect(cardOffsets()).toEqual({ left: '100px', top: '100px' })
     fireEvent.click(pause)
     expect(watch).toHaveBeenCalledTimes(1)
   })
 
-  it('ignores a secondary press and a foreign pointer', () => {
+  it('ignores a secondary press and a foreign pointer', async () => {
     storeLayout(100, 100)
     mount()
     const header = document.querySelector('[data-drag-handle]') as HTMLElement
     fireEvent.pointerDown(header, { button: 2, pointerId: 1, clientX: 150, clientY: 120 })
     fireEvent.pointerMove(header, { pointerId: 1, clientX: 250, clientY: 200 })
+    await flushFrame()
     expect(cardOffsets()).toEqual({ left: '100px', top: '100px' })
     fireEvent.pointerDown(header, { button: 0, pointerId: 2, clientX: 150, clientY: 120 })
     fireEvent.pointerMove(header, { pointerId: 3, clientX: 400, clientY: 400 })
+    await flushFrame()
     expect(cardOffsets()).toEqual({ left: '100px', top: '100px' })
     fireEvent.pointerUp(header, { pointerId: 3 })
     fireEvent.pointerUp(header)
   })
 
-  it('keeps the card inside the viewport and survives a missing capture API', () => {
+  it('keeps the card inside the viewport and survives a missing capture API', async () => {
     storeLayout(100, 100)
     mount()
     const header = document.querySelector('[data-drag-handle]') as HTMLElement
     Object.defineProperty(header, 'setPointerCapture', { configurable: true, value: undefined })
     fireEvent.pointerDown(header, { button: 0, pointerId: 4, clientX: 150, clientY: 120 })
     fireEvent.pointerMove(header, { pointerId: 4, clientX: 5000, clientY: 5000 })
+    await flushFrame()
     // The card keeps its margin, and a window shorter than the card pins it to the top margin.
     expect(cardOffsets()).toEqual({
       left: `${window.innerWidth - 348 - 16}px`,
@@ -504,7 +534,7 @@ describe('SystemMonitorDock', () => {
     expect(screen.getByRole('button', { name: 'Open the system monitor' })).toBeTruthy()
   })
 
-  it('leaves a press below the drag threshold as a click', () => {
+  it('leaves a press below the drag threshold as a click', async () => {
     window.innerWidth = 1024
     window.innerHeight = 768
     storeLayout(100, 100)
@@ -512,9 +542,11 @@ describe('SystemMonitorDock', () => {
     const card = document.querySelector('[data-system-monitor-card]') as HTMLElement
     fireEvent.pointerDown(card, { button: 0, pointerId: 13, clientX: 150, clientY: 120 })
     fireEvent.pointerMove(card, { pointerId: 13, clientX: 153, clientY: 122 })
+    await flushFrame()
     expect(cardOffsets()).toEqual({ left: '100px', top: '100px' })
     // Five pixels on either axis alone is a drag.
     fireEvent.pointerMove(card, { pointerId: 13, clientX: 155, clientY: 122 })
+    await flushFrame()
     expect(cardOffsets()).toEqual({ left: '105px', top: '102px' })
     // The monitor captured the pointer, so its element also hears the release.
     fireEvent.pointerUp(card, { pointerId: 13 })

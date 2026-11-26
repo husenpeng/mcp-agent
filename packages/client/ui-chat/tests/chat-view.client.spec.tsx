@@ -1781,7 +1781,7 @@ describe('ChatView', () => {
       expect(scroller.scrollTop).toBe(expectedScroll)
       expect(view.container.querySelector('[data-chat-node-key="fixture:tool:retained"]')).toBe(old)
       expect(old.closest('[data-chat-group-key]')).toBe(group)
-      expect(control.disabled).toBe(true)
+      expect(turnProcessControl(view.container)).toBeNull()
       expect(group.hasAttribute('hidden')).toBe(false)
       expect(header.getAttribute('aria-expanded')).toBe(String(anchor === 'node'))
       expect(view.container.querySelector('[data-chat-flow-kind="steering"]')?.closest('[data-chat-group-key]')).toBeNull()
@@ -1839,7 +1839,7 @@ describe('ChatView', () => {
       return new DOMRect(0, 40 + index * 40 - scroller.scrollTop, 500, index < 0 ? 0 : 40)
     })
     const top = first.getBoundingClientRect().top
-    if (hasSteering) expect(visibleRows().indexOf(first)).toBeLessThan(visibleRows().indexOf(control))
+    if (hasProcess && hasSteering) expect(visibleRows().indexOf(first)).toBeLessThan(visibleRows().indexOf(control))
     expect(control.hasAttribute('data-chat-paging-anchor')).toBe(false)
     fireEvent.click(view.getByText('加载更早'))
 
@@ -1859,7 +1859,7 @@ describe('ChatView', () => {
     expect(rows.indexOf(control)).toBeLessThan(rows.indexOf(steer))
     expect(rows.indexOf(steer)).toBeLessThan(rows.indexOf(answer))
     expect(first.getBoundingClientRect().top).toBe(top)
-    expect(scroller.scrollTop).toBe(hasSteering ? 160 : 120)
+    expect(scroller.scrollTop).toBe(hasSteering || !hasProcess ? 120 : 80)
     expect([...column.querySelectorAll('[data-chat-group-key]')].every(group => !group.hasAttribute('hidden'))).toBe(true)
     expect(h.chatScroll.read()?.anchorKey).toBe(first.dataset.chatAnchorKey)
     expect(first.isConnected).toBe(true)
@@ -2075,7 +2075,7 @@ describe('ChatView', () => {
     expect(writeText).toHaveBeenCalledWith('interrupt now')
     expect(within(pendingBubble as HTMLElement).queryByRole('button', { name: '在新对话中分支' })).toBeNull()
     expect(turnProcessControl(view.container)).toBeNull()
-    expect(runningContent(view.container)?.textContent).toMatch(/^深度求索中，用时 \d+秒 ···$/)
+    expect(runningContent(view.container)?.textContent).toBe('正在思考')
     // The status stays on the running Turn's tail; the steering waiting for the next Step follows it.
     expect(view.getByRole('status').compareDocumentPosition(view.getByText('interrupt now'))
       & Node.DOCUMENT_POSITION_FOLLOWING).not.toBe(0)
@@ -2207,6 +2207,38 @@ describe('ChatView', () => {
     // The delayed snapshot retirement changes nothing visible.
     act(() => { h.setSession({ pendingSubmissions: [] }) })
     expect(view.getAllByText('即发即显')).toHaveLength(1)
+  })
+
+  it('keeps a pending opening echo before early Assistant output from the next Turn', () => {
+    const h = makeHarness(
+      { nodes: [userInTurn(1, 'previous question', 1), assistant(2, 'previous answer', 1)] },
+      {
+        running: true,
+        pendingSubmissions: [{
+          requestId: 'next-request' as never, placement: 'transcript',
+          time: 5_000, text: 'next question', attachments: [],
+        }],
+      },
+    )
+    const view = render(<h.ChatView {...h.props} />)
+    const echo = view.getByText('next question')
+    expect(echo.compareDocumentPosition(view.getByText('previous answer')) & Node.DOCUMENT_POSITION_PRECEDING).toBeTruthy()
+
+    act(() => {
+      h.setChat({
+        nodes: [
+          userInTurn(1, 'previous question', 1),
+          assistant(2, 'previous answer', 1),
+          assistant(4, 'next answer', 2),
+        ],
+        turnTimings: new Map([[2, { startTime: 4_000 }]]),
+      })
+    })
+    expect(echo.compareDocumentPosition(view.getByText('next answer')) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+    const process = view.container.querySelector('[data-chat-flow-kind="turn-process"]')!
+    expect(process).not.toBeNull()
+    expect(process.compareDocumentPosition(view.getByText('next answer'))
+      & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
   })
 
   it.each(['compact', 'standard', 'detailed'] as const)(
@@ -2770,11 +2802,11 @@ describe('ChatView', () => {
     const members = [...view.container.querySelectorAll<HTMLElement>('[data-turn-process-member]')]
     expect(members.map(member => member.dataset.chatFlowKind)).toEqual(['tool-call', 'tool-call', 'assistant-step'])
     expect(members.every(member => member.getAttribute('hidden') === 'until-found')).toBe(true)
-    const [first, second, third] = view.container.querySelectorAll<HTMLButtonElement>('[data-turn-process]')
+    const [first, second] = view.container.querySelectorAll<HTMLButtonElement>('[data-turn-process]')
     expect(first?.getAttribute('aria-expanded')).toBe('false')
     expect(second?.getAttribute('aria-expanded')).toBe('false')
-    // Replies alone leave nothing to fold.
-    expect(third?.disabled).toBe(true)
+    // Replies alone have no process control or elapsed-time row.
+    expect(view.container.querySelectorAll('[data-turn-process]')).toHaveLength(2)
 
     fireEvent.click(first!)
     expect(visible('inspect the repository')).toBe(true)
@@ -2797,11 +2829,11 @@ describe('ChatView', () => {
     const view = render(<h.ChatView {...h.props} />)
     const stage = view.getByText('stage reply').closest<HTMLElement>('[data-chat-flow-kind]')!
     const notice = view.getByText('first notice reply').closest<HTMLElement>('[data-chat-flow-kind]')!
-    const [, second] = view.container.querySelectorAll<HTMLButtonElement>('[data-turn-process]')
     expect(stage.closest('[hidden]')).toBeNull()
-    expect(second?.disabled).toBe(true)
+    expect(view.container.querySelectorAll('[data-turn-process]')).toHaveLength(1)
 
     act(() => { h.setFoldedReplies('final') })
+    const [, second] = view.container.querySelectorAll<HTMLButtonElement>('[data-turn-process]')
     expect(view.getByText('stage reply').closest('[data-chat-flow-kind]')).toBe(stage)
     expect(stage.getAttribute('hidden')).toBe('until-found')
     expect(notice.getAttribute('hidden')).toBe('until-found')
@@ -2835,7 +2867,7 @@ describe('ChatView', () => {
       turnEnds: new Map([[1, 6]]),
     })
     const view = render(<h.ChatView {...h.props} />)
-    const toggle = view.getByRole('button', { name: '已完成，用时 4秒' })
+    const toggle = view.getByRole('button', { name: '共用时 4秒' })
     expect(toggle.getAttribute('aria-expanded')).toBe('false')
     expect(toggle.getAttribute('data-turn-process-tool-calls')).toBe('1')
     expect(toggle.getAttribute('data-turn-process-messages')).toBe('1')
@@ -2862,12 +2894,12 @@ describe('ChatView', () => {
     expect(members.map(member => member.getAttribute('hidden'))).toEqual([null, null])
 
     act(() => { h.set({ nodes: [user(1, 'question'), first] }) })
-    expect(view.getByRole('button', { name: '已完成，用时 4秒' }).getAttribute('aria-expanded')).toBe('false')
+    expect(view.getByRole('button', { name: '共用时 4秒' }).getAttribute('aria-expanded')).toBe('false')
     expect(view.getByText('earlier reply').closest('[hidden]')).toBeNull()
     act(() => { h.set({
       nodes: [user(1, 'question'), first, toolResult(3, 'a'), toolResult(4, 'b', 'subagent'), second],
     }) })
-    const renewedToggle = view.getByRole('button', { name: '已完成，用时 4秒' })
+    const renewedToggle = view.getByRole('button', { name: '共用时 4秒' })
     expect(renewedToggle.getAttribute('aria-expanded')).toBe('true')
     expect(reasoning()).toBeNull()
   })
@@ -2904,7 +2936,7 @@ describe('ChatView', () => {
     const view = render(<h.ChatView {...h.props} />)
     expect(renderedFlowKinds(view.container)).toEqual(['user', 'turn-process', 'context'])
     expect(turnProcessControl(view.container)).toBeNull()
-    expect(runningContent(view.container)?.textContent).toMatch(/^深度求索中，用时 \d+秒 ···$/)
+    expect(runningContent(view.container)?.textContent).toBe('正在思考')
     expect(view.container.querySelector('[data-chat-flow-kind="system-prompt"]')).toBeNull()
 
     act(() => {
@@ -3012,7 +3044,7 @@ describe('ChatView', () => {
       act(() => { h.set({ chat: project(true), running: false }) })
 
       expect(roots.map(root => root.closest('[hidden]'))).toEqual([null, null, null])
-      expect(turnProcessControl(view.container)?.disabled).toBe(true)
+      expect(turnProcessControl(view.container)).toBeNull()
       const visibleOrder = (): HTMLElement[] => [...view.container.querySelectorAll<HTMLElement>(
         '[data-chat-group-key], [data-chat-flow-kind="steering"], [data-chat-group-part="response"]',
       )].filter(row => row.closest('[hidden]') === null)
@@ -3050,8 +3082,8 @@ describe('ChatView', () => {
       turnTimings: new Map([[1, { startTime: 0 }]]),
     })
     const view = render(<h.ChatView {...h.props} />)
-    expect(turnProcessControl(view.container)).toBeNull()
-    expect(runningContent(view.container)?.textContent).toMatch(/^深度求索中，用时 \d+秒 ···$/)
+    expect(turnProcessControl(view.container)?.textContent).toBe('已处理 3秒')
+    expect(runningContent(view.container)).toBeNull()
     const processRow = view.getByText('inspect').closest('[data-chat-flow-kind="assistant-step"]') as HTMLElement
     expect(processRow.getAttribute('hidden')).toBeNull()
 
@@ -3065,14 +3097,14 @@ describe('ChatView', () => {
     })
     const toggle = turnProcessControl(view.container)!
     expect(runningContent(view.container)).toBeNull()
-    expect(toggle.textContent).toBe('已完成，用时 5秒')
+    expect(toggle.textContent).toBe('共用时 5秒')
     expect(toggle.disabled).toBe(false)
     expect(toggle.getAttribute('aria-expanded')).toBe('false')
     expect(processRow.getAttribute('hidden')).toBe('until-found')
     fireEvent.click(toggle)
     act(() => { vi.advanceTimersByTime(1_000) })
     expect(toggle.getAttribute('aria-expanded')).toBe('true')
-    expect(toggle.textContent).toBe('已完成，用时 5秒')
+    expect(toggle.textContent).toBe('共用时 5秒')
     expect(processRow.getAttribute('hidden')).toBeNull()
   }))
 
@@ -3177,14 +3209,14 @@ describe('ChatView', () => {
     expect(view.getByLabelText('回到底部')).toBeTruthy()
   })
 
-  it('folds when the process controller first appears off-tail', () => {
+  it('folds a live process when its Turn closes off-tail', () => {
     const process = reasoningAssistant(2, 'inspect the repository', 1, 1)
     const h = makeHarness({
       nodes: [user(1, 'question'), process],
       running: true,
     })
     const view = render(<h.ChatView {...h.props} />)
-    expect(turnProcessControl(view.container)).toBeNull()
+    expect(turnProcessControl(view.container)?.textContent).toBe('已处理 ')
     const scroller = view.container.querySelector('[data-chat-flow]')!.parentElement as HTMLDivElement
     Object.defineProperty(scroller, 'scrollHeight', { value: 1_000, writable: true })
     Object.defineProperty(scroller, 'clientHeight', { value: 300, writable: true })
@@ -3450,11 +3482,9 @@ describe('ChatView', () => {
     })
     const h = makeHarness({ chat: partial, hasMore: true })
     const view = render(<h.ChatView {...h.props} />)
-    const toggle = turnProcessControl(view.container)!
+    const processSeat = view.container.querySelector<HTMLElement>('[data-chat-node-key="fixture:turn-process:1"]')!
     const processRow = view.getByText('working').closest('[data-chat-flow-kind="assistant-step"]')!
-    expect(toggle.textContent).toBe('已完成，用时 5秒')
-    expect(toggle.disabled).toBe(true)
-    expect(toggle.getAttribute('aria-expanded')).toBeNull()
+    expect(turnProcessControl(view.container)).toBeNull()
     expect(processRow.hasAttribute('hidden')).toBe(false)
 
     const beforeKeys = partial.locations.getTurn(1)
@@ -3476,7 +3506,8 @@ describe('ChatView', () => {
       builder.publish()
       h.set({ chat: complete, hasMore: false })
     })
-    expect(turnProcessControl(view.container)).toBe(toggle)
+    const toggle = turnProcessControl(view.container)!
+    expect(toggle.closest('[data-chat-node-key]')).toBe(processSeat)
     expect(toggle.disabled).toBe(false)
     expect(toggle.getAttribute('aria-expanded')).toBe('false')
     expect(processRow.getAttribute('hidden')).toBe('until-found')
@@ -3548,7 +3579,7 @@ describe('ChatView', () => {
     })
     const view = render(<h.ChatView {...h.props} />)
     // The exact turn/end includes trailing tool activity after the final text.
-    expect(view.container.querySelector('[data-turn-tail="1"]')?.textContent).not.toContain('已完成，用时 19秒')
+    expect(view.container.querySelector('[data-turn-tail="1"]')?.textContent).not.toContain('共用时 19秒')
   })
 
   it('the assistant footer omits hour-scale run time', () => {
@@ -3564,7 +3595,7 @@ describe('ChatView', () => {
     })
     const view = render(<h.ChatView {...h.props} />)
     expect(view.container.querySelector('[data-turn-tail="1"]')?.textContent)
-      .not.toContain('已完成，用时 1小时5分3秒')
+      .not.toContain('共用时 1小时5分3秒')
   })
 
   it('the settled footer shows usage only in Detailed mode', () => {
@@ -3604,7 +3635,7 @@ describe('ChatView', () => {
     expect(view.queryByRole('dialog')).toBeNull()
     const footer = view.container.querySelector<HTMLElement>('[data-turn-tail="1"]')!
     expect(within(footer).queryByRole('button', { name: /用时/ })).toBeNull()
-    expect(turnProcessControl(view.container)?.textContent).toBe('已完成，用时 19秒')
+    expect(turnProcessControl(view.container)).toBeNull()
     act(() => { h.setPerformanceUsage('compact') })
     expect(view.queryByRole('button', { name: /用量/ })).toBeNull()
     act(() => { h.setPerformanceUsage('detailed') })
@@ -3642,7 +3673,7 @@ describe('ChatView', () => {
     const view = render(<h.ChatView {...h.props} />)
     const footer = view.container.querySelector<HTMLElement>('[data-turn-tail="1"]')!
     expect(within(footer).queryByRole('button', { name: /用时/ })).toBeNull()
-    expect(turnProcessControl(view.container)?.textContent).toBe('已完成，用时 19秒')
+    expect(turnProcessControl(view.container)).toBeNull()
     expect(view.queryByRole('button', { name: /用量/ })).toBeNull()
   })
 
@@ -3852,6 +3883,34 @@ describe('ChatView', () => {
     expect(rowRenders).toBe(afterMount)
   })
 
+  it('keeps simple text streaming free of process chrome before, during, and after the answer', withClock(4_000, () => {
+    const h = makeHarness({
+      nodes: [user(1, 'q')],
+      turnTimings: new Map([[1, { startTime: 0 }]]),
+    }, { running: true })
+    const view = render(<h.ChatView {...h.props} />)
+    expect(turnProcessControl(view.container)).toBeNull()
+    expect(runningContent(view.container)?.textContent).toBe('正在思考')
+
+    act(() => {
+      h.setChat({ partial: { turn: 1, step: 1, blocks: [{ kind: 'text', text: 'plain answer' }] } })
+    })
+    expect(view.getByText('plain answer')).toBeTruthy()
+    expect(turnProcessControl(view.container)).toBeNull()
+    expect(runningContent(view.container)).toBeNull()
+
+    view.unmount()
+    const settled = makeHarness({
+      nodes: [user(1, 'q'), assistant(2, 'plain answer', 1, 1)],
+      turnEnds: new Map([[1, 3]]),
+      turnTimings: new Map([[1, { startTime: 0, endTime: 4_000 }]]),
+    })
+    const settledView = render(<settled.ChatView {...settled.props} />)
+    expect(settledView.getByText('plain answer')).toBeTruthy()
+    expect(turnProcessControl(settledView.container)).toBeNull()
+    expect(runningContent(settledView.container)).toBeNull()
+  }))
+
   it('hands running calls to a live Tool group', withClock(2_000, () => {
     const h = makeHarness({
       runningCalls: [runningCall('r1')],
@@ -3860,9 +3919,9 @@ describe('ChatView', () => {
     const view = render(<h.ChatView {...h.props} />)
     expect(view.getByTestId('tool-seat-r1')).toBeTruthy()
     expect(h.toolOwners[0]?.block).toMatchObject({ callId: 'r1', argsRaw: '{"command":"cmd-r1"}' })
-    expect(view.getByRole('status').textContent).toBe('深度求索中')
-    expect(turnProcessControl(view.container)).toBeNull()
-    expect(runningContent(view.container)?.textContent).toMatch(/^深度求索中，用时 \d+秒 ···$/)
+    expect(view.queryByRole('status')).toBeNull()
+    expect(turnProcessControl(view.container)?.textContent).toBe('已处理 2秒')
+    expect(runningContent(view.container)).toBeNull()
   }))
 
   it('keeps the Tool renderer mounted when a running call settles into log order', () => {
@@ -3912,87 +3971,86 @@ describe('ChatView', () => {
     expect(unmounted).not.toHaveBeenCalled()
   })
 
-  it('the running clock uses turn/start, ignores steering, and stays out of the live region', withClock(126_000, () => {
+  it('the process clock uses turn/start, stays out of the live region, and yields to interleaved steering', withClock(126_000, () => {
     const startTime = 1_000
     const trigger = { ...userInTurn(1, 'go', 1), time: 120_000 }
     const h = makeHarness(
-      { nodes: [trigger], turnTimings: new Map([[1, { startTime }]]) },
+      { nodes: [trigger, reasoningAssistant(2, 'working', 1, 1)], turnTimings: new Map([[1, { startTime }]]) },
       { running: true },
     )
     const view = render(<h.ChatView {...h.props} />)
     const status = view.getByRole('status')
     const content = runningContent(view.container)!
-    expect(content.textContent).toMatch(/^深度求索中，用时 \d+分\d+秒 ···$/)
-    expect(turnProcessControl(view.container)).toBeNull()
-    expect(status.textContent).toBe('深度求索中')
+    const control = turnProcessControl(view.container)!
+    expect(content.textContent).toBe('正在思考')
+    expect(control.textContent).toBe('已处理 2分5秒')
+    expect(status.textContent).toBe('正在思考')
     expect(status.getAttribute('aria-live')).toBe('polite')
     expect(status.getAttribute('aria-atomic')).toBe('true')
-    expect(content.closest('[aria-live]')).toBeNull()
-    expect(view.container.querySelector('[data-chat-flow-kind="assistant-step"]')).toBeNull()
+    expect(control.closest('[aria-live]')).toBeNull()
     act(() => {
       h.setSession({ testInbox: { 'next-turn': [], 'next-step': [{
         id: 'steering-occurrence' as never,
         content: [{ type: 'text', text: 'also' }],
-
         role: 'user', source: { kind: 'user' },
       }] } })
     })
-    expect(content.textContent).toMatch(/^深度求索中，用时 \d+分\d+秒 ···$/)
-    const beforeTick = content.textContent
+    expect(content.textContent).toBe('正在思考')
+    const beforeTick = control.textContent
     act(() => { vi.advanceTimersByTime(2_000) })
-    expect(content.textContent).toMatch(/^深度求索中，用时 \d+分\d+秒 ···$/)
-    expect(content.textContent).not.toBe(beforeTick)
+    expect(control.textContent).toBe('已处理 2分7秒')
+    expect(control.textContent).not.toBe(beforeTick)
+    expect(content.textContent).toBe('正在思考')
     expect(view.getByRole('status')).toBe(status)
-    expect(status.textContent).toBe('深度求索中')
     act(() => {
       h.setSession({ testInbox: { 'next-turn': [], 'next-step': [] } })
-      h.setChat({ nodes: [trigger, { ...steering(2, 'also', 1), time: 128_000 }] })
+      h.setChat({ nodes: [trigger, reasoningAssistant(2, 'working', 1, 1), { ...steering(3, 'also', 1), time: 128_000 }] })
     })
+    expect(turnProcessControl(view.container)).toBeNull()
     expect(runningContent(view.container)).toBe(content)
-    expect(content.textContent).toMatch(/^深度求索中，用时 \d+分\d+秒 ···$/)
     expect(view.getByText('also').closest('[data-pending-steering]')).toBeNull()
-    act(() => { vi.advanceTimersByTime(1_000) })
-    expect(content.textContent).toMatch(/^深度求索中，用时 \d+分\d+秒 ···$/)
-    expect(status.textContent).toBe('深度求索中')
+    expect(content.textContent).toBe('正在思考')
+    expect(status.textContent).toBe('正在思考')
     view.unmount()
     expect(vi.getTimerCount()).toBe(0)
   }))
 
-  it('the running clock freezes while the connection is recovering', withClock(10_000, () => {
+  it('the process clock freezes while the connection is recovering', withClock(10_000, () => {
     const h = makeHarness(
-      { nodes: [{ ...userInTurn(1, 'go', 1), time: 2_000 }], turnTimings: new Map([[1, { startTime: 1_000 }]]) },
+      {
+        nodes: [{ ...userInTurn(1, 'go', 1), time: 2_000 }, reasoningAssistant(2, 'working', 1, 1)],
+        turnTimings: new Map([[1, { startTime: 1_000 }]]),
+      },
       { running: true },
     )
     const view = render(<h.ChatView {...h.props} />)
-    const content = runningContent(view.container)!
-    expect(content.textContent).toBe('深度求索中，用时 9秒 ···')
+    const content = turnProcessControl(view.container)!
+    expect(content.textContent).toBe('已处理 9秒')
     act(() => { h.setConnection('connecting') })
     act(() => { vi.advanceTimersByTime(5_000) })
-    expect(content.textContent).toBe('深度求索中，用时 9秒 ···')
+    expect(content.textContent).toBe('已处理 9秒')
     act(() => { h.setConnection('disconnected') })
     act(() => { vi.advanceTimersByTime(5_000) })
-    expect(content.textContent).toBe('深度求索中，用时 9秒 ···')
+    expect(content.textContent).toBe('已处理 9秒')
     act(() => { h.setConnection('connected') })
-    expect(content.textContent).toBe('深度求索中，用时 19秒 ···')
+    expect(content.textContent).toBe('已处理 19秒')
   }))
 
-  it('the running clock reads hours once the turn passes an hour', withClock(3_600_000, () => {
+  it('the process clock reads hours once the turn passes an hour', withClock(3_600_000, () => {
     const startTime = 1_000
     const trigger = { ...userInTurn(1, 'go', 1), time: startTime + 1 }
     const h = makeHarness(
-      { nodes: [trigger], turnTimings: new Map([[1, { startTime }]]) },
+      { nodes: [trigger, reasoningAssistant(2, 'working', 1, 1)], turnTimings: new Map([[1, { startTime }]]) },
       { running: true },
     )
     const view = render(<h.ChatView {...h.props} />)
-    const content = runningContent(view.container)!
-    expect(content.textContent).toMatch(/^深度求索中，用时 \d+分\d+秒 ···$/)
+    const content = turnProcessControl(view.container)!
+    expect(content.textContent).toBe('已处理 59分59秒')
     act(() => { vi.advanceTimersByTime(1_000) })
-    expect(content.textContent).toMatch(/^深度求索中，用时 \d+小时\d+分\d+秒 ···$/)
-    const hourlyText = content.textContent
+    expect(content.textContent).toBe('已处理 1小时0分0秒')
     act(() => { vi.advanceTimersByTime(303_000) })
-    expect(content.textContent).toMatch(/^深度求索中，用时 \d+小时\d+分\d+秒 ···$/)
-    expect(content.textContent).not.toBe(hourlyText)
-    expect(view.getByRole('status').textContent).toBe('深度求索中')
+    expect(content.textContent).toBe('已处理 1小时5分3秒')
+    expect(view.getByRole('status').textContent).toBe('正在思考')
     view.unmount()
     expect(vi.getTimerCount()).toBe(0)
   }))
@@ -4724,6 +4782,35 @@ describe('ChatView', () => {
     }
   })
 
+  it('pages older history at the 30px scrollport threshold without duplicating an in-flight request', async () => {
+    const h = makeHarness({ nodes: [user(5, 'later')] }, { hasMore: true })
+    const view = render(<h.ChatView {...h.props} />)
+    const scroller = view.container.querySelector('[data-chat-flow]')!.parentElement as HTMLDivElement
+    installScrollMetrics(scroller, 1_000, 300)
+
+    readerScroll(scroller, 31)
+    await historyFrame()
+    expect(h.loadOlder).not.toHaveBeenCalled()
+
+    readerScroll(scroller, 30)
+    await historyFrame()
+    expect(h.loadOlder).toHaveBeenCalledTimes(1)
+
+    readerScroll(scroller, 0)
+    await historyFrame()
+    expect(h.loadOlder).toHaveBeenCalledTimes(1)
+
+    act(() => { h.prepareOlder(() => {
+      h.set({ nodes: [user(1, 'older'), user(5, 'later')] })
+    }) })
+    await historyFrame()
+    expect(h.consumeOlder).toHaveBeenCalledOnce()
+
+    readerScroll(scroller, 28)
+    await historyFrame()
+    expect(h.loadOlder).toHaveBeenCalledTimes(2)
+  })
+
   it('paging button schedules an older request and shows its loading label', async () => {
     const h = makeHarness({ nodes: [user(5, 'later')] }, { hasMore: true })
     const view = render(<h.ChatView {...h.props} />)
@@ -4857,11 +4944,11 @@ describe('ChatView', () => {
     const column = view.container.querySelector('[data-chat-flow]')!
     const status = column.querySelector('[data-chat-running]')
     expect([...column.children].filter(child => !child.hasAttribute('data-text-interaction-surface')).at(-1)).toBe(status)
-    expect(within(status as HTMLElement).getByRole('status').textContent).toBe('深度求索中')
-    expect(status?.lastElementChild?.textContent).toBe('深度求索中')
+    expect(within(status as HTMLElement).getByRole('status').textContent).toBe('正在思考')
+    expect(status?.lastElementChild?.textContent).toBe('正在思考')
     const icon = status?.querySelector('svg')?.parentElement
     expect(icon?.getAttribute('aria-hidden')).toBe('true')
-    expect(icon?.firstElementChild?.tagName).toBe('SPAN')
+    expect(icon?.firstElementChild?.tagName).toBe('svg')
     expect(icon?.querySelectorAll('path')).toHaveLength(1)
     expect(icon?.getAttribute('style')).toBeNull()
     expect(status?.querySelector('animate')).toBeNull()

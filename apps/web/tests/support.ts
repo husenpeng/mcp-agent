@@ -462,7 +462,7 @@ export function conversationContextKey(kind: string, id: string): string {
   return `${kind.length}:${kind}${id}`
 }
 
-/** Open Settings through the sidebar account menu.
+/** Open Settings through the sidebar's direct Settings action.
  * @param page - browser page with the mounted sidebar.
  * @param locale - current UI language.
  */
@@ -470,21 +470,20 @@ export async function openSettings(page: Page, locale: 'en' | 'zh' | 'ja'): Prom
   const labels = { en: ['Settings'], zh: ['设置'], ja: ['設定'] } as const
   const dialog = page.getByRole('dialog', { name: labels[locale][0], exact: true })
   if (await dialog.count() > 0) return
-  // The shortcut opens settings without the account menu, which a shipped overlay may cover on a short window.
+  // The shortcut opens settings without the sidebar, which a shipped overlay may cover on a short window.
   await page.keyboard.press('ControlOrMeta+Alt+Comma')
   try {
     await dialog.waitFor({ timeout: 5_000 })
     return
   } catch {
-    // A page whose shortcuts are still loading answers the account menu instead.
+    // A page whose shortcuts are still loading answers the sidebar action instead.
   }
-  const trigger = page.getByRole('button', { name: 'Account menu', exact: true, includeHidden: true })
-  if (await trigger.count() === 0) await revealNavigationDrawer(page, locale)
-  await trigger.waitFor({ state: 'attached' })
+  const action = page.getByRole('button', { name: labels[locale][0], exact: true })
+  if (await action.count() === 0) await revealNavigationDrawer(page, locale)
+  await action.waitFor({ state: 'attached' })
   await revealNavigationDrawer(page, locale)
-  if (!await trigger.isVisible()) {
+  if (!await action.isVisible()) {
     await page.getByRole('button', { name: { en: 'Open sidebar', zh: '打开侧边栏', ja: 'サイドバーを開く' }[locale], exact: true }).click()
   }
-  await trigger.click()
-  await page.getByRole('menuitem', { name: labels[locale][0], exact: true }).click()
+  await action.click()
 }

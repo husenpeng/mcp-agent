@@ -385,7 +385,11 @@ describe('SettingsPanel navigation', () => {
   it('gives every section a nav glyph, distinct for the ids the shell knows', () => {
     mount({
       rows: [
+        { id: 'account', order: -10, label: 'Account' },
+        { id: 'account-access', order: -9, label: 'Access' },
         { id: 'general', order: 0, label: 'General' },
+        { id: 'developer', order: 5, label: 'Developer' },
+        { id: 'remote', order: 6, label: 'Phone' },
         { id: 'models', order: 10, label: 'Models' },
         { id: 'agent-presets', order: 20, label: 'Agent presets' },
         { id: 'plugins', order: 30, label: 'Plugins' },
@@ -395,14 +399,15 @@ describe('SettingsPanel navigation', () => {
     })
     openPanel()
     // Each product glyph names its sprite symbol id in data-icon.
-    const glyphs = ['General', 'Models', 'Agent presets', 'Plugins', 'Archived sessions', 'Contributed']
+    const glyphs = ['Account', 'Access', 'General', 'Developer', 'Phone', 'Models', 'Agent presets', 'Plugins', 'Archived sessions', 'Contributed']
       .map(name => screen.getByRole('button', { name }).querySelector('svg')?.getAttribute('data-icon'))
 
     expect(glyphs.every(glyph => glyph !== undefined && glyph !== '')).toBe(true)
-    // The four ids the shell names get their own glyph; every other section —
-    // including one this package never heard of — shares the gear.
-    expect(new Set(glyphs.slice(0, 5)).size).toBe(5)
-    expect(glyphs[5]).toBe(glyphs[0])
+    // Every id the shell names gets its own glyph; an unknown section falls
+    // back to the settings gear, which no known row uses.
+    expect(new Set(glyphs.slice(0, 9)).size).toBe(9)
+    expect(glyphs[9]).toBe('dsw-icon-settings-outline-medium')
+    expect(glyphs.slice(0, 9)).not.toContain(glyphs[9])
   })
 
   it('switches the rendered section on nav click', () => {

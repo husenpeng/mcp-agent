@@ -183,8 +183,20 @@
   color: var(--dsw-alias-label-on-color);
 }
 
+/* Icon seat: a fixed 16px box centers the glyph on the label's line, and
+   `display: flex` removes the inline-svg baseline gap that would push the
+   glyph below the row's vertical center. */
 .navIcon {
   flex: none;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 16px;
+  height: 16px;
+}
+
+.navIcon svg {
+  display: block;
 }
 
 .navLabel {

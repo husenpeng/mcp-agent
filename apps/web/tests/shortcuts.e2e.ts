@@ -19,7 +19,7 @@ describe('web e2e: shortcut reference', () => {
   afterAll(async () => { await browser?.close(); await scaffold?.close() })
 
   it.each([
-    { locale: 'zh-CN', platform: 'MacIntel', title: '快捷键', accountMenu: '账号菜单', settings: '设置', view: '编辑快捷键', search: '搜索快捷键', key: 'Meta' },
+    { locale: 'zh-CN', platform: 'MacIntel', title: '快捷键', accountMenu: '账户菜单', settings: '设置', view: '编辑快捷键', search: '搜索快捷键', key: 'Meta' },
     { locale: 'en-US', platform: 'Win32', title: 'Keyboard shortcuts', accountMenu: 'Account menu', settings: 'Settings', view: 'Edit shortcuts', search: 'Search shortcuts', key: 'Control' },
   ])('opens, searches, and restores nested focus in $locale', async ({ locale, platform, title, accountMenu, settings, view, search, key }) => {
     const referenceKey = platform === 'Win32' ? 'Control+Slash' : 'Meta+Slash'
@@ -32,11 +32,15 @@ describe('web e2e: shortcut reference', () => {
       await page.goto(scaffold.authenticatedUrl, { waitUntil: 'load' })
       await page.waitForSelector('[class*="frame"]', { timeout: 30_000 })
       const trigger = page.getByRole('button', { name: accountMenu, exact: true })
-      await trigger.click()
-      const settingsItem = page.getByRole('menuitem', { name: settings, exact: true })
-      expect(await settingsItem.getAttribute('aria-keyshortcuts')).toBe(key === 'Meta' ? 'Alt+Meta+,' : 'Control+Alt+,')
-      expect(await settingsItem.innerText()).toMatch(key === 'Meta' ? /⌥\s*⌘\s*,$/ : /Ctrl\s*\+\s*Alt\s*\+\s*,$/)
-      await settingsItem.click()
+      await trigger.waitFor()
+      // Settings is a direct sidebar action carrying the effective key combination.
+      const settingsAction = page.getByRole('button', { name: settings, exact: true })
+      expect(await settingsAction.getAttribute('aria-keyshortcuts')).toBe(key === 'Meta' ? 'Alt+Meta+,' : 'Control+Alt+,')
+      await settingsAction.click()
+      const settingsDialog = page.getByRole('dialog', { name: settings, exact: true })
+      await settingsDialog.waitFor()
+      // The account section sorts first; the shortcut reference lives under General.
+      await settingsDialog.getByRole('navigation').getByRole('button', { name: locale === 'zh-CN' ? '通用设置' : 'General' }).click()
       await page.getByRole('button', { name: view, exact: true }).click()
       const dialog = page.getByRole('dialog', { name: title, exact: true })
       await dialog.waitFor()
@@ -297,10 +301,11 @@ describe('web e2e: shortcut reference', () => {
       await page.keyboard.press(`${key}+Shift+Comma`)
       await dialog.getByRole('group').waitFor({ state: 'hidden' })
       await page.keyboard.press('Escape')
+      // Settings is a direct sidebar action rather than an account-menu item; it carries the effective key combination.
       await trigger.click()
-      expect(await settingsItem.getAttribute('aria-keyshortcuts')).toBe(key === 'Meta' ? 'Shift+Meta+,' : 'Control+Shift+,')
-      expect(await settingsItem.innerText()).toMatch(key === 'Meta' ? /⇧\s*⌘\s*,$/ : /Ctrl\s*\+?\s*Shift\s*\+?\s*,$/)
-      await settingsItem.click()
+      const reassignedSettings = page.getByRole('button', { name: settings, exact: true })
+      expect(await reassignedSettings.getAttribute('aria-keyshortcuts')).toBe(key === 'Meta' ? 'Shift+Meta+,' : 'Control+Shift+,')
+      await reassignedSettings.click()
       await page.getByRole('dialog', { name: settings, exact: true }).waitFor()
       await page.keyboard.press('Escape')
       expect(await trigger.evaluate(element => element === document.activeElement)).toBe(true)
@@ -310,9 +315,8 @@ describe('web e2e: shortcut reference', () => {
       await dialog.getByRole('group').waitFor({ state: 'hidden' })
       await page.keyboard.press('Escape')
       await trigger.click()
-      expect(await settingsItem.getAttribute('aria-keyshortcuts')).toBe(key === 'Meta' ? 'Alt+Meta+,' : 'Control+Alt+,')
+      expect(await reassignedSettings.getAttribute('aria-keyshortcuts')).toBe(key === 'Meta' ? 'Alt+Meta+,' : 'Control+Alt+,')
       await page.keyboard.press('Escape')
-      await settingsItem.waitFor({ state: 'detached' })
       const sidebar = page.getByRole('button', { name: locale === 'zh-CN' ? '收起侧边栏' : 'Collapse sidebar', exact: true })
       expect(await sidebar.getAttribute('aria-keyshortcuts')).toBe(key === 'Meta' ? 'Alt+Meta+B' : 'Control+Alt+B')
       await page.reload({ waitUntil: 'load' })

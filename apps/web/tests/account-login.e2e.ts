@@ -129,14 +129,19 @@ describe.skipIf(MODE === 'record')('web e2e: account sign-in in a plain browser'
     const console = watchConsole(page)
     onTestFailed(() => saveFailureShot(page, 'web-e2e-account-login'))
     await page.goto(scaffold.authenticatedUrl, { waitUntil: 'load' })
-    const menu = page.getByRole('button', { name: 'Account menu', exact: true })
-    await menu.click()
+    const accountMenu = page.getByRole('button', { name: 'Account menu', exact: true })
+    await accountMenu.click()
     const tab = context.waitForEvent('page')
     await page.getByRole('menuitem', { name: 'Sign in', exact: true }).click()
     const authorization = await tab
     await authorization.waitForURL(url => url.pathname === '/tomato/authorized', { timeout: 30_000 })
     expect(await authorization.evaluate(() => window.opener === null)).toBe(true)
-    await expect.poll(() => menu.textContent(), { timeout: 30_000 }).toBe('Web User')
+    const identity = page.getByText('Web User', { exact: true })
+    await expect.poll(() => identity.textContent(), { timeout: 30_000 }).toBe('Web User')
+    const launcher = identity.locator('..')
+    expect(await accountMenu.count()).toBe(0)
+    await identity.click()
+    expect(await page.getByRole('menu').count()).toBe(0)
 
     const pageOrigin = new URL(scaffold.authenticatedUrl).origin
     expect(platform.inits).toHaveLength(1)
@@ -145,40 +150,38 @@ describe.skipIf(MODE === 'record')('web e2e: account sign-in in a plain browser'
     expect(authorize?.searchParams.get('theme')).toBe('dark')
     expect(authorized?.searchParams.get('login_source')).toBe('web')
     await expect.poll(platform.avatarRequests).toBe(1)
-    await menu.locator('[data-avatar-status="failed"]').waitFor()
-    expect(await menu.locator('img').count()).toBe(0)
+    await launcher.locator('[data-avatar-status="failed"]').waitFor()
+    expect(await launcher.locator('img').count()).toBe(0)
     const states: string[] = []
     let expectedLists = 1
     const capture = async (stage: string): Promise<void> => {
       await expect.poll(platform.notificationLists).toBe(expectedLists)
-      const sidebar = menu.locator('[data-avatar-status]')
+      const sidebar = launcher.locator('[data-avatar-status]')
       const account = page.getByRole('region', { name: 'Account', exact: true })
       const mounted = await account.count() > 0
       const settingsStatus = mounted
         ? await account.locator('[data-avatar-status]').getAttribute('data-avatar-status') : 'unmounted'
       states.push(`${stage}: sidebar=${await sidebar.getAttribute('data-avatar-status')}, settings=${settingsStatus}, `
-        + `sidebarImages=${await menu.locator('img').count()}, settingsImages=${mounted ? await account.locator('img').count() : 0}, `
+        + `sidebarImages=${await launcher.locator('img').count()}, settingsImages=${mounted ? await account.locator('img').count() : 0}, `
         + `requests=${platform.avatarRequests()}, notificationLists=${platform.notificationLists()}`)
     }
     await capture('Initial load')
-    await menu.click()
     expectedLists++
-    await page.getByRole('menuitem', { name: 'Settings', exact: true }).click()
+    await page.getByRole('button', { name: 'Settings', exact: true }).click()
     const settings = page.getByRole('dialog', { name: 'Settings', exact: true })
     const account = settings.getByRole('region', { name: 'Account', exact: true })
     await expect.poll(platform.avatarRequests).toBe(2)
     await account.locator('[data-avatar-status="failed"]').waitFor()
-    expect(await menu.locator('img').count()).toBe(0)
+    expect(await launcher.locator('img').count()).toBe(0)
     expect(await account.locator('img').count()).toBe(0)
     await capture('First Settings entry')
     await settings.getByRole('button', { name: 'Close', exact: true }).click()
     await settings.waitFor({ state: 'detached' })
-    await menu.click()
     expectedLists++
-    await page.getByRole('menuitem', { name: 'Settings', exact: true }).click()
-    await expect.poll(() => menu.locator('img').count()).toBe(1)
+    await page.getByRole('button', { name: 'Settings', exact: true }).click()
+    await expect.poll(() => launcher.locator('img').count()).toBe(1)
     await expect.poll(() => account.locator('img').count()).toBe(1)
-    for (const image of [menu.locator('img'), account.locator('img')]) {
+    for (const image of [launcher.locator('img'), account.locator('img')]) {
       await expect.poll(() => image.evaluate(element =>
         element instanceof HTMLImageElement && element.complete && element.naturalWidth > 0)).toBe(true)
       expect(await image.getAttribute('src')).toBe(`${platform.origin}/avatar.svg`)
@@ -186,26 +189,24 @@ describe.skipIf(MODE === 'record')('web e2e: account sign-in in a plain browser'
     await capture('Second Settings entry')
     await settings.getByRole('button', { name: 'Close', exact: true }).click()
     await settings.waitFor({ state: 'detached' })
-    await menu.click()
     expectedLists++
-    await page.getByRole('menuitem', { name: 'Settings', exact: true }).click()
+    await page.getByRole('button', { name: 'Settings', exact: true }).click()
     await account.waitFor()
-    expect(await menu.locator('img').count()).toBe(1)
+    expect(await launcher.locator('img').count()).toBe(1)
     expect(await account.locator('img').count()).toBe(1)
     expect(platform.avatarRequests()).toBe(3)
     await capture('Third Settings entry')
-    await menu.locator('img').dispatchEvent('error')
-    await menu.locator('[data-avatar-status="failed"]').waitFor()
+    await launcher.locator('img').dispatchEvent('error')
+    await launcher.locator('[data-avatar-status="failed"]').waitFor()
     await account.locator('[data-avatar-status="failed"]').waitFor()
-    expect(await menu.locator('img').count()).toBe(0)
+    expect(await launcher.locator('img').count()).toBe(0)
     expect(await account.locator('img').count()).toBe(0)
     await capture('Rendered image failure')
     await settings.getByRole('button', { name: 'Close', exact: true }).click()
     await settings.waitFor({ state: 'detached' })
-    await menu.click()
     expectedLists++
-    await page.getByRole('menuitem', { name: 'Settings', exact: true }).click()
-    await expect.poll(() => menu.locator('img').count()).toBe(1)
+    await page.getByRole('button', { name: 'Settings', exact: true }).click()
+    await expect.poll(() => launcher.locator('img').count()).toBe(1)
     await expect.poll(() => account.locator('img').count()).toBe(1)
     await capture('Settings entry after rendered failure')
     await compareOrRefreshGolden(AVATAR_EXPECTED, states.join('\n'), MODE)

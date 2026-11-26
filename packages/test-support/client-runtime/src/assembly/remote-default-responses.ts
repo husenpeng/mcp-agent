@@ -63,5 +63,22 @@ export const remoteDefaultResponses: RemoteTable = {
     'remoteAccess/follow': openStream([{ type: 'baseline', owner: true }]),
     // ui-sidebar-terminal header entry `agent-terminals`: the displayed Session's terminal roster, then open.
     'terminal/watch': openStream([[]]),
+    // ui-system-monitor overlay `ClientSystemMonitor.start`: one zero reading, then open.
+    'systemMonitor/sample': openStream([{
+      type: 'sample',
+      at: 0,
+      host: { hostname: 'mock', platform: 'linux', arch: 'x64', osVersion: '', model: '', chip: '', cores: 0, totalMemoryBytes: 0, uptimeSeconds: 0 },
+      cpu: { usage: 0, perCore: [], loadAverage: [0, 0, 0] },
+      memory: {
+        totalBytes: 0, usedBytes: 0, freeBytes: 0, appBytes: 0, wiredBytes: 0,
+        compressedBytes: 0, cachedBytes: 0, swapTotalBytes: 0, swapUsedBytes: 0,
+      },
+      gpu: null,
+      disk: null,
+      network: null,
+      power: null,
+      processes: [],
+      unavailable: [],
+    }]),
   },
 }

@@ -75,12 +75,14 @@ describe('web e2e: settings modal and General preferences', () => {
       if (await dialog.isVisible()) await page.keyboard.press('Escape')
       await dialog.waitFor({ state: 'hidden' })
     })
-    const trigger = page.getByRole('button', { name: '账号菜单', exact: true })
+    const trigger = page.getByRole('button', { name: '账户菜单', exact: true })
     expect(await trigger.getAttribute('aria-haspopup')).toBe('menu')
     expect(await trigger.getAttribute('aria-expanded')).toBe('false')
     await trigger.click()
     expect(await trigger.getAttribute('aria-expanded')).toBe('true')
-    await page.getByRole('menuitem', { name: '设置', exact: true }).click()
+    await page.keyboard.press('Escape')
+    // Settings is a direct sidebar action beside the launcher, not a menu row.
+    await page.getByRole('button', { name: '设置', exact: true }).click()
     const dialog = page.getByRole('dialog', { name: '设置' })
     await dialog.waitFor({ timeout: 10_000 })
     expect(await trigger.getAttribute('aria-expanded')).toBe('false')
@@ -357,8 +359,9 @@ describe('web e2e: settings modal and General preferences', () => {
     expect(closeBox!.y + closeBox!.height).toBeLessThanOrEqual(844)
     await close.click()
     await dialog.waitFor({ state: 'hidden' })
-    const trigger = phone.getByRole('button', { name: '账号菜单', exact: true })
-    await expect.poll(() => trigger.evaluate(el => el === document.activeElement)).toBe(true)
+    // Close returns focus to the direct Settings action that opened the panel.
+    const settingsAction = phone.getByRole('button', { name: '设置', exact: true })
+    await expect.poll(() => settingsAction.evaluate(el => el === document.activeElement)).toBe(true)
 
     expect(console.pageErrors).toEqual([])
     expect(console.warnings).toEqual([])

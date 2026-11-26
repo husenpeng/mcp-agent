@@ -139,6 +139,15 @@
   white-space: nowrap;
 }
 
+/* A live drag lands every move in the frame it arrives. The resting
+   transition eases each jump, so the form visibly trails the pointer; the
+   gesture marks its node until release. */
+.card[data-dragging],
+.pill[data-dragging],
+.ball[data-dragging] {
+  transition: none;
+}
+
 @media (prefers-reduced-motion: reduce) {
   .pill,
   .ball {

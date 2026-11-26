@@ -3,6 +3,7 @@ import { memo, type ReactElement } from 'react'
 import type { PendingSubmission } from '@tomato/api-session-controller/client'
 import { assertNever } from '@tomato/util-values'
 import type { ChatFlowSlotProps } from '../contract/slots.ts'
+import type { ChatConversationViewNode, ChatNode } from '../contract/chat-nodes.ts'
 import { ChatNodeSeat } from './ChatNodeSeat.tsx'
 import { ChatGroupSeat } from './ChatGroupSeat.tsx'
 import { PendingSteeringBubble, PendingSubmissionBubble } from './MessageItem.tsx'
@@ -22,6 +23,25 @@ function isTranscriptEcho(item: PendingInput): boolean {
   return isLocalSubmission(item) && item.placement === 'transcript'
 }
 
+/** Narrow registered live-output Nodes without weakening the generic Node Store contract. */
+function isLiveOutputNode(node: ChatConversationViewNode): node is ChatNode<'assistant-step' | 'tool-call'> {
+  return node.kind === 'assistant-step' || node.kind === 'tool-call'
+}
+
+/** Active Assistant or Tool output already shows progress; only model waits need the bottom indicator. */
+function hasActiveTurnOutput(nodes: readonly ChatConversationViewNode[], turn: number): boolean {
+  let latest: ChatNode<'assistant-step' | 'tool-call'> | undefined
+  for (const node of nodes) {
+    const location = node.location
+    if ((location.kind !== 'turn' && location.kind !== 'step') || location.turn.turn !== turn) continue
+    if (!isLiveOutputNode(node)) continue
+    if (latest === undefined || node.anchorSeq > latest.anchorSeq) latest = node
+  }
+  if (latest?.kind === 'assistant-step') return latest.data.status === 'running'
+  if (latest?.kind === 'tool-call') return !('kind' in latest.data)
+  return false
+}
+
 /** Render the flow without adding a DOM parent or changing keyed row positions. */
 export const ChatFlow = memo(function ChatFlow({
   entries, pendingInputs, lastInputTurn, deferCollapse,
@@ -33,22 +53,27 @@ export const ChatFlow = memo(function ChatFlow({
   const running = useSession(snapshot => snapshot.running)
   const disconnected = useConnectionState(state => state === 'disconnected' || state === 'connecting')
   const latestTurnAnchor = useChat(snapshot => snapshot.navigation.items().at(-1)?.anchorKey)
-  const runningStartTime = useChatNode(latestTurnAnchor ?? '', (node) => {
-    const location = node?.location
-    return location?.kind === 'turn' || location?.kind === 'step'
-      ? location.turn.status === 'open' ? location.turn.start?.time : undefined
-      : undefined
-  })
   const latestTurnOpen = useChatNode(latestTurnAnchor ?? '', (node) => {
     const location = node?.location
     return (location?.kind === 'turn' || location?.kind === 'step') && location.turn.status === 'open'
   })
+  const latestTurnNumber = useChatNode(latestTurnAnchor ?? '', (node) => {
+    const location = node?.location
+    return location?.kind === 'turn' || location?.kind === 'step' ? location.turn.turn : undefined
+  })
   const holding = !running && latestTurnOpen
+  const activeOutput = latestTurnOpen && latestTurnNumber !== undefined
+    && hasActiveTurnOutput(nodeStore.values(), latestTurnNumber)
   const seatProps = {
     nodeStore, useChatNode, useChatNodeBottom, useChatNodeProcess, usePresentation,
-    useStore, actions, renderSlot, t, useGroupAction, deferCollapse,
+    useStore, actions, renderSlot, t, useGroupAction, deferCollapse, processPaused: disconnected,
     cwd, openFile, inspectCall, forkAt, loadImage,
   }
+  const nextTurnEntry = lastInputTurn === undefined ? -1 : entries.findIndex((entry) => {
+    if (entry.kind !== 'node') return false
+    const location = nodeStore.get(entry.key)?.location
+    return (location?.kind === 'turn' || location?.kind === 'step') && location.turn.turn > lastInputTurn
+  })
   const rows = entries.map((entry) => {
     switch (entry.kind) {
       case 'node':
@@ -80,6 +105,9 @@ export const ChatFlow = memo(function ChatFlow({
     else if (isTranscriptEcho(item)) openingRows.push(row)
     else pendingRows.push(row)
   }
+  // Assistant output can reach the projection before its opening User is admitted.
+  // Keep the local opening echo at that next Turn's boundary instead of after its reply.
+  if (leadingRows.length > 0 && nextTurnEntry >= 0) rows.splice(nextTurnEntry, 0, ...leadingRows.splice(0))
   const tail = entries.at(-1)
   const node = tail?.kind === 'node' ? nodeStore.get(tail.key) : undefined
   // An empty opening control follows the echoes that lead its Turn.
@@ -93,8 +121,7 @@ export const ChatFlow = memo(function ChatFlow({
   // the status slot (hidden) until its actions row takes the slot in the same commit.
   return [
     ...rows, ...leadingRows, ...openingRows,
-    ...running || holding ? [<RunningStatus key="running" startTime={runningStartTime} paused={disconnected}
-      holding={holding} t={t} />] : [],
+    ...holding || running && !activeOutput ? [<RunningStatus key="running" holding={holding} t={t} />] : [],
     ...pendingRows,
   ]
 })

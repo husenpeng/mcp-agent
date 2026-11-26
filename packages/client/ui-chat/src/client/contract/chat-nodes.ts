@@ -111,6 +111,7 @@ export interface TurnProcessChatData {
   readonly answerAnchorSeq: number | null
   readonly answerStep: number | null
   readonly inlineReasoning: boolean
+  readonly hasProcessActivity: boolean
   readonly messageCount: number
   readonly toolCallCount: number
   readonly subagentCount: number

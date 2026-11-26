@@ -96,6 +96,12 @@ interface DragState {
   readonly originY: number
   /** True once the pointer travelled past {@link DRAG_THRESHOLD}. */
   moved: boolean
+  /** The element showing the form, marked so its position transition stays out of the gesture. */
+  node: HTMLElement
+  /** The latest pointer position, applied once per frame by the pending move. */
+  pending: { x: number; y: number } | null
+  /** The frame that applies {@link pending}; cleared when the gesture ends. */
+  frame: number | null
 }
 
 /** Where the monitor's context menu opened, and for which form. */
@@ -240,6 +246,9 @@ export function SystemMonitorDock({ useMonitor, watch, surface, floatPanel, clos
       originX: event.clientX,
       originY: event.clientY,
       moved: false,
+      node: event.currentTarget,
+      pending: null,
+      frame: null,
     }
   }
 
@@ -250,19 +259,37 @@ export function SystemMonitorDock({ useMonitor, watch, surface, floatPanel, clos
     if (!drag.moved) {
       if (!exceedsDragThreshold(event.clientX - drag.originX, event.clientY - drag.originY)) return
       drag.moved = true
+      // Past the threshold every move lands the same frame: the resting
+      // position transition would make the form trail the pointer.
+      drag.node.dataset.dragging = ''
     }
-    const current = layoutRef.current
-    apply(clampLayout({
-      ...current,
-      x: event.clientX - drag.offsetX,
-      y: event.clientY - drag.offsetY,
-    }, window.innerWidth, window.innerHeight))
+    // Pointer streams outrun the display. One commit per frame keeps the drag
+    // from re-rendering the card's sampling body for every event.
+    drag.pending = { x: event.clientX - drag.offsetX, y: event.clientY - drag.offsetY }
+    drag.frame ??= requestAnimationFrame(() => {
+      drag.frame = null
+      const next = drag.pending
+      if (next === null) return
+      drag.pending = null
+      apply(clampLayout({ ...layoutRef.current, x: next.x, y: next.y }, window.innerWidth, window.innerHeight))
+    })
   }
 
   const endDrag = (event: PointerEvent<HTMLElement>): void => {
     const drag = dragRef.current
     if (drag === null || drag.pointerId !== event.pointerId) return
     dragRef.current = null
+    if (drag.frame !== null) cancelAnimationFrame(drag.frame)
+    // The release lands the last pointer position now rather than losing it
+    // with the cancelled frame.
+    if (drag.moved && drag.pending !== null) {
+      apply(clampLayout({
+        ...layoutRef.current,
+        x: drag.pending.x,
+        y: drag.pending.y,
+      }, window.innerWidth, window.innerHeight))
+    }
+    delete drag.node.dataset.dragging
     if (!drag.moved) return
     suppressClick.current = true
     persist()

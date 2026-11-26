@@ -34,7 +34,7 @@ import type {
   ComposerAttachment, ComposerAttachmentsOwnerProps, ComposerFileIntake, DraftFileUploads, InputActivityOwnerProps,
 } from '../src/client/contract/slots.ts'
 import type { DraftAttachmentId } from '../src/client/contract/input.ts'
-import { InputBar } from '../src/client/skeleton/InputBar.tsx'
+import { GLOW_INTRO_MS, InputBar, cursorAngleOf, edgeProximityOf } from '../src/client/skeleton/InputBar.tsx'
 import type { InputBarProps } from '../src/client/skeleton/InputBar.tsx'
 import { en, zh } from '../src/client/locales.ts'
 import { createComposerFileIntake } from '../src/client/input/file-intake.ts'
@@ -327,6 +327,73 @@ function writeDraft(shell: SessionInputShell, text: string): void {
 }
 
 describe('composer focus handoff', () => {
+  it('places the pointer-follow glow cone and halo on the hero card only', () => {
+    const hero = bench({ variant: 'hero' })
+    const heroCard = hero.view.container.querySelector('[data-composer-card]') as HTMLElement
+    expect(heroCard.querySelector('[class*="edgeGlow"]')).not.toBeNull()
+
+    // A pointer move writes the bearing and how near the edge it is, from the
+    // card's own box; jsdom reports a zero-sized box, so the centre lands on
+    // the origin and only the reset is observable here.
+    vi.spyOn(heroCard, 'getBoundingClientRect').mockReturnValue({
+      width: 200, height: 100, top: 0, left: 0, right: 200, bottom: 100, x: 0, y: 0, toJSON: () => ({}),
+    } as DOMRect)
+    fireEvent.pointerMove(heroCard, { clientX: 100, clientY: 0 })
+    return new Promise<void>((resolve) => {
+      requestAnimationFrame(() => {
+        // Above the centre: 0deg points up, and the top edge is the bound.
+        expect(heroCard.style.getPropertyValue('--tomato-composer-hover-angle')).toBe('0.000deg')
+        expect(Number(heroCard.style.getPropertyValue('--tomato-composer-edge-proximity'))).toBeCloseTo(100, 3)
+        fireEvent.pointerLeave(heroCard)
+        expect(heroCard.style.getPropertyValue('--tomato-composer-edge-proximity')).toBe('0')
+        resolve()
+      })
+    })
+  })
+
+  it('turns the hero glow once on open and hands it to the pointer on first move', () => {
+    vi.useFakeTimers()
+    try {
+      const { view } = bench({ variant: 'hero' })
+      const card = view.container.querySelector('[data-composer-card]') as HTMLElement
+      const introClass = (): boolean => [...card.classList].some(name => name.includes('glowIntro'))
+
+      // Opening a new conversation plays one sweep without any pointer at all.
+      expect(introClass()).toBe(true)
+      act(() => { vi.advanceTimersByTime(GLOW_INTRO_MS) })
+      expect(introClass()).toBe(false)
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('lets a pointer move cut the opening sweep short', () => {
+    const { view } = bench({ variant: 'hero' })
+    const card = view.container.querySelector('[data-composer-card]') as HTMLElement
+    expect([...card.classList].some(name => name.includes('glowIntro'))).toBe(true)
+    fireEvent.pointerMove(card, { clientX: 10, clientY: 10 })
+    expect([...card.classList].some(name => name.includes('glowIntro'))).toBe(false)
+  })
+
+  it('leaves the ordinary session composer without the hero glow', () => {
+    const { view } = bench({ variant: 'composer' })
+    const card = view.container.querySelector('[data-composer-card]') as HTMLElement
+    expect(card.querySelector('[class*="edgeGlow"]')).toBeNull()
+    expect(card.style.getPropertyValue('--tomato-composer-edge-proximity')).toBe('')
+  })
+
+  it('measures the glow from the card centre and its boundary', () => {
+    const box = { width: 200, height: 100 }
+    expect(edgeProximityOf(box, 100, 50)).toBe(0)
+    expect(edgeProximityOf(box, 100, 0)).toBe(1)
+    expect(edgeProximityOf(box, 0, 50)).toBe(1)
+    expect(edgeProximityOf(box, 150, 50)).toBeCloseTo(0.5, 5)
+    expect(cursorAngleOf(box, 100, 0)).toBe(0)
+    expect(cursorAngleOf(box, 200, 50)).toBeCloseTo(90, 5)
+    expect(cursorAngleOf(box, 100, 100)).toBeCloseTo(180, 5)
+    expect(cursorAngleOf(box, 0, 50)).toBeCloseTo(270, 5)
+  })
+
   it.each(['hero', 'composer'] as const)('focuses the %s editor when its card background is pressed', (variant) => {
     const { view, shell, textarea } = bench({ variant })
     writeDraft(shell, 'draft text')

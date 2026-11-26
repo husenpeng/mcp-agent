@@ -9,3 +9,8 @@ it('keeps the indicator carrier full-width without inspecting account state', ()
   expect(css).not.toContain('data-signed-out')
   expect(css).toMatch(/\.triggerRow\.railRow\s*\{[^}]*width: 36px;/)
 })
+
+it('centers the nav glyph in a fixed 16px seat with no inline baseline gap', () => {
+  expect(css).toMatch(/\.navIcon\s*\{[^}]*display: flex;[^}]*align-items: center;[^}]*width: 16px;[^}]*height: 16px;/)
+  expect(css).toMatch(/\.navIcon svg\s*\{[^}]*display: block;/)
+})

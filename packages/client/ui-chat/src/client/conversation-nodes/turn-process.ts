@@ -33,6 +33,7 @@ interface TurnProcessState {
   readonly messageCountByStep: ReadonlyMap<number, number>
   readonly otherStartSeq?: number
   readonly controlAnchorSeq?: number
+  readonly processActivity: boolean
   readonly messageCount: number
   readonly toolCallCount: number
   readonly subagentCount: number
@@ -140,6 +141,7 @@ function fallbackState(context: ConversationNodeContext<TurnProcessState>): Turn
     turn,
     assistantStartByStep: new Map(),
     messageCountByStep: new Map(),
+    processActivity: false,
     messageCount: 0,
     toolCallCount: 0,
     subagentCount: 0,
@@ -165,12 +167,14 @@ function processSpec(state: TurnProcessState, turn: TurnLocation): TurnProcessSp
   const controlAnchorSeq = state.controlAnchorSeq ?? turn.start?.seq
   if (controlAnchorSeq === undefined) return null
   const answer = latestAnswer(turn)
+  const messageCount = answer === null
+    ? state.messageCount
+    : [...state.messageCountByStep]
+      .filter(([step]) => step < answer.step)
+      .reduce((total, [, count]) => total + count, 0)
   const counts = {
-    messageCount: answer === null
-      ? state.messageCount
-      : [...state.messageCountByStep]
-        .filter(([step]) => step < answer.step)
-        .reduce((total, [, count]) => total + count, 0),
+    hasProcessActivity: state.processActivity || (answer === null ? messageCount > 1 : messageCount > 0),
+    messageCount,
     toolCallCount: state.toolCallCount,
     subagentCount: state.subagentCount,
   }
@@ -209,6 +213,21 @@ function processSpec(state: TurnProcessState, turn: TurnLocation): TurnProcessSp
 
 function updateProcessState(state: TurnProcessState, event: ConversationEvent): TurnProcessState {
   let current = state
+  if (event.type === 'assistant/live-chunk') {
+    const chunk = event.data.chunk
+    const reasoning = chunk.type === 'reasoning-delta' && chunk.text.trim() !== ''
+      || chunk.type === 'block-end' && chunk.block.type === 'reasoning' && chunk.block.text.trim() !== ''
+    const tool = chunk.type === 'block-start' && chunk.blockType === 'tool-call'
+      || chunk.type === 'block-end' && chunk.block.type === 'tool-call'
+    if (reasoning || tool) current = { ...current, processActivity: true }
+  }
+  if (event.type === 'assistant/message'
+    && toAssistantBlocks(event.data.message.content).some(block => block.kind === 'reasoning' && block.text.trim() !== '')) {
+    current = { ...current, processActivity: true }
+  }
+  if (event.type === 'tool/call' || event.type === 'tool/result' || event.type === 'llm/retry') {
+    current = { ...current, processActivity: true }
+  }
   if (event.type === 'assistant/message'
     && event.surfaceOp === 'append'
     && hasAssistantReplyContent(toAssistantBlocks(event.data.message.content))) {
@@ -271,6 +290,7 @@ export const turnProcessDefinition: ConversationNodeDefinition<TurnProcessState>
       turn: match.event.data.turn,
       assistantStartByStep: new Map(),
       messageCountByStep: new Map(),
+      processActivity: false,
       messageCount: 0,
       toolCallCount: 0,
       subagentCount: 0,
@@ -297,6 +317,7 @@ export const turnProcessDefinition: ConversationNodeDefinition<TurnProcessState>
       && current?.kind === 'turn-process'
       && current.data.answerAnchorSeq === null
       && current.data.controlAnchorSeq === state.controlAnchorSeq
+      && current.data.hasProcessActivity === (processSpec(state, turn)?.hasProcessActivity ?? false)
       && current.data.messageCount === state.messageCount
       && current.data.toolCallCount === state.toolCallCount
       && current.data.subagentCount === state.subagentCount
@@ -325,6 +346,7 @@ export const turnProcessDefinition: ConversationNodeDefinition<TurnProcessState>
       && state !== undefined
       && current.data.answerAnchorSeq === null
       && current.data.controlAnchorSeq === state.controlAnchorSeq
+      && current.data.hasProcessActivity === (processSpec(state, turn)?.hasProcessActivity ?? false)
       && current.data.messageCount === state.messageCount
       && current.data.toolCallCount === state.toolCallCount
       && current.data.subagentCount === state.subagentCount

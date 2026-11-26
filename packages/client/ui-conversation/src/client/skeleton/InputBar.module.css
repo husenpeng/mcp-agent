@@ -105,6 +105,7 @@
 .cardWorkspaceTrigger {
   --dsw-elevation-stroke-color: transparent;
   cursor: pointer;
+  transition: box-shadow var(--ds-transition-duration-fast) var(--ds-ease-in-out);
 }
 
 .cardWorkspaceTrigger::after {
@@ -119,6 +120,48 @@
   pointer-events: none;
 }
 
+/* Hover light, taken from the client-monorepo BorderGlow card
+   (apps/web/app/strategy/_components/BorderGlow.tsx, its edge-light span): a
+   cone of brand light sweeps the panel stroke while a soft halo bleeds
+   outward from it. The band rides ::before one pixel outside the card, so the
+   dashed ::after outline keeps reading as the inner hairline; the ring is the
+   border box minus the content box, i.e. one pixel of padding. */
+.cardWorkspaceTrigger::before {
+  content: '';
+  position: absolute;
+  inset: -1px;
+  box-sizing: border-box;
+  padding: 1px;
+  border-radius: calc(var(--dsw-radius-panel) + 1px);
+  background: conic-gradient(
+    from var(--tomato-composer-hover-angle),
+    transparent 0deg 45deg,
+    color-mix(in srgb, var(--dsw-alias-state-business-primary) 45%, transparent) 115deg,
+    var(--dsw-alias-state-business-primary) 180deg,
+    color-mix(in srgb, var(--dsw-alias-state-business-primary) 45%, transparent) 245deg,
+    transparent 315deg 360deg
+  );
+  mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0);
+  mask-composite: exclude;
+  opacity: 0;
+  transition: opacity var(--ds-transition-duration-fast) var(--ds-ease-in-out);
+  pointer-events: none;
+}
+
+/* Registered as inheriting: the cone's ::before and the halo span both read
+   these from the card element, and an `inherits: false` declaration would hand
+   them the initial value instead (a pointer-driven sweep that never lights). */
+@property --tomato-composer-hover-angle {
+  syntax: '<angle>';
+  inherits: true;
+  initial-value: 0deg;
+}
+
+@keyframes composer-hover-sweep {
+  from { --tomato-composer-hover-angle: 0deg; }
+  to { --tomato-composer-hover-angle: 360deg; }
+}
+
 /* Disabled toolbar controls neither receive nor swallow clicks in the trigger
    state: pointer events fall through to the card's own click handler, making
    the whole card one pick target. */
@@ -129,6 +172,146 @@
 @media (hover: hover) {
   .cardWorkspaceTrigger:hover::after {
     color: var(--dsw-alias-state-business-primary);
+  }
+
+  .cardWorkspaceTrigger:hover::before {
+    opacity: 1;
+    animation: composer-hover-sweep 6s linear infinite;
+  }
+
+  .cardWorkspaceTrigger:hover {
+    box-shadow:
+      var(--dsw-elevation-soft),
+      0 0 2px color-mix(in srgb, var(--dsw-alias-state-business-primary) 45%, transparent),
+      0 0 10px color-mix(in srgb, var(--dsw-alias-state-business-primary) 22%, transparent),
+      0 0 26px color-mix(in srgb, var(--dsw-alias-state-business-primary) 11%, transparent);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .cardWorkspaceTrigger:hover::before {
+    animation: none;
+  }
+}
+
+/* Hero composer hover: the client-monorepo BorderGlow edge-light span
+   (apps/web/app/strategy/_components/BorderGlow.tsx:225) applied to the home
+   input. Unlike the workspace trigger's orbiting sweep, this cone points at
+   the pointer: `--tomato-composer-hover-angle` is written per frame from the
+   pointer's bearing, and `--tomato-composer-edge-proximity` (0 at the centre,
+   100 on the boundary) is what fades the stroke band and its halo in, so the
+   panel stays quiet while the pointer works inside the text area. */
+@property --tomato-composer-edge-proximity {
+  syntax: '<number>';
+  inherits: true;
+  initial-value: 0;
+}
+
+.hero .card::before {
+  content: '';
+  position: absolute;
+  inset: -1px;
+  box-sizing: border-box;
+  padding: 1px;
+  border-radius: calc(var(--dsw-radius-panel) + 1px);
+  background: conic-gradient(
+    from var(--tomato-composer-hover-angle),
+    transparent 0deg 30deg,
+    color-mix(in srgb, var(--dsw-alias-state-business-primary) 40%, transparent) 100deg,
+    var(--dsw-alias-state-business-primary) 180deg,
+    color-mix(in srgb, var(--dsw-alias-state-business-primary) 40%, transparent) 260deg,
+    transparent 330deg 360deg
+  );
+  mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0);
+  mask-composite: exclude;
+  opacity: 0;
+  transition: opacity var(--ds-transition-duration-fast) var(--ds-ease-in-out);
+  pointer-events: none;
+}
+
+/* The halo layer: one pixel of bleed at the stroke, widening into a soft
+   wash. It is the BorderGlow `edge-light` span, aimed by the same cone mask. */
+.edgeGlow {
+  position: absolute;
+  inset: -12px;
+  border-radius: calc(var(--dsw-radius-panel) + 12px);
+  pointer-events: none;
+  opacity: 0;
+  transition: opacity var(--ds-transition-duration-fast) var(--ds-ease-in-out);
+  mask-image: conic-gradient(
+    from var(--tomato-composer-hover-angle),
+    #000 2.5%,
+    transparent 10%,
+    transparent 90%,
+    #000 97.5%
+  );
+}
+
+.edgeGlow::before {
+  content: '';
+  position: absolute;
+  inset: 12px;
+  border-radius: inherit;
+  box-shadow:
+    0 0 1px 0 color-mix(in srgb, var(--dsw-alias-state-business-primary) 55%, transparent),
+    0 0 3px 0 color-mix(in srgb, var(--dsw-alias-state-business-primary) 45%, transparent),
+    0 0 8px 0 color-mix(in srgb, var(--dsw-alias-state-business-primary) 30%, transparent),
+    0 0 18px 0 color-mix(in srgb, var(--dsw-alias-state-business-primary) 16%, transparent),
+    0 0 34px 2px color-mix(in srgb, var(--dsw-alias-state-business-primary) 8%, transparent);
+}
+
+/* Hovering the panel lights it, and the pointer's distance from the stroke
+   decides how strongly. The flat 30% floor is what makes the effect read at
+   all on this card: it is 712x142, so a pointer in the text area sits far
+   from every edge and the raw proximity alone would keep the cone dark. */
+@media (hover: hover) {
+  .hero .card:hover::before,
+  .hero .card:hover .edgeGlow {
+    opacity: calc((var(--tomato-composer-edge-proximity, 0) + 42) / 142);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .hero .card::before,
+  .edgeGlow {
+    transition: none;
+  }
+}
+
+/* Opening a new conversation plays one full turn of the same cone: the stroke
+   and its halo light up, sweep 360deg, and fade out. The class is dropped when
+   the turn ends, or earlier the moment the pointer moves, which hands the
+   glow back to the pointer-driven values. */
+.hero .card.glowIntro::before,
+.hero .card.glowIntro .edgeGlow {
+  animation: composer-glow-turn 2200ms var(--ds-ease-in-out) 1 both;
+}
+
+@keyframes composer-glow-turn {
+  0% {
+    --tomato-composer-hover-angle: 0deg;
+    --tomato-composer-edge-proximity: 0;
+    opacity: 0;
+  }
+  18% {
+    --tomato-composer-edge-proximity: 100;
+    opacity: 1;
+  }
+  78% {
+    --tomato-composer-edge-proximity: 100;
+    opacity: 1;
+  }
+  100% {
+    --tomato-composer-hover-angle: 360deg;
+    --tomato-composer-edge-proximity: 0;
+    opacity: 0;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .hero .card.glowIntro::before,
+  .hero .card.glowIntro .edgeGlow {
+    animation: none;
   }
 }
 

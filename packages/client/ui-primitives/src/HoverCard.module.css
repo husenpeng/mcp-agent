@@ -17,6 +17,12 @@
   box-shadow: var(--dsw-shadow-lv3);
 }
 
+.card:not(.preview) {
+  /* A 1px hairline keeps the white surface distinct from a white sidebar list;
+     the card declares `box-shadow` itself, so no elevation stroke applies. */
+  border: 1px solid var(--dsw-alias-hovercard-border);
+}
+
 .copyable {
   cursor: pointer;
 }

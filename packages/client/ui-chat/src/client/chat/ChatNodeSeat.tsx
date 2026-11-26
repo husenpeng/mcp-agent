@@ -25,6 +25,8 @@ interface ChatNodeSeatProps extends ChatNodeOwnerProps {
   readonly t: ChatFlowSlotProps['t']
   readonly useChatNodeBottom: ChatFlowSlotProps['useChatNodeBottom']
   readonly deferCollapse: boolean
+  /** Freeze live whole-Turn clocks while the connection recovers. */
+  readonly processPaused?: boolean
   readonly useGroupAction: ChatFlowSlotProps['useGroupAction']
 }
 
@@ -50,7 +52,7 @@ function turnOf(node: ChatNode | undefined): number | undefined {
 export const ChatNodeSeat = memo(function ChatNodeSeat({
   nodeKey, groupPart, useChatNode, useChatNodeProcess, usePresentation,
   cwd, openFile, inspectCall, forkAt,
-  loadImage, useStore, actions, renderSlot, t, useChatNodeBottom, deferCollapse, useGroupAction,
+  loadImage, useStore, actions, renderSlot, t, useChatNodeBottom, deferCollapse, processPaused = false, useGroupAction,
 }: ChatNodeSeatProps) {
   const bottom = useChatNodeBottom(nodeKey)
   const node = useChatNode(nodeKey)
@@ -107,13 +109,21 @@ export const ChatNodeSeat = memo(function ChatNodeSeat({
         ? processPresentation?.hasNonReplyProcess === true
         : processPresentation?.hasExternalProcess === true)),
       open: processOpen,
+      paused: processPaused,
       setOpen,
     }, [
-    foldable, interleavedInput, keepReplies, processOpen, processSpec,
+    foldable, interleavedInput, keepReplies, processOpen, processPaused, processSpec,
     processPresentation?.hasExternalProcess, processPresentation?.hasNonReplyProcess, setOpen,
   ])
+  const turnEndReason = routedNode !== undefined
+    && (routedNode.location.kind === 'turn' || routedNode.location.kind === 'step')
+    ? routedNode.location.turn.end?.data.reason.kind
+    : undefined
+  const terminalStatus = turnEndReason === 'aborted' || turnEndReason === 'interrupted' || turnEndReason === 'error'
+  const emptyLiveController = liveProcess && processSpec !== undefined && !processSpec.hasProcessActivity
+    && processSpec.toolCallCount === 0 && processSpec.subagentCount === 0
   const controllerInactive = routedNode?.kind === 'turn-process'
-    && foldCompleted && !foldable
+    && (foldCompleted && !foldable || turnProcess?.hasContent === false && !terminalStatus || emptyLiveController)
   const processHidden = controllerInactive || (foldable && processMember && !processOpen)
   const revealProcess = useCallback(() => {
     if (processMember) setOpen(true)

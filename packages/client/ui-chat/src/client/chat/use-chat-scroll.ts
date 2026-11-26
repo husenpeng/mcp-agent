@@ -114,6 +114,10 @@ export function useChatScroll(input: ChatScrollInput): ChatScrollState {
         if (!content.current.opened) return
         if (!event.movedByReader && viewport.motion.foldActive()) return
         reading.onScroll(event)
+        // Both a Host-owned scrollport and Chat's own scroller arrive here.
+        // Reuse the pager's in-flight guard and prepend anchor at the 30pt
+        // threshold, rather than adding a second loading path to the view.
+        if (event.movedByReader && event.metrics.top > 0 && event.metrics.top <= 30) navigation.loadEarlier()
       },
       scrollEnd: (outer) => {
         reading.onScrollEnd(outer)

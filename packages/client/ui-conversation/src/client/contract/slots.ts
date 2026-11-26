@@ -385,6 +385,17 @@ declare module '@tomato/client-ui-slots' {
         widthControls: { scope: 'root'; props: ConversationWidthControlsInputProps }
       }
     }
+    /**
+     * Standard Conversation body and composer hosted inside another surface.
+     * The occurrence derives the shell phase from its Session and fixes the
+     * View to Chat, so hosts such as the robot page render the same chat
+     * without importing this package's components.
+     */
+    'conversation.embedded': {
+      scope: 'session'
+      props: ConversationEmbeddedInputProps
+      locale: 'conversation'
+    }
   }
 
   interface GlobalStandardProps {
@@ -683,6 +694,12 @@ export interface ConversationContentInputProps {
   variant: 'main' | 'embedded'
   phase: 'settling' | 'hero' | 'active'
   hero: boolean
+}
+
+/** Inputs of one embedded Conversation occurrence. */
+export interface ConversationEmbeddedInputProps {
+  /** Force the hero layout instead of deriving it from Session state. */
+  readonly hero?: boolean
 }
 
 /** Values passed from shared content to its occurrence-selected width controls. */

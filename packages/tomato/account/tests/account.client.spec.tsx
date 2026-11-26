@@ -2,8 +2,10 @@
 import { cleanup, fireEvent, render, screen } from '@testing-library/react'
 import { afterEach, expect, it, vi } from 'vitest'
 import { createSnapshotStore } from '@tomato/client-store'
+import type { GlobalStandardProps } from '@tomato/client-ui-slots'
 import { AccountController } from '../src/client/account-controller.ts'
 import { AccountSection } from '../src/client/AccountSection.tsx'
+import { AccountLauncher } from '../src/client/AccountLauncher.tsx'
 import type { AccountSnapshot } from '../src/client/account-controller.ts'
 import { en } from '../src/client/locales.ts'
 
@@ -34,6 +36,63 @@ function renderSection(snapshot: AccountSnapshot) {
   />)
   return { ...face, container: view.container }
 }
+
+/** Render the launcher with its owner props and injected face. */
+function renderLauncher(snapshot: AccountSnapshot, wide = true) {
+  const face = injectedOf(snapshot)
+  const openSettings = vi.fn()
+  const view = render(<AccountLauncher {...({} as GlobalStandardProps)} {...face}
+    wide={wide} settingsOpen={false} openSettings={openSettings} openOnboarding={() => {}}
+    useAccount={selector => selector(snapshot)}
+    t={key => (en as Readonly<Record<string, string>>)[key] ?? key}
+  />)
+  return { ...face, openSettings, container: view.container }
+}
+
+it('places direct actions beside a display-only signed-in identity', () => {
+  const face = renderLauncher({
+    status: 'signed-in', user: { id: 'u1', email: 'u@example.com', name: 'User One', avatarUrl: null },
+    busy: false, notice: null,
+  })
+  expect(screen.queryByRole('button', { name: 'Account menu' })).toBeNull()
+  fireEvent.click(screen.getByText('User One'))
+  expect(screen.queryByRole('menu')).toBeNull()
+  expect(screen.queryByRole('tooltip')).toBeNull()
+
+  fireEvent.click(screen.getByRole('button', { name: 'Settings' }))
+  expect(face.openSettings).toHaveBeenCalledOnce()
+  const signOutButton = screen.getByRole('button', { name: 'Sign out' })
+  expect(signOutButton.querySelector('svg')?.getAttribute('data-icon')).toBe('sign-out')
+  fireEvent.click(signOutButton)
+  expect(face.signOut).toHaveBeenCalledOnce()
+})
+
+it('keeps Sign in in the signed-out menu and offers no Sign out action', () => {
+  const face = renderLauncher({ status: 'signed-out', user: null, busy: false, notice: null })
+  expect(screen.getByRole('button', { name: 'Settings' })).toBeTruthy()
+  expect(screen.queryByRole('button', { name: 'Sign out' })).toBeNull()
+  fireEvent.click(screen.getByRole('button', { name: 'Account menu' }))
+  fireEvent.click(screen.getByRole('menuitem', { name: 'Sign in' }))
+  expect(face.startSignIn).toHaveBeenCalledOnce()
+})
+
+it('exposes the settings shortcut on the direct action and hides both actions on the rail', () => {
+  const snapshot: AccountSnapshot = {
+    status: 'signed-in', user: { id: 'u1', email: 'u@example.com', name: 'User One', avatarUrl: null },
+    busy: false, notice: null,
+  }
+  const face = injectedOf(snapshot)
+  const props = { ...({} as GlobalStandardProps), ...face, wide: true, settingsOpen: false, openSettings: vi.fn(), openOnboarding: () => {},
+    useAccount: <S,>(selector: (value: AccountSnapshot) => S): S => selector(snapshot),
+    settingsShortcut: { keys: ['⌘', ','], aria: 'Meta+,' },
+    t: (key: string) => (en as Readonly<Record<string, string>>)[key] ?? key }
+  const view = render(<AccountLauncher {...props} />)
+  expect(screen.getByRole('button', { name: 'Settings' }).getAttribute('aria-keyshortcuts')).toBe('Meta+,')
+  view.rerender(<AccountLauncher {...props} wide={false} />)
+  expect(screen.queryByRole('button', { name: 'Settings' })).toBeNull()
+  expect(screen.queryByRole('button', { name: 'Sign out' })).toBeNull()
+  expect(screen.queryAllByRole('button')).toHaveLength(0)
+})
 
 it('renders the signed-in identity and signs out', async () => {
   const face = renderSection({
