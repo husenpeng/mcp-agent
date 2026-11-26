@@ -2,7 +2,14 @@
 // entries and the browser view of them. The file is reviewed by hand, so every
 // command a one-click install runs comes from it, never from the browser.
 import { existsSync, readFileSync } from 'node:fs'
+import { dirname, join } from 'node:path'
+import { fileURLToPath } from 'node:url'
 import type { MarketingCatalog, MarketingEntry, MarketingInstall } from '../api.ts'
+// The reviewed catalog, embedded by the package's `tsdown` build from
+// `src/host/marketing-catalog.json`: a Desktop package set installs this plugin
+// into a profile whose `node_modules` lives inside the application archive, which
+// holds only the entries the build wrote — a JSON file beside `lib/` is not one of
+// them — so the build inlines the embedded copy at the one call the bundle keeps.
 
 /** Entry ids double as MCP server names after the `mkt-` prefix, which allows 32 characters. */
 export const ENTRY_ID = /^[a-z0-9][a-z0-9-]{0,27}$/
@@ -27,18 +34,46 @@ export const KINDS = ['plugin', 'mcp', 'skill'] as const
 export const ACCESS = ['none', 'free-key', 'self-hosted', 'login'] as const
 
 /**
- * The catalog file this package ships. The bundle keeps it beside the source in `src/host/`, while the published
- * package and the bundled `lib/index.js` both resolve it one directory up.
+ * Whether this module follows a packaged copy, where no source tree sits beside it. Package managers rewrite the
+ * specifier to `tomato/node_modules/...`; a checkout keeps it relative.
  */
-const SHIPPED_FILE = new URL('./marketing-catalog.json', import.meta.url)
-const BUNDLED_DIRECTORY_FILE = new URL('../src/host/marketing-catalog.json', import.meta.url)
+function packagedSpecifier(): boolean {
+  try {
+    return !fileURLToPath(new URL('../api.ts', import.meta.url)).includes(join('plugins', 'tomato-market'))
+  } catch {
+    // No file URL to walk: only the embedded catalog can be read.
+    return true
+  }
+}
+
+/**
+ * Read the catalog from the source tree, for a module running from a checkout.
+ * @returns the parsed file, or undefined when nothing resolvable sits beside this module.
+ */
+function sourceTreeMarketingFile(): unknown {
+  if (packagedSpecifier()) return undefined
+  const host = dirname(fileURLToPath(import.meta.url))
+  for (const candidate of [
+    join(host, 'marketing-catalog.json'),
+    join(dirname(dirname(host)), 'src', 'host', 'marketing-catalog.json'),
+  ]) {
+    if (!existsSync(candidate)) continue
+    return JSON.parse(readFileSync(candidate, 'utf8'))
+  }
+  return undefined
+}
 
 /** One catalog entry as the bundled file publishes it, before validation. */
 type RawEntry = Record<string, unknown>
 
-/** @returns the parsed bundled catalog. */
+/**
+ * @returns the parsed bundled catalog: the embedded copy, or the source-tree file in an unbundled checkout.
+ * @throws {Error} when neither exists.
+ */
 export function readMarketingFile(): unknown {
-  return JSON.parse(readFileSync(existsSync(SHIPPED_FILE) ? SHIPPED_FILE : BUNDLED_DIRECTORY_FILE, 'utf8'))
+  const shipped = sourceTreeMarketingFile()
+  if (shipped === undefined) throw new Error('the marketing catalog is not embedded in this build')
+  return shipped
 }
 
 /**

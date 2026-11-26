@@ -34,7 +34,7 @@ Every MCP write copies the previous file to `cordis.patch.yml.bak-tomato-market`
 
 ### General catalog and installs
 
-The open catalog comes from the `tomato-plugin-catalog` npm package on jsDelivr, with `awesome-tomato-plugin.com` and `dshmarket.com` as fallbacks; star counts come from the `plugins.json` published beside it. One read keeps the newest 24 versions per plugin, a 400-character description, and its keywords. The tab renders the catalog's facts and asks this package to read one version's manifest, resolve which listed version the running TOMATO admits, read its README, or convert it through the compatibility layer.
+The open catalog comes from the `dsh-plugin-catalog` npm package on jsDelivr, with `dshmarket.com` as the fallback; star counts come from the `plugins.json` published beside it. One read keeps the newest 24 versions per plugin, a 400-character description, and its keywords. The tab renders the catalog's facts and asks this package to read one version's manifest, resolve which listed version the running TOMATO admits, read its README, or convert it through the compatibility layer.
 
 A version's compatibility uses the installer's own rule, against the `version` in the profile's `installAnchor` manifest: its `engines.tomato` range alone when the package declares one, otherwise every `@tomato/*` peer range, with the vendored Cordis packages exempt. Resolution starts from the version the reader chose, then walks the catalog's remaining versions and the older versions the registry publishes, newest first, reading at most eight manifests, and answers with the first one the running TOMATO admits. A package that only declares Tomato Harness metadata is converted on request: this package downloads that version's tarball, rejects unsafe or oversized archives, rewrites package names, peer dependencies, and text imports to the Tomato names, repacks it under one `package/` root, and returns a `file:` spec for the page's install dialog. Conversion reads and rewrites text only; it never executes package code.
 
@@ -44,8 +44,8 @@ The `tomato-market` row accepts these fields; every one has a fixed default:
 
 | Field | Default | Meaning |
 |---|---|---|
-| `indexUrls` | jsDelivr's `tomato-plugin-catalog/index.json`, then awesome-tomato-plugin.com, then dshmarket.com | Catalog mirrors in fallback order |
-| `starUrls` | jsDelivr's `tomato-plugin-catalog/plugins.json`, then awesome-tomato-plugin.com | Star-document mirrors |
+| `indexUrls` | jsDelivr's `dsh-plugin-catalog/index.json`, then dshmarket.com | Catalog mirrors in fallback order |
+| `starUrls` | jsDelivr's `dsh-plugin-catalog/plugins.json`, then awesome-tomato-plugin.com | Star-document mirrors |
 | `timeoutMs` | `20000` | Deadline of one HTTP read, body included |
 | `cacheTtlMs` | `600000` | Lifetime of a successful catalog, star, manifest, or README read |
 | `skillRoot` | `$TOMATO_HOME/skills` | Where Skill entries install |

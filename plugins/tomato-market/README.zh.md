@@ -34,7 +34,7 @@ kind: "package-reference"
 
 ### 通用目录与安装
 
-开源目录来自 jsDelivr 上的 `tomato-plugin-catalog` npm 包，依次回退到 `awesome-tomato-plugin.com` 与 `dshmarket.com`；星标来自同源发布的 `plugins.json`。一次读取为每个插件保留最新 24 个版本、400 字符的描述与关键词。标签页渲染目录事实，并向本包索取某个版本的清单、判定运行中的 TOMATO 接受哪个已列版本、读取 README，或经兼容层转换。
+开源目录来自 jsDelivr 上的 `dsh-plugin-catalog` npm 包，回退到 `dshmarket.com`；星标来自同源发布的 `plugins.json`。一次读取为每个插件保留最新 24 个版本、400 字符的描述与关键词。标签页渲染目录事实，并向本包索取某个版本的清单、判定运行中的 TOMATO 接受哪个已列版本、读取 README，或经兼容层转换。
 
 版本兼容性使用安装器自身的规则，对照 profile `installAnchor` 清单里的 `version`：包声明了 `engines.tomato` 就只看这条范围，否则检查每个 `@tomato/*` peer 范围，内置的 vendored Cordis 包除外。判定从读者选择的版本开始，然后依次尝试目录里其余版本与注册表发布的更早版本，最多读取 8 份清单，返回运行中 TOMATO 接受的第一个版本。只声明 Tomato Harness 元数据的包可以按需转换：本包下载该版本的 tarball，拒绝不安全的条目与超限的压缩包，把包名、peer 依赖与文本导入改写成 Tomato 命名，以单一 `package/` 根目录重新打包，并返回 `file:` 规格交给插件页的安装对话框。转换只读写文本，从不执行包代码。
 
@@ -44,8 +44,8 @@ kind: "package-reference"
 
 | 字段 | 默认 | 含义 |
 |---|---|---|
-| `indexUrls` | jsDelivr 的 `tomato-plugin-catalog/index.json`，其次 awesome-tomato-plugin.com、dshmarket.com | 目录镜像，按顺序回退 |
-| `starUrls` | jsDelivr 的 `tomato-plugin-catalog/plugins.json`，其次 awesome-tomato-plugin.com | 星标文档镜像 |
+| `indexUrls` | jsDelivr 的 `dsh-plugin-catalog/index.json`，其次 dshmarket.com | 目录镜像，按顺序回退 |
+| `starUrls` | jsDelivr 的 `dsh-plugin-catalog/plugins.json`，其次 awesome-tomato-plugin.com | 星标文档镜像 |
 | `timeoutMs` | `20000` | 单次 HTTP 读取（含正文）的上限 |
 | `cacheTtlMs` | `600000` | 目录、星标、清单与 README 读取成功后的缓存时间 |
 | `skillRoot` | `$TOMATO_HOME/skills` | Skill 条目的安装目录 |

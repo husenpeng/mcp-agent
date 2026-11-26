@@ -7,14 +7,13 @@ import type { HttpReader } from './http.ts'
 
 /** Catalog mirrors in fallback order; the first that answers wins. */
 export const DEFAULT_INDEX_URLS: readonly string[] = [
-  'https://cdn.jsdelivr.net/npm/tomato-plugin-catalog/index.json',
-  'https://awesome-tomato-plugin.com/index.json',
+  'https://cdn.jsdelivr.net/npm/dsh-plugin-catalog/index.json',
   'https://dshmarket.com/index.json',
 ]
 
 /** Star-count documents, in the same fallback order. */
 export const DEFAULT_STAR_URLS: readonly string[] = [
-  'https://cdn.jsdelivr.net/npm/tomato-plugin-catalog/plugins.json',
+  'https://cdn.jsdelivr.net/npm/dsh-plugin-catalog/plugins.json',
   'https://awesome-tomato-plugin.com/plugins.json',
 ]
 
