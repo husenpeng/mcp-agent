@@ -37,7 +37,3 @@ Status: implemented
 常见中转场景无需协议知识：未知主机取 OpenAI 兼容回退（多数中转站所说），已知厂商端点取其原生协议。代价是同主机多协议端点（MiniMax）可能预填错一次，目录未收录的 Anthropic 原生中转站会先回退到 OpenAI 直到用户切换——两者都就地纠正，此后选择粘滞。明面字段与失败建议是纠正路径；没有静默自动切换，也没有以不同鉴权形状重发凭据。
 
 目录新增一个 wire 可见的可选字段，SDK 消费方可读取 `sharedProtocol`，并须将其缺省视为「无建议」。创建表单的 aria 输出新增帮助按钮，由 `declared-create` Models-settings golden 钉住。建议仅供参考：`cordis.patch.yml` 与已存 profile 仍是路由服务内容的唯一权威。
-
-## Related
-
-- [第三方模型适配数据集](2026-11-19-model-adaptation-dataset.zh.md)——填充推理与 compat 的姊妹配置期建议，同样绝不建议协议。

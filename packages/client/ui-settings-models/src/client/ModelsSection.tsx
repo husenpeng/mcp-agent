@@ -29,7 +29,6 @@ import type { LlmNativeAuth, SettingsNamespaceView } from '@tomato/api-remotes/c
 // Type-only: pulls this package's SlotMap merge (the two Models child slots).
 import type {} from './slot-contract.ts'
 import { CustomProviderCard } from './CustomProviderCard.tsx'
-import { readModelPolicy } from './policy.ts'
 import { protocolAdviceByHost } from './protocol-advice.ts'
 import { deriveKeyRef, protocolChoices, providerUsable, reasoningLevelChoices } from './store.ts'
 import type { ModelsSettingsStore, ProviderRow } from './store.ts'
@@ -117,7 +116,7 @@ interface CatalogDraft {
 /** Values that vary around the shared provider-editor rendering. */
 interface ProviderEditorRenderProps extends Pick<
   ProviderEditorProps,
-  'namespace' | 'schema' | 'operations' | 't' | 'readOnly' | 'onClose' | 'policy'
+  'namespace' | 'schema' | 'operations' | 't' | 'readOnly' | 'onClose'
 > {
   target: EditorTarget
   row: ProviderRow
@@ -379,7 +378,6 @@ function Loaded({ injected, renderSlot }: { injected: ModelsSectionFace; renderS
   const piAi = state.namespaces.get('llm-pi-ai')
   const protocols = protocolChoices(piAi, schema)
   const reasoningLevels = reasoningLevelChoices(piAi, schema)
-  const policy = readModelPolicy(piAi, schema)
   // Endpoint-protocol advice for the custom-API form, derived from the same
   // directory the rows render: each catalog provider's endpoint hostname and
   // the protocol its models agree on. The form prefills from it while automatic.
@@ -452,7 +450,6 @@ function Loaded({ injected, renderSlot }: { injected: ModelsSectionFace; renderS
                   operations,
                   t,
                   readOnly: !state.writable,
-                  ...policy === undefined ? {} : { policy },
                   onClose: (changed) => { closeSetup(changed, target) },
                 })}
                 {renderSlot(
@@ -566,7 +563,6 @@ function Loaded({ injected, renderSlot }: { injected: ModelsSectionFace; renderS
                   operations,
                   t,
                   readOnly: !state.writable,
-                  ...policy === undefined ? {} : { policy },
                   onClose: (changed) => { closeEditor(changed, target) },
                 })
                 : null}
@@ -657,7 +653,6 @@ function Loaded({ injected, renderSlot }: { injected: ModelsSectionFace; renderS
                       {...draft.target.baseURLEnv === undefined ? {} : { baseURLEnv: draft.target.baseURLEnv }}
                       {...draft.target.nativeAuth === undefined ? {} : { nativeAuth: draft.target.nativeAuth }}
                       {...addRow?.credentialChecks === undefined ? {} : { credentialChecks: addRow.credentialChecks }}
-                      {...policy === undefined ? {} : { policy }}
                       t={t}
                       readOnly={!state.writable}
                       onClose={(changed) => { closeEditor(changed, draft.target) }}
@@ -687,7 +682,6 @@ function Loaded({ injected, renderSlot }: { injected: ModelsSectionFace; renderS
                       protocolAdvice={protocolAdvice}
                       reasoningLevels={reasoningLevels}
                       revision={piAi.revision}
-                      policy={policy}
                       operations={operations}
                       t={t}
                       readOnly={!state.writable}

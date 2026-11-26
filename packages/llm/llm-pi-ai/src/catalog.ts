@@ -403,11 +403,11 @@ const ANTHROPIC_COMPAT_GATE = {
   forceAdaptiveThinking: 'offer',
   allowEmptySignature: 'offer',
   supportsStrictTools: 'offer',
+  supportsMidConvoEffort: 'offer',
   sendSessionAffinityHeaders: 'withhold',
   sessionAffinityFormat: 'withhold',
   supportsMidConvoSystemMessages: 'withhold',
   supportsMidConvoToolChanges: 'withhold',
-  supportsMidConvoEffort: 'withhold',
   allowedFallbackModels: 'withhold',
 } as const satisfies Record<keyof AnthropicMessagesCompat, CompatDisposition>
 
@@ -562,6 +562,13 @@ export interface PiAiCompatProfile {
   allowEmptySignature?: boolean
   /** Whether the endpoint accepts Anthropic strict tool schemas; `anthropic-messages`. */
   supportsStrictTools?: boolean
+  /**
+   * Whether the endpoint accepts the mid-conversation output-config beta headers
+   * pi-ai sends beside `output_config.effort`; `anthropic-messages`. The
+   * installed catalog sets it for later Claude ids, so a relay whose backend
+   * refuses that beta states `false` on the route or the model.
+   */
+  supportsMidConvoEffort?: boolean
 }
 
 /** Compile-time constraint that `T` is `never`. */
@@ -880,17 +887,38 @@ function resolveModelReasoning(
 /** The compat block a materialized model carries, whichever protocol it speaks. */
 type ModelCompat = OpenAICompletionsCompat | OpenAIResponsesCompat | AnthropicMessagesCompat | BedrockCompat | MistralConversationsCompat
 
+/** The model-id markers of an Anthropic model generation that rejects disabled thinking. */
+const ADAPTIVE_THINKING_PATTERN = /^claude-(?:opus|sonnet|fable)-(?:4-[6-9]|[5-9])(?:-|$)/
+
+/**
+ * Whether a model on an Anthropic Messages route only understands adaptive
+ * thinking. Later Claude generations reject `thinking: { type: "disabled" }`
+ * with a validation error and take `output_config.effort` instead, which
+ * pi-ai sends only for a model whose compat sets this switch. pi-ai's own
+ * catalog entries carry it, but a relay route that lists a model the installed
+ * catalog does not describe inherits nothing, so the id decides here too; a
+ * layer that states the switch still wins over this inference.
+ * @param api - the model's resolved wire protocol.
+ * @param id - the model id as the route lists it.
+ * @returns the inferred `forceAdaptiveThinking`, or nothing for any other model.
+ */
+function inferredAnthropicCompat(api: string, id: string): AnthropicMessagesCompat {
+  const canonical = canonicalModelId(id)
+  if (api !== 'anthropic-messages' || !ADAPTIVE_THINKING_PATTERN.test(canonical)) return {}
+  return { forceAdaptiveThinking: true }
+}
+
 /**
  * Resolve one model's compat block from the profile's switches.
  *
  * A model switch wins over the route switch field by field; whatever neither
- * sets keeps the installed entry's value, and a field no layer decides falls
- * through to pi-ai's own detection. A model-level switch its protocol does not
- * take fails resolution — about one named model it can only be a mistake —
- * while a route-level one skips past such models, since a route default must
- * stay settable on a route whose models do not all speak one protocol. Every
- * field reaching here is offered by some protocol; {@link
- * assertOfferedCompatFields} has already refused the rest.
+ * sets keeps the installed entry's value, then the id-inferred switch, and a
+ * field no layer decides falls through to pi-ai's own detection. A model-level
+ * switch its protocol does not take fails resolution — about one named model
+ * it can only be a mistake — while a route-level one skips past such models,
+ * since a route default must stay settable on a route whose models do not all
+ * speak one protocol. Every field reaching here is offered by some protocol;
+ * {@link assertOfferedCompatFields} has already refused the rest.
  * @param provider - provider route key, for diagnostics.
  * @param entry - the configured model entry.
  * @param route - the route-level switches, when any.
@@ -920,7 +948,6 @@ function resolveModelCompat(
     }
     configured[field] = value
   }
-  if (Object.keys(configured).length === 0) return {}
   // The installed entry's compat matches the entry's OWN api — a route-level
   // `api` repoint (an anthropic catalog served through an OpenAI-compatible
   // gateway) leaves `base.compat` in the other protocol's shape, so it is
@@ -928,7 +955,9 @@ function resolveModelCompat(
   // model starts from pi-ai's baseURL-derived detection instead, which is
   // what a protocol change means for every other compat field too.
   const inherited = base?.api === api ? base.compat : undefined
-  return { compat: { ...inherited, ...configured } as ModelCompat }
+  const inferred = inferredAnthropicCompat(api, entry.id)
+  if (Object.keys(configured).length === 0 && Object.keys(inferred).length === 0) return {}
+  return { compat: { ...inherited, ...inferred, ...configured } as ModelCompat }
 }
 
 /** One route's materialized catalog, plus the request caps its profile chose. */

@@ -30,19 +30,16 @@
   en: 376f83206858b601
   zh: 38bb6993609c96a6
 /tomato-llm-pi-ai/use-this-package/run-with-reasoning-and-wire-compatibility:
-  en: b58b917e7f250aee
-  zh: aff599081bac08c3
+  en: 021360209100e4fc
+  zh: 4070a63faf2f6b1b
 /tomato-llm-pi-ai/use-this-package/change-configuration-at-runtime:
   en: 92f554e1718614ca
   zh: f17ed3ad3e5d28e2
 /tomato-llm-pi-ai/use-this-package/discover-models-from-endpoints:
   en: ac930f29006456cf
   zh: 8d37c47f02761452
-/tomato-llm-pi-ai/use-this-package/adapt-models-to-their-families-and-the-route-to-its-gateway:
-  en: e9d06b3973d5f685
-  zh: 3e83d95bb32b0ec2
 /tomato-llm-pi-ai/use-this-package/failures-and-recovery:
-  en: 8fc7eb41792c3ee6
+  en: bc1383da637c2cc4
   zh: 01592718c3a2c79f
 /tomato-llm-pi-ai/understand-the-implementation:
   en: 1598ac8a8bb9b6bf
@@ -54,8 +51,8 @@
   en: 615ca9834bf6544f
   zh: 2d70b548f99000d1
 /tomato-llm-pi-ai/understand-the-implementation/source-map:
-  en: 673ee7849c503cd2
-  zh: 2afe6ea784a7a486
+  en: 01520c709ee2202c
+  zh: de919d3f2ff61046
 /tomato-llm-pi-ai/understand-the-implementation/registration-and-directory:
   en: 841f887f6f5310fe
   zh: 3ad0c15e358069e8

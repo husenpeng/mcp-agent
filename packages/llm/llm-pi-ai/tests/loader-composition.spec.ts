@@ -197,27 +197,6 @@ describe('llm-pi-ai real dormant composition', () => {
     expect(server.headers[0]?.['user-agent']).toBe(userAgent())
   })
 
-  it('advises family adaptation data for a drafted gateway model through the registered namespace', async () => {
-    const { ctx } = await loadComposition()
-    // The dormant mount registers adaptation for the whole namespace, so a
-    // provider being added can ask before its route exists; no endpoint is read.
-    await expect(ctx.llm.adaptModels('llm-pi-ai', {
-      provider: 'blueai',
-      api: 'openai-completions',
-      models: [{ id: 'qwen4-max' }, { id: 'text-embedding-v4' }],
-    })).resolves.toEqual([
-      {
-        id: 'qwen4-max',
-        input: ['text', 'image'],
-        reasoningEfforts: { off: null, low: 'low', medium: 'medium', high: 'high', max: 'max' },
-      },
-      {
-        route: true,
-        compat: { supportsDeveloperRole: false, supportsReasoningEffort: true },
-      },
-    ])
-  })
-
   it('continues natively after max-token assembly drops a tool call, with pruned replay metadata', async () => {
     vi.stubEnv('PI_COMPOSITION_KEY', '')
     const server = await mockServer([

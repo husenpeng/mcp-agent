@@ -161,10 +161,9 @@ export type { CredentialInfo } from '@tomato/credentials/types'
 export type {
   SettingsDescribeValue, SettingsNamespaceView, SettingsPathOpView, SettingsSecretView,
 } from '@tomato/settings/types'
-// Provider registry, discovery, and adaptation vocabulary for the llm namespace.
+// Provider registry and discovery vocabulary for the llm namespace.
 export type {
   LlmConfigurableProvider, LlmDiscoveredModel,
-  LlmModelAdaptation, LlmModelAdaptationRequest, LlmModelAdaptationTarget,
   LlmModelDiscoveryRequest, LlmNativeAuth, LlmProviderInfo, ModelModality,
 } from '@tomato/llm/types'
 // Reference-discovery result vocabulary for the fileReferences and

@@ -766,6 +766,47 @@ describe('per-model reasoning efforts', () => {
     expect(declare({ high: null })).toThrow(/only "off" may leave it empty/)
     expect(declare({ high: '' })).toThrow(/must not be an empty string/)
   })
+
+  const anthropic = (id: string, compat?: LlmPiAi.PiAiCompatProfile): Record<string, LlmPiAi.PiAiProviderProfile> => ({
+    'relay-claude': {
+      api: 'anthropic-messages',
+      baseURL: 'https://relay.test',
+      ...compat === undefined ? {} : { compat },
+      models: [{ id }],
+    },
+  })
+  // pi-ai types a model's compat as the union of every protocol's switches.
+  const switchesOf = (model: Model<Api>): LlmPiAi.PiAiCompatProfile | undefined =>
+    model.compat as LlmPiAi.PiAiCompatProfile | undefined
+
+  it('forces adaptive thinking for a Claude generation a relay route lists by id', () => {
+    // Later Claude generations reject `thinking: {type: disabled}`; without the
+    // switch pi-ai answers a request that stops thinking with exactly that.
+    expect(switchesOf(modelOf(anthropic('claude-opus-5-5'), 'relay-claude'))).toMatchObject({ forceAdaptiveThinking: true })
+    expect(switchesOf(modelOf(anthropic('opus-5.5'), 'relay-claude'))).toMatchObject({ forceAdaptiveThinking: true })
+    // Generations that still take a disabled toggle keep their detection.
+    expect(switchesOf(modelOf(anthropic('claude-sonnet-4-5'), 'relay-claude'))?.forceAdaptiveThinking).toBeUndefined()
+    // A route that states the switch decides it.
+    expect(switchesOf(modelOf(anthropic('claude-opus-5-5', { forceAdaptiveThinking: false }), 'relay-claude'))
+      ?.forceAdaptiveThinking).toBe(false)
+  })
+
+  it('lets a relay withhold the output-config beta a listed Claude id inherits from the catalog', () => {
+    // The installed catalog sets the switch for later Claude ids; the beta
+    // headers it enables are refused by some relay backends while streaming.
+    expect(switchesOf(modelOf(anthropic('claude-sonnet-5-5'), 'relay-claude'))).toMatchObject({ supportsMidConvoEffort: true })
+    // A route that states the switch decides it.
+    expect(switchesOf(modelOf(anthropic('claude-sonnet-5-5', { supportsMidConvoEffort: false }), 'relay-claude'))
+      ?.supportsMidConvoEffort).toBe(false)
+    // A model may state it too, and only an Anthropic Messages model takes it.
+    const modelLevel = (compat: LlmPiAi.PiAiCompatProfile): Record<string, LlmPiAi.PiAiProviderProfile> => ({
+      'relay-claude': { api: 'anthropic-messages', baseURL: 'https://relay.test', models: [{ id: 'claude-sonnet-5-5', compat }] },
+    })
+    expect(switchesOf(modelOf(modelLevel({ supportsMidConvoEffort: false }), 'relay-claude'))?.supportsMidConvoEffort).toBe(false)
+    expect(() => modelOf({
+      'relay-chat': { api: 'openai-completions', baseURL: 'https://relay.test', models: [{ id: 'm', compat: { supportsMidConvoEffort: false } }] },
+    }, 'relay-chat')).toThrow(/its api is "openai-completions", which does not take it/)
+  })
 })
 
 describe('modelOverrides', () => {

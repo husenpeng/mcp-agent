@@ -50,8 +50,13 @@ describe('pi-ai gateway compatibility declarations', () => {
     expect(() => resolved(compat, 'anthropic-messages')).toThrow(/compat/)
   })
 
+  it('preserves a withheld output-config beta on an Anthropic Messages relay', () => {
+    expect(resolved({ supportsMidConvoEffort: false }, 'anthropic-messages'))
+      .toMatchObject({ supportsMidConvoEffort: false })
+  })
+
   it.each([
-    'supportsMidConvoEffort', 'allowedFallbackModels', 'supportsMidConvoSystemMessages',
+    'allowedFallbackModels', 'supportsMidConvoSystemMessages',
     'supportsMidConvoToolAdditions', 'supportsMidConvoToolChanges', 'sessionAffinityFormat',
   ])('withholds catalog-owned %s', (field) => {
     expect(() => resolved({ [field]: true }, 'anthropic-messages'))

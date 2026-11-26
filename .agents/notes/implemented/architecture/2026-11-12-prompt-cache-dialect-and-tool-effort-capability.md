@@ -56,4 +56,3 @@ Tool pairing was invisible in both directions. Some OpenAI-compatible relays ref
 - Cache behavior is configuration, so a probe result pastes into a route instead of requiring an adapter change.
 - The Anthropic inference is no longer the mechanism, only the fallback; a deployment that wants a different marker for the same model states it and wins.
 - A route may mix cached and uncached models, and may refuse the tool/effort pairing on one model only.
-- The partial supersession of [Model allowlist and cross-provider capability fallback](../../proposed/architecture/2026-11-05-model-allowlist-and-catalog-capability-fallback.md) is its cache bullet: the marker is no longer only inferred, it is declarable and probeable. That note stays active for the allowlist mechanism.

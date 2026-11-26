@@ -37,7 +37,3 @@ The browser derives the advice rather than receiving a computed table: [`protoco
 The common relay case needs no protocol knowledge: an unknown host takes the OpenAI-compatible fallback, which is what most relays speak, and a known vendor endpoint takes its native protocol. The cost is that a same-host multi-protocol endpoint (MiniMax) can prefill wrong once, and an Anthropic-native relay unknown to the catalog falls back to OpenAI until the user switches — both corrected in place, after which the choice sticks. The visible field and the failure suggestion are the correction paths; there is no silent auto-switch and no credential re-send under a different auth shape.
 
 The directory gains a wire-visible optional field, so SDK consumers may read `sharedProtocol` and must treat its absence as "no advice". The create form's aria output gains the help button, pinned by the `declared-create` Models-settings golden. The advice is advisory only: `cordis.patch.yml` and the stored profile remain the sole authority over what a route serves.
-
-## Related
-
-- [Third-party model adaptation dataset](2026-11-19-model-adaptation-dataset.md) — the sibling configuration-time advice that fills reasoning and compat, and likewise never proposes a protocol.

@@ -132,10 +132,13 @@
     # The pi-ai multi-provider twin. One route ships: the company relay's native
     # Anthropic Messages endpoint. Each person stores their own key under
     # BLUEAI_API_KEY on the Models page; the key never ships in the package.
-    # Model entries name only ids, so capacities, reasoning efforts, and
-    # prompt-cache behavior come from the installed first-party catalog; the
-    # native protocol carries cache breakpoints itself, which an
+    # Model entries name only ids, so capacities, prompt-cache behavior, and
+    # the adaptive-thinking switch come from the installed first-party catalog;
+    # the native protocol carries cache breakpoints itself, which an
     # OpenAI-compatible relay route would lose.
+    # Every served generation rejects `thinking: {type: disabled}` and takes
+    # `output_config.effort` instead, so the route pins `forceAdaptiveThinking`
+    # rather than leave it to the model ids.
     # A profile `llm-pi-ai` config replaces this whole config, not field by
     # field. A Models-page save writes the complete current config, this route
     # included, into the profile, which then stops tracking later edits here.
@@ -149,6 +152,8 @@
             api: anthropic-messages
             baseURL: https://bmc-llm-relay.bluemediagroup.cn
             cacheRetention: short
+            compat:
+              forceAdaptiveThinking: true
             models:
               - id: claude-opus-5-5
               - id: claude-sonnet-5-5
