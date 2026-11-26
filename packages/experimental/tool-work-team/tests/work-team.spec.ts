@@ -160,7 +160,7 @@ function openHumanTurn(stub: StubAgent): void {
   for (const admitted of claimed) stub.session.append('user/message', admitted, { surfaceOp: 'append' })
 }
 
-async function harness(config: toolWorkTeam.Config = {}) {
+async function harness(config: toolWorkTeam.ConfigInput = {}) {
   const ctx = new Context()
   await ctx.plugin(SessionStore)
   await ctx.plugin(SessionProjectionRegistry)
