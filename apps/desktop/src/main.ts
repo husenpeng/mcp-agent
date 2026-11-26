@@ -1075,9 +1075,13 @@ async function main(): Promise<void> {
     assertDesktopSender(event, ['app'])
     // The panel document is the only sender; its form arrives untyped across IPC.
     if (!isPanelForm(form)) throw new Error(`Unknown monitor panel form: ${String(form)}`)
-    // The document reports a change it made; a live panel follows at once.
-    systemMonitorPanel.resize(form)
-    systemMonitorPanel.apply()
+    // The document reports the form it now shows; a panel that has not placed
+    // its window yet still needs that report, so only a repeat of the form the
+    // window already shows is skipped.
+    if (form !== systemMonitorPanel.liveForm()) {
+      systemMonitorPanel.resize(form)
+      systemMonitorPanel.apply()
+    }
   })
   app.on('will-quit', () => { systemMonitorPanel.dispose() })
 
@@ -1249,9 +1253,11 @@ async function main(): Promise<void> {
     { label: currentDesktopLocale().messages.checkUpdatesMenu, click: () => { void openUpdatePrompt(true) } },
     ...process.platform === 'darwin' || process.platform === 'win32'
       ? [{ label: currentDesktopLocale().messages.cliCommandMenu, click: () => { void commandManager.show() } }] : [],
+    // Reloading the renderer also re-reads Host state such as the skill catalog
+    // scope, so the command stays available in packaged builds.
+    { label: currentDesktopLocale().messages.reloadPageMenu, click: () => { currentMainWindow()?.webContents.reload() } },
     ...development ? [
       { type: 'separator' as const },
-      { label: currentDesktopLocale().messages.reloadPageMenu, role: 'reload' as const },
       { label: currentDesktopLocale().messages.restartAppHostMenu, click: () => {
         if (quitting) return
         app.relaunch()
@@ -1269,6 +1275,7 @@ async function main(): Promise<void> {
       log: diagnostics,
       window: () => mainWindow,
       messages: () => currentDesktopLocale().messages,
+      restartApplication: () => { app.relaunch(); quitWithoutConfirmation() },
     }),
     { type: 'separator' },
     ...hideCommands,

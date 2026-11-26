@@ -3,7 +3,7 @@ import type { BrowserWindowConstructorOptions, Rectangle } from 'electron'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import {
   PANEL_FORM_SIZE, SystemMonitorPanel, clampPanelBounds, defaultPanelBounds,
-  fitPanelBounds, isPanelForm, panelWindowOptions, parsePanelBounds, resizePanelBounds, type PanelWindow, type SystemMonitorPanelDeps,
+  isPanelForm, panelWindowOptions, parsePanelBounds, type PanelWindow, type SystemMonitorPanelDeps,
 } from '../src/system-monitor-window.ts'
 
 const AREA: Rectangle = { x: 0, y: 25, width: 1440, height: 875 }
@@ -140,31 +140,6 @@ describe('defaultPanelBounds', () => {
   })
 })
 
-describe('resizePanelBounds', () => {
-  it('folds the card into a pill against the edge it hugs, keeping its vertical center', () => {
-    const window = fakeWindow({ x: 1_064, y: 313, width: 360, height: 480 })
-    // The card's right edge stays put and its center line is kept.
-    // The panel spans y 313..793, so the pill's center line stays at 553.
-    expect(resizePanelBounds(window, 'pill', AREA)).toEqual({
-      x: 1_064, y: 553 - PANEL_FORM_SIZE.pill.height / 2, width: 360, height: PANEL_FORM_SIZE.pill.height,
-    })
-  })
-
-  it('grows a left-hugging pill back from its left edge', () => {
-    const window = fakeWindow({ x: 20, y: 700, width: 360, height: PANEL_FORM_SIZE.pill.height })
-    // The pill spans y 700..756, so the card's center line stays at 728; the card
-    // reaches past the bottom of the work area and stops there instead.
-    expect(resizePanelBounds(window, 'card', AREA)).toEqual({ x: 20, y: 25 + 875 - 480, width: 360, height: 480 })
-  })
-
-  it('keeps a pill inside a work area shorter than the card', () => {
-    const small = { x: 0, y: 0, width: 1_000, height: 300 }
-    expect(fitPanelBounds({ x: 10, y: 250, width: 360, height: 480 }, 'pill', small)).toEqual({
-      x: 10, y: 300 - PANEL_FORM_SIZE.pill.height, width: 360, height: PANEL_FORM_SIZE.pill.height,
-    })
-  })
-})
-
 describe('isPanelForm', () => {
   it('recognizes the two forms the panel resizes between', () => {
     expect(isPanelForm('card')).toBe(true)
@@ -287,6 +262,47 @@ describe('SystemMonitorPanel', () => {
     expect(f.writes).toHaveLength(3)
     expect(f.changes).toEqual([true, false])
     expect(window.destroyed()).toBe(true)
+  })
+
+  it('keeps the position a native drag committed when the document re-reports its form', async () => {
+    const f = bench({ readBounds: () => ({ x: 40, y: 60, width: 360, height: 480 }) })
+    await f.panel.toggle()
+    f.panel.resize('card')
+    f.panel.apply()
+    const window = f.created[0]!.window
+    // The user drags the card; the native move persists it.
+    window.setBounds({ x: 300, y: 200, width: 360, height: 480 })
+    window.emit('moved')
+    // The document remounts and reports the form it already shows.
+    f.panel.resize('card')
+    f.panel.apply()
+    expect(window.getBounds()).toEqual({ x: 300, y: 200, width: 360, height: 480 })
+  })
+
+  it('closes a moved pill at the card the move would open', async () => {
+    const f = bench({ readBounds: () => ({ x: 40, y: 60, width: 360, height: 480 }) })
+    await f.panel.toggle()
+    f.panel.resize('pill')
+    f.panel.apply()
+    const window = f.created[0]!.window
+    window.setBounds({ x: 500, y: 300, width: 360, height: PANEL_FORM_SIZE.pill.height })
+    window.emit('moved')
+    f.panel.close()
+    expect(f.writes.at(-1)).toMatchObject({ x: 500, y: 300, width: 360, height: 480 })
+  })
+
+  it('folds a moved pill into the card at the pill position, not the stored one', async () => {
+    const f = bench({ readBounds: () => ({ x: 40, y: 60, width: 360, height: 480 }) })
+    await f.panel.toggle()
+    f.panel.resize('pill')
+    f.panel.apply()
+    const window = f.created[0]!.window
+    window.setBounds({ x: 500, y: 300, width: 360, height: PANEL_FORM_SIZE.pill.height })
+    window.emit('moved')
+    f.panel.resize('card')
+    f.panel.apply()
+    // The card shows fully from the pill's top-left corner.
+    expect(window.getBounds()).toMatchObject({ x: 500, y: 300, width: 360, height: 480 })
   })
 
   it('reports an externally closed window and releases the panel on dispose', async () => {

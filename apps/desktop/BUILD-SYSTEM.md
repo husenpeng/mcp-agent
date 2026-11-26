@@ -246,7 +246,7 @@ Desktop 打包的是完整 Web 应用：`prepare:tomato` 安装的生产依赖�
 
 ## 阶段 4：运行时载荷准备
 
-`packageTarget` 在调用 electron-builder 之前按顺序跑三段准备，每段都是可重放的独立脚本，并在 `packaging-runs/<timestamp>-*` 里留下事件日志。
+`packageTarget` 在调用 electron-builder 之前按顺序跑三段准备，每段都是可重放的独立脚本，并在 `packaging-runs/<timestamp>-*` 里留下事件日志。macOS unsigned 目标在打包工作区包之前还会运行 `prepare-cua-helper.ts`，按目标架构用 `build_app.py` 构建 ad-hoc 签名的 `TOMATO Computer Use.app` 并写入 `packages/experimental/cua-macos/native/bin`；正式签名产物仍由 release 工作流从 CI 产物 stage，避免本地重签覆盖已公证的 helper。
 
 ### 4.1 `prepare:runtime`（`scripts/prepare-runtime.ts`）
 
@@ -333,7 +333,7 @@ Windows 目标会对 Electron、primary-runtime、Playwright 三路并发准备�
 | `electronFuses` | `runAsNode: true` | 必须开启，宿主进程以 `ELECTRON_RUN_AS_NODE=1` 启动 |
 | `asar` | `true` | 主进程、预加载、渲染文档、tomato 树都在 ASAR 内 |
 | `files` | `lib/main.js`、`lib/splash/**`、`lib/welcome/**`、6 个 `lib/preload-*.cjs`、`renderer/**`、`package.json`、`tomato/**` + 其 `node_modules/**` | 另有两条排除：`renderer/.claude/**` 与 node_modules 的 sourcemap/tsbuildinfo |
-| `asarUnpack` | `**/*.{node,dylib,dll,so,exe}`、`**/*.so.*`、`**/spawn-helper`、`**/@vscode/ripgrep-*/bin/rg`、目标 LibreOffice 引擎；`beforePack` 追加 Office 包目录与 Windows 的全部 PE | 原生模块与可执行文件必须留在磁盘上 |
+| `asarUnpack` | `**/*.{node,dylib,dll,so,exe}`、`**/*.so.*`、`**/spawn-helper`、`**/@vscode/ripgrep-*/bin/rg`、目标 LibreOffice 引擎、`@tomato/experimental-cua-macos/native/**`；`beforePack` 追加 Office 包目录与 Windows 的全部 PE | 原生模块与可执行文件必须留在磁盘上；Computer Use helper 是 `.app`，整个 bundle 都要在 ASAR 外供 LaunchServices 打开 |
 | `extraResources` | `runtime`、`release-profile.patch.yml`、`icon.png`、Windows 的 `tray.ico` | 外置资源，不走 ASAR |
 | `mac` | `hardenedRuntime`、entitlements、`signIgnore`、`dmg` + `zip`；unsigned 时 `identity: '-'`、只出 `dmg` | 见"签名"章 |
 | `dmg` | `format: 'ULMO'`、`sign`、`writeUpdateInfo: false` | ULMO（LZMA）由本地补丁放开 |
@@ -629,6 +629,7 @@ Windows 的发布前必读是 [Windows signing and runner operations](windows-si
 | `scripts/packaging-run.mjs` / `packaging-step.mjs` | 运行目录、事件日志、脱敏、阶段超时与致命标记 |
 | `scripts/prepare-runtime.ts` | Electron / primary-runtime / Playwright / CLI 准备与 `versions.json` |
 | `scripts/prepare-package-set.ts` | tarball 闭包选择与 `desktop-packages.json` |
+| `scripts/prepare-cua-helper.ts` | unsigned macOS 打包按目标架构构建并校验 Computer Use helper |
 | `scripts/prepare-tomato.ts` | 生产依赖树安装、裁剪、签名、`desktop-runtime.json`、smoke |
 | `scripts/prepare-runtime-manifests.ts` / `prepare-runtime-patches.ts` | manifest 变换与补丁策略落盘 |
 | `scripts/runtime-file-policy.ts` / `verify-runtime-archive.ts` | 发布文件剔除规则与 ASAR 归档校验 |

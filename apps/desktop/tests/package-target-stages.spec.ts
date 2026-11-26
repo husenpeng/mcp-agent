@@ -227,7 +227,30 @@ it.each(['mac-arm64', 'mac-x64', 'win-x64'] as const)('selects branding from the
     expect(build).toBe(unsigned ? 'run build --profile local' : 'run build:official')
     expect(stages.some(stage => stage.startsWith('exec tsx apps/desktop/scripts/pack-local-packages.ts'))).toBe(unsigned)
     expect(stages.some(stage => stage.startsWith('run release:pack --family tomato'))).toBe(!unsigned)
+    const helper = `exec tsx scripts/prepare-cua-helper.ts --arch ${target === 'mac-x64' ? 'x64' : 'arm64'}`
+    expect(stages.includes(helper)).toBe(unsigned && platform === 'darwin')
+    if (unsigned && platform === 'darwin') {
+      expect(stages.indexOf(helper)).toBeLessThan(
+        stages.findIndex(stage => stage.startsWith('exec tsx apps/desktop/scripts/pack-local-packages.ts')))
+    }
   }
+})
+
+it('builds the target architecture helper before packing unsigned macOS packages', async () => {
+  const { run, stages } = supervisor()
+  await packageTarget(parseDesktopPackageInvocation(['mac-x64', '--unsigned'], 'darwin', 'arm64'), environment, run)
+  const helper = stages.indexOf('exec tsx scripts/prepare-cua-helper.ts --arch x64')
+  expect(helper).toBeGreaterThan(stages.indexOf('run build --profile local'))
+  expect(run.run.mock.calls[helper]![3].env).toMatchObject({ TOMATO_DESKTOP_UNSIGNED: '1', TOMATO_DESKTOP_TARGET_ARCH: 'x64' })
+})
+
+it('stops unsigned macOS packaging when helper preparation fails', async () => {
+  const failure = 'exec tsx scripts/prepare-cua-helper.ts --arch arm64'
+  const { run, stages } = supervisor(failure)
+  await expect(packageTarget(parseDesktopPackageInvocation(['mac-arm64', '--unsigned'], 'darwin', 'arm64'), environment, run))
+    .rejects.toThrow('stage refused')
+  expect(stages).toEqual(['run build --profile local', failure])
+  expect(writeFileSync).not.toHaveBeenCalled()
 })
 
 it.each([

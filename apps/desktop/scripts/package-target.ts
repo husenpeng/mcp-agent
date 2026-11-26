@@ -515,6 +515,9 @@ export async function packageTarget(
     catch (error) { preparationFailure ??= { error }; throw error }
   }
   const pack = async (): Promise<void> => {
+    if (target.platform === 'darwin' && invocation.unsigned) {
+      await executePreparation(['exec', 'tsx', 'scripts/prepare-cua-helper.ts', '--arch', target.arch], targetEnv)
+    }
     await executePreparation([
       ...(invocation.unsigned
         ? ['exec', 'tsx', 'apps/desktop/scripts/pack-local-packages.ts']

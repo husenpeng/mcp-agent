@@ -2,10 +2,10 @@
  * Developer mode for the Electron shell.
  *
  * Turning it on keeps DevTools reachable in a packaged build, adds a Developer
- * submenu (open DevTools, pick an element, open the log file), and records the
- * renderer console into the diagnostics log. Client bundles are served with
- * sourcemaps whose `sourcesContent` carries the original TSX, so a logged
- * `bundle:line` resolves back to the source file in DevTools → Sources.
+ * submenu (open DevTools, pick an element, reload the page, open the log file),
+ * and records the renderer console into the diagnostics log. Client bundles are
+ * served with sourcemaps whose `sourcesContent` carries the original TSX, so a
+ * logged `bundle:line` resolves back to the source file in DevTools → Sources.
  */
 
 import { shell, type BrowserWindow, type MenuItemConstructorOptions } from 'electron'
@@ -33,6 +33,12 @@ export interface DeveloperModeOptions {
   /** Window whose web contents the commands act on. */
   readonly window: () => BrowserWindow | undefined
   readonly messages: () => DesktopMessages
+  /**
+   * Restart the whole application, keeping the Host and its runtime alive.
+   * A renderer reload cannot re-read Host-held state such as the skill catalog
+   * scope, so diagnosing stale Host state needs this relaunch.
+   */
+  readonly restartApplication: () => void
 }
 
 /**
@@ -72,6 +78,11 @@ export function developerMenuItems(options: DeveloperModeOptions): MenuItemConst
         label: options.messages().developerReload,
         accelerator: 'CmdOrCtrl+R',
         click: () => { contents()?.reload() },
+      },
+      {
+        label: options.messages().reloadApplicationMenu,
+        accelerator: 'CmdOrCtrl+Alt+R',
+        click: () => { options.restartApplication() },
       },
       {
         label: options.messages().developerOpenLog,

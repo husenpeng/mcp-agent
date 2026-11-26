@@ -139,18 +139,6 @@ export function panelWindowOptions(
 }
 
 /**
- * Bounds of one form's window, keeping the edge the panel rests against and its
- * vertical center, so shrinking to a pill reads as folding in place.
- * @param window - the panel window whose current bounds anchor the new ones.
- * @param form - the form its document now shows.
- * @param area - work area the panel must stay inside.
- * @returns the clamped bounds.
- */
-export function resizePanelBounds(window: PanelWindow, form: PanelForm, area: Rectangle): Rectangle {
-  return fitPanelBounds(window.getBounds(), form, area)
-}
-
-/**
  * Bounds of one form's window around a current rectangle.
  * @param current - the rectangle the new form folds from.
  * @param form - the form to size.
@@ -238,6 +226,14 @@ export class SystemMonitorPanel {
   private form: PanelForm = 'pill'
   /** Bounds to restore when the next open expands the pill back into the card. */
   private cardBounds: Rectangle | null = null
+  /**
+   * The form the live window's bounds already show. A document reports its form
+   * on every mount, and re-applying that report would drop the position a
+   * native drag just committed; a changed form still re-places the window.
+   */
+  private shownForm: PanelForm | null = null
+  /** Whether the live window shows a corner a native move committed. */
+  private moved = false
 
   /** @param deps - platform hooks and persistence. */
   constructor(private readonly deps: SystemMonitorPanelDeps) {}
@@ -245,6 +241,15 @@ export class SystemMonitorPanel {
   /** @returns whether the panel is currently visible. */
   isOpen(): boolean {
     return this.open
+  }
+
+  /**
+   * The form the live window's bounds show, which a freshly opened window has
+   * not applied yet.
+   * @returns the shown form, or null before the panel has been placed.
+   */
+  liveForm(): PanelForm | null {
+    return this.shownForm
   }
 
   /**
@@ -269,6 +274,8 @@ export class SystemMonitorPanel {
   close(): void {
     const window = this.window
     this.window = null
+    this.shownForm = null
+    this.moved = false
     this.setOpen(false)
     if (window !== null && !window.isDestroyed()) {
       this.deps.writeBounds(this.form === 'card' ? window.getBounds() : this.cardBounds ?? window.getBounds())
@@ -288,7 +295,8 @@ export class SystemMonitorPanel {
     }
     // The document toggles show/hide itself, so the host only records the form
     // here; the window follows on its next open, or immediately through
-    // {@link apply}.
+    // {@link apply}. A report of the form already shown is the document
+    // re-mounting, not a change, so it leaves the window where the user put it.
     this.form = form
   }
 
@@ -327,16 +335,25 @@ export class SystemMonitorPanel {
     this.window = window
     // The stored bounds are what the card would open at, whatever this run shows.
     this.cardBounds = bounds
+    this.shownForm = null
+    this.moved = false
     const keep = (): void => {
-      if (this.form !== 'card') return
-      this.cardBounds = window.getBounds()
-      this.deps.writeBounds(clampPanelBounds(window.getBounds(), this.deps.readWorkArea()))
+      // A move lands at the card's own top-left corner, at the card's size.
+      const bounds = window.getBounds()
+      const card = this.form === 'card'
+        ? bounds
+        : { ...bounds, width: PANEL_FORM_SIZE.card.width, height: PANEL_FORM_SIZE.card.height }
+      this.cardBounds = clampPanelBounds(card, this.deps.readWorkArea())
+      this.deps.writeBounds(this.cardBounds)
+      this.moved = true
     }
     window.on('moved', keep)
     window.on('resized', keep)
     window.on('closed', () => {
       if (this.window === window) {
         this.window = null
+        this.shownForm = null
+        this.moved = false
         this.setOpen(false)
       }
     })
@@ -351,16 +368,36 @@ export class SystemMonitorPanel {
    * @param window - the panel window.
    */
   private applyForm(window: PanelWindow): void {
+    // A position the window is already showing is the user's: a re-mounted
+    // document reports its form again, and re-placing would drop the move a
+    // native drag committed.
+    if (this.shownForm === this.form) return
     const area = this.deps.readWorkArea()
+    // Until a native move commits a corner, the window opens at the remembered
+    // card bounds; after it, both forms share the corner the user chose.
+    const reference = this.moved
+      ? window.getBounds()
+      : this.cardBounds ?? this.deps.readBounds() ?? defaultPanelBounds(area)
     if (this.form === 'card') {
-      // The card restores the bounds it had before the pill; without any, the stored ones.
-      const stored = this.cardBounds ?? this.deps.readBounds() ?? defaultPanelBounds(area)
-      window.setBounds(stored)
-      this.cardBounds = window.getBounds()
+      // The card shows fully from the remembered top-left, at the remembered size.
+      const size = this.moved ? PANEL_FORM_SIZE.card : { width: reference.width, height: reference.height }
+      const bounds = clampPanelBounds({ x: reference.x, y: reference.y, ...size }, area)
+      window.setBounds(bounds)
+      this.cardBounds = bounds
+      this.shownForm = 'card'
       return
     }
-    // The stored card bounds stay the reference; a user move of the pill updates them.
-    window.setBounds(resizePanelBounds(window, 'pill', area))
+    // The pill rides the card's top edge, so folding and unfolding share one
+    // corner. The remembered card bounds keep their own size until a move.
+    const bounds = clampPanelBounds({ x: reference.x, y: reference.y, ...PANEL_FORM_SIZE.pill }, area)
+    window.setBounds(bounds)
+    if (!this.moved) {
+      this.cardBounds = clampPanelBounds({
+        ...bounds, width: this.cardBounds?.width ?? PANEL_FORM_SIZE.card.width,
+        height: this.cardBounds?.height ?? PANEL_FORM_SIZE.card.height,
+      }, area)
+    }
+    this.shownForm = 'pill'
   }
 
   /** @param open - publish one visibility change. */

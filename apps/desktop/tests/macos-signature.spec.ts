@@ -74,6 +74,7 @@ describe('desktop macOS release signature', () => {
     expect(config.asarUnpack).toEqual(expect.arrayContaining([
       '**/*.{node,dylib,dll,so,exe}',
       '**/@vscode/ripgrep-*/bin/rg',
+      '**/@tomato/experimental-cua-macos/native/**',
     ]))
     expect(config).toMatchObject({
       appId: RELEASE_ENVIRONMENT.TOMATO_DESKTOP_APP_ID,
