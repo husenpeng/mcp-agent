@@ -1,7 +1,7 @@
 {
   "name": "@tomato/robot-agent",
-  "description": "Agent-preset child plugin that composes a robot's mission prompt and tool and skill restrictions",
-  "version": "0.2.2-rc.5",
+  "description": "Agent-preset child plugin that composes one robot's mission, capability baseline, tool filter, and network policy",
+  "version": "0.2.2-rc.6",
   "publishConfig": {
     "access": "public"
   },
@@ -33,12 +33,16 @@
   "license": "MIT",
   "peerDependencies": {
     "@tomato/cordis": "workspace:~",
-    "@tomato/skill": "workspace:*",
     "@tomato/system-prompt": "workspace:*",
     "@tomato/tools": "workspace:*"
   },
   "dependencies": {
-    "@tomato/schemastery": "workspace:~"
+    "@tomato/schemastery": "workspace:~",
+    "@tomato/tool-bash": "workspace:*",
+    "@tomato/tool-fs": "workspace:*",
+    "@tomato/tool-pwsh": "workspace:*",
+    "@tomato/tool-skill": "workspace:*",
+    "@tomato/tool-web": "workspace:*"
   },
   "devDependencies": {
     "@tomato/agent": "workspace:*",
@@ -46,17 +50,18 @@
     "@tomato/agent-loop-testkit": "workspace:*",
     "@tomato/agent-preset-registry": "workspace:*",
     "@tomato/cordis": "workspace:~",
+    "@tomato/cordis-plugin-group": "workspace:*",
+    "@tomato/cordis-plugin-loader": "workspace:*",
+    "@tomato/experimental-robot": "workspace:*",
     "@tomato/llm": "workspace:*",
     "@tomato/llm-mock-server": "workspace:*",
+    "@tomato/scope": "workspace:*",
     "@tomato/session": "workspace:*",
     "@tomato/session-persistence": "workspace:*",
     "@tomato/session-persistence-jsonl": "workspace:*",
+    "@tomato/session-projection": "workspace:*",
     "@tomato/skill": "workspace:*",
     "@tomato/system-prompt": "workspace:*",
-    "@tomato/tools": "workspace:*",
-    "@tomato/cordis-plugin-group": "workspace:*",
-    "@tomato/cordis-plugin-loader": "workspace:*",
-    "@tomato/scope": "workspace:*",
-    "@tomato/session-projection": "workspace:*"
+    "@tomato/tools": "workspace:*"
   }
 }

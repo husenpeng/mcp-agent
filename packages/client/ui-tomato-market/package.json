@@ -1,7 +1,7 @@
 {
   "name": "@tomato/client-ui-tomato-market",
   "description": "The Marketing plugins and General plugins tabs of the tomato web Plugins page: a curated marketing catalog and the open plugin catalog, installed through the page's own dialog",
-  "version": "0.2.2-rc.5",
+  "version": "0.2.2-rc.6",
   "publishConfig": {
     "access": "public"
   },

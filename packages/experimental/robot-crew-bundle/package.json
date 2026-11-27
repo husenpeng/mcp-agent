@@ -1,7 +1,7 @@
 {
   "name": "@tomato/experimental-robot-crew-bundle",
   "description": "Optional Robot Crew layer: crew providers, the crew Remote controller, the agent crew tool, and the crew canvas with its group-chat tab",
-  "version": "0.2.2-rc.5",
+  "version": "0.2.2-rc.6",
   "icon": "./icon.svg",
   "publishConfig": {
     "access": "public"

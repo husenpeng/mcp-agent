@@ -1,7 +1,7 @@
 {
   "name": "@tomato/memory-dream",
   "description": "Offline memory consolidation (dreaming): collect a session window, backfill missing summaries, integrate across sessions, and curate the injection layer over ctx.memory",
-  "version": "0.2.2-rc.5",
+  "version": "0.2.2-rc.6",
   "publishConfig": {
     "access": "public"
   },

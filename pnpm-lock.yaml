@@ -12607,6 +12607,21 @@ importers:
       '@tomato/schemastery':
         specifier: link:../../../vendor/schemastery
         version: link:../../../vendor/schemastery
+      '@tomato/tool-bash':
+        specifier: workspace:*
+        version: link:../../shell/tool-bash
+      '@tomato/tool-fs':
+        specifier: workspace:*
+        version: link:../../fs/tool-fs
+      '@tomato/tool-pwsh':
+        specifier: workspace:*
+        version: link:../../shell/tool-pwsh
+      '@tomato/tool-skill':
+        specifier: workspace:*
+        version: link:../../skill/tool-skill
+      '@tomato/tool-web':
+        specifier: workspace:*
+        version: link:../../web/tool-web
     devDependencies:
       '@tomato/agent':
         specifier: workspace:*
@@ -12629,6 +12644,9 @@ importers:
       '@tomato/cordis-plugin-loader':
         specifier: workspace:*
         version: link:../../../vendor/loader
+      '@tomato/experimental-robot':
+        specifier: workspace:*
+        version: link:../robot
       '@tomato/llm':
         specifier: workspace:*
         version: link:../../llm/llm
