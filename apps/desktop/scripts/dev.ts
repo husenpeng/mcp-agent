@@ -4,12 +4,14 @@ import { spawn, execFileSync } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
 import { existsSync, readFileSync } from 'node:fs'
 import { createRequire } from 'node:module'
+import { homedir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { parseArgs, parseEnv } from 'node:util'
 import { DESKTOP_HOST_PROTOCOL_VERSION } from '../src/host-protocol.ts'
 import { DEVELOPMENT_RELAUNCH_ARGUMENT } from '../src/development-relaunch.ts'
 import type { DesktopRelease } from '../src/release.ts'
 import { developmentRuntimeDirectory, resolveDesktopBuildTarget } from './desktop-build-paths.mjs'
+import { copyCredentialRefs, developmentCredentialsNotice } from './development-credentials.ts'
 import { prepareDevelopmentProject } from './development-project.ts'
 import { prepareDevelopmentApp } from './development-app.ts'
 import { pnpmInvocation } from '../../../scripts/pnpm-invocation.ts'
@@ -75,7 +77,13 @@ async function runPackageScript(script: string, cwd: string): Promise<void> {
   await run(command, args, cwd)
 }
 
-async function launchElectron(): Promise<void> {
+/** Inputs the launcher computes before it starts the development shell. */
+interface LaunchOptions {
+  /** Copy the key references of the installed Harness home into the development home before launching. */
+  readonly copyCredentials: boolean
+}
+
+async function launchElectron(options: LaunchOptions): Promise<void> {
   const require = createRequire(import.meta.url)
   const electron: unknown = require('electron')
   if (typeof electron !== 'string') throw new Error('desktop development: electron executable is unavailable')
@@ -83,6 +91,13 @@ async function launchElectron(): Promise<void> {
   const rendererPort = debugPort('TOMATO_DESKTOP_RENDERER_DEBUG_PORT', 9222)
   const hostPort = debugPort('TOMATO_DESKTOP_HOST_INSPECT_PORT', 9230)
   const home = resolve(process.env.TOMATO_HOME ?? join(DEVELOPMENT_ROOT, 'home'))
+  if (options.copyCredentials) {
+    const copied = copyCredentialRefs({ source: join(homedir(), '.tomato'), target: home })
+    console.log(`desktop development: key references in ${home}: copied ${copied.copied.length} (${copied.copied.join(', ')})`
+      + (copied.kept.length === 0 ? '' : `; already stored ${copied.kept.length} (${copied.kept.join(', ')})`))
+  }
+  const credentialsNotice = developmentCredentialsNotice(home)
+  if (credentialsNotice !== undefined) console.warn(credentialsNotice)
   const userData = resolve(process.env.TOMATO_DESKTOP_USER_DATA_DIR ?? join(DEVELOPMENT_ROOT, 'electron-user-data'))
   const loginFile = DEVELOPMENT_ENV
   const login = developmentLoginEnvironment(
@@ -127,7 +142,10 @@ async function main(): Promise<void> {
   if (projection.dropped.length > 0) console.log(`desktop development: dropped inherited launcher variables: ${projection.dropped.join(', ')}`)
   const developmentFile = existsSync(DEVELOPMENT_ENV) ? parseEnv(readFileSync(DEVELOPMENT_ENV, 'utf8')) : {}
   applyEnvironmentDefaults(developmentFile)
-  const { values } = parseArgs({ options: { 'skip-build': { type: 'boolean', default: false } } })
+  const { values } = parseArgs({ options: {
+    'skip-build': { type: 'boolean', default: false },
+    'copy-credentials': { type: 'boolean', default: false },
+  } })
   if (!values['skip-build']) {
     await runPackageScript('build:artifacts', REPOSITORY_ROOT)
     await runPackageScript('build', APP_ROOT)
@@ -157,7 +175,7 @@ async function main(): Promise<void> {
     target: resolveDesktopBuildTarget(),
   })
   await preparePrimaryRuntime()
-  await launchElectron()
+  await launchElectron({ copyCredentials: values['copy-credentials'] === true })
 }
 
 await main().catch((error: unknown) => {

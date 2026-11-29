@@ -202,6 +202,8 @@ pnpm run dev:desktop
 
 开发 Harness 状态默认写入 `apps/desktop/.desktop-build/development/home`，一次性 npm 项目位于 `apps/desktop/.desktop-build/development/project`，Electron 浏览器数据则位于 `apps/desktop/.desktop-build/development/electron-user-data`。因此，会话、设置、凭据、包链接和浏览器数据都不会进入用户正常使用的 Harness home。`config/development.env` 提供本启动器的默认值；启动 shell 导出的值优先，空条目表示未设置。来源 preset 的打包与发布设置（应用标识、更新策略、签名、下载凭据）不会传入开发壳。开发壳的登录服务地址只来自 `TOMATO_DESKTOP_AUTH_SERVICE_URL` 与 `TOMATO_DESKTOP_TOMATO_WEB_URL`，默认指向本地服务；继承的 `AUTH_SERVICE_URL`、`TOMATO_WEB_URL` 与 `TOMATO_COMPANY_WEB_URL` 会被丢弃，因为启动它的 Tomato 进程会为自己的 Host 导出这些变量。本地 unsigned macOS 构建则封入 `config/unsigned-package.env` 中的地址。来自普通终端或 `config/development.env` 的显式 `TOMATO_HOME`，只会替换开发 Harness home。启动器始终丢弃继承的 `ELECTRON_RUN_AS_NODE`；在导出 `TOMATO_SESSION_ID` 的 Harness 托管终端里，还会丢弃该会话的 `TOMATO_HOME`、`TOMATO_INSTALL_DIR`、`TOMATO_NODE_EXECUTABLE`、`TOMATO_PROFILE`、`TOMATO_PROFILE_DIR`、`TOMATO_SESSION_ID`、`TOMATO_SHELL` 与 `TOMATO_WEB_URL`，只打印它们的名字，不打印值。开发 Host 监听本地回环端口 43112，除非其 `settings.json` 存了另一个 `listenPort`，因此可以与已安装的 Desktop 并存。Renderer DevTools 默认自动打开，Main、Renderer 和 tomato Host 调试端口依次为 9229、9222 和 9230。`TOMATO_DESKTOP_MAIN_INSPECT_PORT`、`TOMATO_DESKTOP_RENDERER_DEBUG_PORT` 与 `TOMATO_DESKTOP_HOST_INSPECT_PORT` 可以替换这些端口，`TOMATO_DESKTOP_OPEN_DEVTOOLS=0` 则保持 Renderer 调试窗口关闭。
 
+全新的开发 home 没有模型密钥，其中的会话在存入密钥之前都调不到模型，遇到这种情况启动器会打印一行提示。加一次 `--copy-credentials` 可把已安装 Harness home（`~/.tomato/.credentials.yaml`）里的密钥引用复制进开发 home，例如 `pnpm --filter @tomato/desktop exec tsx scripts/dev.ts --skip-build --copy-credentials`。启动器只打印复制了哪些名字，不打印值；开发 home 已存的引用保留原值。模型提供方仍要在开发应用的设置里配置。
+
 显式构建完成后，`start:desktop` 会重新生成一次性项目，并跳过构建直接启动已有产物：
 
 ```sh
