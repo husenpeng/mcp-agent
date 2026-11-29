@@ -200,7 +200,7 @@ macOS 和 Linux 从图形界面启动的程序只继承会话管理器提供的�
 pnpm run dev:desktop
 ```
 
-开发 Harness 状态默认写入 `apps/desktop/.desktop-build/development/home`，一次性 npm 项目位于 `apps/desktop/.desktop-build/development/project`，Electron 浏览器数据则位于 `apps/desktop/.desktop-build/development/electron-user-data`。因此，会话、设置、凭据、包链接和浏览器数据都不会进入用户正常使用的 Harness home。`config/development.env` 提供本启动器的默认值；启动 shell 导出的值优先，空条目表示未设置。来源 preset 的打包与发布设置（应用标识、更新策略、签名、下载凭据）不会传入开发壳。开发壳的登录服务地址只来自 `TOMATO_DESKTOP_AUTH_SERVICE_URL` 与 `TOMATO_DESKTOP_TOMATO_WEB_URL`，默认指向本地服务；继承的 `AUTH_SERVICE_URL`、`TOMATO_WEB_URL` 与 `TOMATO_COMPANY_WEB_URL` 会被丢弃，因为启动它的 Tomato 进程会为自己的 Host 导出这些变量。本地 unsigned macOS 构建则封入 `config/unsigned-package.env` 中的地址。显式 `TOMATO_HOME` 只会替换开发 Harness home。Renderer DevTools 默认自动打开，Main、Renderer 和 tomato Host 调试端口依次为 9229、9222 和 9230。`TOMATO_DESKTOP_MAIN_INSPECT_PORT`、`TOMATO_DESKTOP_RENDERER_DEBUG_PORT` 与 `TOMATO_DESKTOP_HOST_INSPECT_PORT` 可以替换这些端口，`TOMATO_DESKTOP_OPEN_DEVTOOLS=0` 则保持 Renderer 调试窗口关闭。
+开发 Harness 状态默认写入 `apps/desktop/.desktop-build/development/home`，一次性 npm 项目位于 `apps/desktop/.desktop-build/development/project`，Electron 浏览器数据则位于 `apps/desktop/.desktop-build/development/electron-user-data`。因此，会话、设置、凭据、包链接和浏览器数据都不会进入用户正常使用的 Harness home。`config/development.env` 提供本启动器的默认值；启动 shell 导出的值优先，空条目表示未设置。来源 preset 的打包与发布设置（应用标识、更新策略、签名、下载凭据）不会传入开发壳。开发壳的登录服务地址只来自 `TOMATO_DESKTOP_AUTH_SERVICE_URL` 与 `TOMATO_DESKTOP_TOMATO_WEB_URL`，默认指向本地服务；继承的 `AUTH_SERVICE_URL`、`TOMATO_WEB_URL` 与 `TOMATO_COMPANY_WEB_URL` 会被丢弃，因为启动它的 Tomato 进程会为自己的 Host 导出这些变量。本地 unsigned macOS 构建则封入 `config/unsigned-package.env` 中的地址。来自普通终端或 `config/development.env` 的显式 `TOMATO_HOME`，只会替换开发 Harness home。启动器始终丢弃继承的 `ELECTRON_RUN_AS_NODE`；在导出 `TOMATO_SESSION_ID` 的 Harness 托管终端里，还会丢弃该会话的 `TOMATO_HOME`、`TOMATO_INSTALL_DIR`、`TOMATO_NODE_EXECUTABLE`、`TOMATO_PROFILE`、`TOMATO_PROFILE_DIR`、`TOMATO_SESSION_ID`、`TOMATO_SHELL` 与 `TOMATO_WEB_URL`，只打印它们的名字，不打印值。开发 Host 监听本地回环端口 43112，除非其 `settings.json` 存了另一个 `listenPort`，因此可以与已安装的 Desktop 并存。Renderer DevTools 默认自动打开，Main、Renderer 和 tomato Host 调试端口依次为 9229、9222 和 9230。`TOMATO_DESKTOP_MAIN_INSPECT_PORT`、`TOMATO_DESKTOP_RENDERER_DEBUG_PORT` 与 `TOMATO_DESKTOP_HOST_INSPECT_PORT` 可以替换这些端口，`TOMATO_DESKTOP_OPEN_DEVTOOLS=0` 则保持 Renderer 调试窗口关闭。
 
 显式构建完成后，`start:desktop` 会重新生成一次性项目，并跳过构建直接启动已有产物：
 
@@ -303,7 +303,7 @@ macOS 在安装准备阶段等待产品主窗口退出全屏，再显示重启�
 
 Electron 主进程在启动时读取一次 `app.getPath('userData')/desktop/settings.json`，独立于 Host 和 Cordis 配置。打包应用默认路径为 Windows 的 `%APPDATA%\@tomato\@tomato/desktop\desktop\settings.json` 和 macOS 的 `~/Library/Application Support/@tomato/desktop/desktop/settings.json`。开发模式使用启动器打印的 `userData` 路径。`TOMATO_HOME` 不改变此文件的位置。
 
-首次启动（包括升级后首次启动）时，Desktop 会在文件缺失时创建以下内容：
+首次启动（包括升级后首次启动）时，Desktop 会在文件缺失时创建以下内容；未打包的开发壳会把 `listenPort` 写为 `43112`：
 
 ```json
 {
@@ -330,9 +330,9 @@ Electron 主进程在启动时读取一次 `app.getPath('userData')/desktop/sett
 
 | 字段 | 默认值 | 含义 |
 |---|---|---|
-| `listenPort` | `43110` | 作为 `--port` 交给 Host 的本地回环端口；`0` 表示由操作系统分配。已配对的手机需要一个稳定地址来挂转发。 |
+| `listenPort` | `43110`（未打包的开发壳为 `43112`） | 作为 `--port` 交给 Host 的本地回环端口；`0` 表示由操作系统分配。已配对的手机需要一个稳定地址来挂转发。开发壳使用自己的端口，因此可以与已安装的 Desktop 并存。 |
 | `keepAwake` | `false` | 持有 `prevent-app-suspension` 电源断言：系统保持活跃，显示器仍可关闭。 |
-| `launchAtLogin` | `false` | 把应用注册为登录项。 |
+| `launchAtLogin` | `false` | 把应用注册为登录项；未打包的开发壳只在该值为 `true` 时才注册。 |
 | `trustedHosts` | `[]` | 除回环地址和绑定地址外，`/api` 浏览器信任栅栏额外接受的权威，每项对应一个 `--trusted-host`。转发主机若以自己的主机名访问，就必须把该名字写在这里。 |
 | `tunnel` | `false` | 由壳托管一条 Cloudflare quick tunnel，让设置页能把可从其他网络访问的链接交给已配对的手机。隧道指向回环监听，主机名每次启动都会变；`cloudflared` 从 `PATH` 或 Homebrew 目录查找。 |
 

@@ -8,6 +8,12 @@ import { join } from 'node:path'
 /** Default loopback port the Desktop Host listens on, so a paired phone reaches a stable address. */
 export const DEFAULT_REMOTE_LISTEN_PORT = 43_110
 
+/**
+ * Default loopback port of an unpackaged development shell. The shell runs beside the installed
+ * application, whose Host already listens on `DEFAULT_REMOTE_LISTEN_PORT`.
+ */
+const DEVELOPMENT_REMOTE_LISTEN_PORT = 43_112
+
 /** Resolved shell preferences; absent fields use the defaults without rewriting existing files. */
 export interface DesktopSettings {
   readonly updates: {
@@ -53,10 +59,11 @@ const defaults: DesktopSettings = {
  * A rejected field throws so the caller's existing failure path logs once and
  * uses the whole default document, rather than silently mixing sources.
  * @param value - the parsed `remote` member, or undefined when absent.
+ * @param defaultListenPort - Port used when the document stores none.
  * @returns the resolved remote posture.
  */
-function readRemote(value: unknown): DesktopSettings['remote'] {
-  if (value === undefined) return defaults.remote
+function readRemote(value: unknown, defaultListenPort: number): DesktopSettings['remote'] {
+  if (value === undefined) return { ...defaults.remote, listenPort: defaultListenPort }
   if (!record(value)) throw new Error('remote must be a JSON object')
   const listenPort = value.listenPort
   if (listenPort !== undefined
@@ -79,7 +86,7 @@ function readRemote(value: unknown): DesktopSettings['remote'] {
   if (tunnel !== undefined && typeof tunnel !== 'boolean') throw new Error('remote.tunnel must be true or false')
   const tunnelEnabled = tunnel ?? defaults.remote.tunnel
   return {
-    listenPort: listenPort ?? DEFAULT_REMOTE_LISTEN_PORT,
+    listenPort: listenPort ?? defaultListenPort,
     keepAwake: boolean('keepAwake', defaults.remote.keepAwake),
     launchAtLogin: boolean('launchAtLogin', defaults.remote.launchAtLogin),
     trustedHosts: hosts ?? defaults.remote.trustedHosts,
@@ -121,17 +128,21 @@ export function writeDesktopSettings(userData: string, patch: DesktopSettingsPat
 /**
  * Read shell settings, creating the default document exclusively when missing.
  * @param userData - Electron's userData directory, independent of TOMATO_HOME.
- * @returns Validated settings, or defaults when reading, creating or validating fails; changes require a restart.
+ * @param options - `development` is `true` for an unpackaged development shell, which uses the development
+ * defaults: its Host listens on a port beside the installed application's. A stored `listenPort` still wins.
+ * @returns Validated settings, or the selected defaults when reading, creating or validating fails; changes require a restart.
  */
-export function readDesktopSettings(userData: string): DesktopSettings {
+export function readDesktopSettings(userData: string, options: { readonly development?: boolean } = {}): DesktopSettings {
   const directory = join(userData, 'desktop')
   const path = join(directory, 'settings.json')
+  const listenPort = options.development === true ? DEVELOPMENT_REMOTE_LISTEN_PORT : DEFAULT_REMOTE_LISTEN_PORT
+  const selectedDefaults: DesktopSettings = { updates: defaults.updates, remote: { ...defaults.remote, listenPort } }
   try {
     let raw: string
     try { raw = readFileSync(path, 'utf8') } catch (error) {
       if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error
       mkdirSync(directory, { recursive: true, mode: 0o700 })
-      try { writeFileSync(path, `${JSON.stringify(defaults, null, 2)}\n`, { flag: 'wx', mode: 0o600 }) } catch (error) {
+      try { writeFileSync(path, `${JSON.stringify(selectedDefaults, null, 2)}\n`, { flag: 'wx', mode: 0o600 }) } catch (error) {
         // An existing document belongs to the user, including one created during initialization.
         if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw error
       }
@@ -147,7 +158,7 @@ export function readDesktopSettings(userData: string): DesktopSettings {
     }
     return {
       updates: { allowTestAuthPopupWindow: allow ?? false },
-      remote: readRemote(value.remote),
+      remote: readRemote(value.remote, listenPort),
     }
   } catch (error) {
     try {
@@ -156,6 +167,6 @@ export function readDesktopSettings(userData: string): DesktopSettings {
       // Diagnostic output is best effort; its failure must not make optional settings fatal.
       // TODO: Persist settings diagnostics when console output is unavailable, without blocking startup.
     }
-    return defaults
+    return selectedDefaults
   }
 }

@@ -522,6 +522,43 @@ describe('desktop main startup', () => {
     })
   })
 
+  function storeRemote(remote: Record<string, unknown>): void {
+    const directory = join(harness.app.getPath('userData'), 'desktop')
+    mkdirSync(directory, { recursive: true })
+    writeFileSync(join(directory, 'settings.json'), JSON.stringify({ remote }))
+  }
+
+  it.each([[true, '43110'], [false, '43112']] as const)('hands the Host the default listen port of its shell kind (packaged=%s)', async (packaged, port) => {
+    harness.app.isPackaged = packaged
+    await readyForUpdate()
+    expect(harness.hosts[0]!.environment?.TOMATO_DESKTOP_LISTEN_PORT).toBe(port)
+  })
+
+  it('hands an unpackaged Host the listen port stored in its settings', async () => {
+    harness.app.isPackaged = false
+    storeRemote({ listenPort: 43_110 })
+    await readyForUpdate()
+    expect(harness.hosts[0]!.environment?.TOMATO_DESKTOP_LISTEN_PORT).toBe('43110')
+  })
+
+  it('registers no login item for an unpackaged shell that did not ask for one', async () => {
+    harness.app.isPackaged = false
+    await readyForUpdate()
+    expect(harness.app.setLoginItemSettings).not.toHaveBeenCalled()
+  })
+
+  it('registers the login item an unpackaged shell asks for', async () => {
+    harness.app.isPackaged = false
+    storeRemote({ launchAtLogin: true })
+    await readyForUpdate()
+    expect(harness.app.setLoginItemSettings).toHaveBeenCalledExactlyOnceWith({ openAtLogin: true })
+  })
+
+  it('clears the login item of a packaged shell that did not ask for one', async () => {
+    await readyForUpdate()
+    expect(harness.app.setLoginItemSettings).toHaveBeenCalledExactlyOnceWith({ openAtLogin: false })
+  })
+
   it('starts the Host with authentication popups disabled when local settings are invalid', async () => {
     configureTestAuthPopup(false)
     const path = join(harness.app.getPath('userData'), 'desktop', 'settings.json')

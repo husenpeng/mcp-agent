@@ -42,6 +42,49 @@ it('creates a discoverable default file on first launch without touching other p
   expect(readFileSync(join(userData, 'keybindings.json'), 'utf8')).toBe('existing shortcuts\n')
 })
 
+it('creates the development default document for an unpackaged shell', () => {
+  const { userData, path } = fixture()
+  rmSync(join(userData, 'desktop'), { recursive: true })
+  expect(readDesktopSettings(userData, { development: true })).toEqual({
+    updates: { allowTestAuthPopupWindow: false },
+    remote: { listenPort: 43_112, keepAwake: false, launchAtLogin: false, trustedHosts: [], tunnel: false },
+  })
+  expect(readFileSync(path, 'utf8')).toBe(`{
+  "updates": {
+    "allowTestAuthPopupWindow": false
+  },
+  "remote": {
+    "listenPort": 43112,
+    "keepAwake": false,
+    "launchAtLogin": false,
+    "trustedHosts": [],
+    "tunnel": false
+  }
+}
+`)
+})
+
+it('selects the packaged defaults for development: false', () => {
+  const { userData } = fixture()
+  expect(readDesktopSettings(userData, { development: false }).remote.listenPort).toBe(43_110)
+})
+
+it('reads the document another launch created during initialization', () => {
+  const { userData, path } = fixture()
+  const write = fs.writeFileSync
+  vi.spyOn(fs, 'writeFileSync').mockImplementation((file, data, options) => {
+    // Another launch wrote its document between the failed read and the exclusive create.
+    if (file !== path) {
+      write(file, data, options)
+      return
+    }
+    write(path, '{"remote":{"listenPort":43112}}')
+    throw Object.assign(new Error('file exists'), { code: 'EEXIST' })
+  })
+  expect(readDesktopSettings(userData).remote.listenPort).toBe(43_112)
+  expect(console.warn).not.toHaveBeenCalled()
+})
+
 it.each(['{}', '{"updates": {}}', '{"other": 1, "updates": {"other": true}}'])('defaults an older document without rewriting it: %s', (raw) => {
   const { userData, path } = fixture()
   writeFileSync(path, raw)
@@ -49,6 +92,36 @@ it.each(['{}', '{"updates": {}}', '{"other": 1, "updates": {"other": true}}'])('
     updates: { allowTestAuthPopupWindow: false },
     remote: { listenPort: 43_110, keepAwake: false, launchAtLogin: false, trustedHosts: [], tunnel: false },
   })
+  expect(readFileSync(path, 'utf8')).toBe(raw)
+})
+
+const developmentRemote = { listenPort: 43_112, keepAwake: false, launchAtLogin: false, trustedHosts: [], tunnel: false }
+
+it.each([
+  ['{}', developmentRemote],
+  ['{"updates": {}}', developmentRemote],
+  ['{"remote": {}}', developmentRemote],
+  ['{"other": 1, "remote": {"keepAwake": true}}', { ...developmentRemote, keepAwake: true }],
+] as const)('resolves a missing listenPort to the development port without rewriting the document: %s', (raw, remote) => {
+  const { userData, path } = fixture()
+  writeFileSync(path, raw)
+  expect(readDesktopSettings(userData, { development: true }).remote).toEqual(remote)
+  expect(readFileSync(path, 'utf8')).toBe(raw)
+})
+
+it.each([43_110, 0, 65_535])('keeps a stored listenPort %i over the development default', (listenPort) => {
+  const { userData, path } = fixture()
+  writeFileSync(path, JSON.stringify({ remote: { listenPort } }))
+  expect(readDesktopSettings(userData, { development: true }).remote.listenPort).toBe(listenPort)
+})
+
+it('uses the development defaults for an unpackaged shell whose document is invalid', () => {
+  const { userData, path } = fixture()
+  const raw = '{"remote":{"listenPort":"43110"}}'
+  writeFileSync(path, raw)
+  expect(readDesktopSettings(userData, { development: true }))
+    .toEqual({ updates: { allowTestAuthPopupWindow: false }, remote: developmentRemote })
+  expect(console.warn).toHaveBeenCalledWith(expect.stringContaining(path), expect.any(Error))
   expect(readFileSync(path, 'utf8')).toBe(raw)
 })
 

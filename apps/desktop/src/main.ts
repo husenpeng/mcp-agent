@@ -384,9 +384,11 @@ function createWindow(preload: string, show = false, primary = false): BrowserWi
  * turn off, which is what a Host serving a paired phone needs: the display going
  * dark must not suspend the process holding the agent loop.
  * @param remote - the validated `remote` section of the shell settings.
+ * @param development - Whether this is an unpackaged development shell. macOS refuses to change the login item of
+ * its disposable bundle and logs a permission error, so that shell makes this call only when `launchAtLogin` is set.
  */
-function applyRemotePosture(remote: DesktopSettings['remote']): void {
-  app.setLoginItemSettings({ openAtLogin: remote.launchAtLogin })
+function applyRemotePosture(remote: DesktopSettings['remote'], development: boolean): void {
+  if (!development || remote.launchAtLogin) app.setLoginItemSettings({ openAtLogin: remote.launchAtLogin })
   if (!remote.keepAwake) return
   // Process exit releases the assertion; the handler keeps an explicit owner for
   // the ordinary quit path so a later release cannot act on a recycled id.
@@ -395,16 +397,16 @@ function applyRemotePosture(remote: DesktopSettings['remote']): void {
 }
 
 async function main(): Promise<void> {
-  const desktopSettings = readDesktopSettings(app.getPath('userData'))
+  const development = !app.isPackaged
+  const desktopSettings = readDesktopSettings(app.getPath('userData'), { development })
   // A settings-driven restart reopens the tunnel once without making it permanent.
   const resumeTunnel = consumeTunnelResume(app.getPath('userData'))
-  applyRemotePosture(desktopSettings.remote)
+  applyRemotePosture(desktopSettings.remote, development)
   void pruneCrashReports(app.getPath('logs'))
   const journalDirectory = process.env.TOMATO_DESKTOP_UPDATE_JOURNAL_DIR
   const updateJournal = journalDirectory === undefined ? undefined : new DesktopUpdateJournal(journalDirectory, app.getVersion())
   const resources = runtimeResources()
   const paths = resolveDesktopPaths()
-  const development = !app.isPackaged
   const developerMode = developerModeEnabled(process.env, development)
   diagnostics.write('info', `shell started (version ${app.getVersion()}, developer=${String(developerMode)})`, {
     electron: process.versions.electron, node: process.versions.node, platform: process.platform,

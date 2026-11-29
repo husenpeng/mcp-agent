@@ -15,7 +15,7 @@ import { prepareDevelopmentApp } from './development-app.ts'
 import { pnpmInvocation } from '../../../scripts/pnpm-invocation.ts'
 import { preparePrimaryRuntime } from './prepare-primary-runtime.ts'
 import { developmentLoginEnvironment, withoutHostLogin } from './development-login.ts'
-import { withoutReleaseSettings } from './development-environment.ts'
+import { withoutHarnessSession, withoutReleaseSettings } from './development-environment.ts'
 
 const APP_ROOT = resolve(import.meta.dirname, '..')
 const REPOSITORY_ROOT = resolve(APP_ROOT, '..', '..')
@@ -121,6 +121,10 @@ async function launchElectron(): Promise<void> {
 }
 
 async function main(): Promise<void> {
+  // Dropped before the development file applies, so that file can still supply TOMATO_HOME.
+  const projection = withoutHarnessSession(process.env)
+  for (const name of projection.dropped) delete process.env[name]
+  if (projection.dropped.length > 0) console.log(`desktop development: dropped inherited launcher variables: ${projection.dropped.join(', ')}`)
   const developmentFile = existsSync(DEVELOPMENT_ENV) ? parseEnv(readFileSync(DEVELOPMENT_ENV, 'utf8')) : {}
   applyEnvironmentDefaults(developmentFile)
   const { values } = parseArgs({ options: { 'skip-build': { type: 'boolean', default: false } } })
