@@ -1,0 +1,13 @@
+{
+  "name": "@local/tomato-tester-preset",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Tester agent preset: a child agent that runs the checks deciding whether a change is done and reports what it observed.",
+  "type": "module",
+  "tomato": {
+    "manifestVersion": 1,
+    "bundle": {
+      "patch": "./cordis.patch.yml"
+    }
+  }
+}

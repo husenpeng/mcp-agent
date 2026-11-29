@@ -1,0 +1,294 @@
+# 测试映射表：一次改动碰了哪些路径，对应要跑哪些检查。
+# 使用方是 `tester` 预设（plugins/tester-preset）：plan 模式按 `when` 匹配并列出检查，
+# run 模式执行批准后的 `run`。
+#
+# 路径匹配
+# - `when` 是相对仓库根的 glob 列表；`**` 跨目录且可匹配零层，`*` 不跨目录。
+# - 任一模式命中任一范围内路径，该规则就适用；所有适用的规则都生效，按文件顺序。
+# - `*` 按出现顺序填入 `captures` 里的名字，名字用完后的 `*` 任意匹配；`{path}` 是命中的完整路径。
+#
+# 渲染
+# - 不写 `arg`：每个命中路径渲染一条 `run`，相同的命令只留一条。
+# - 写 `arg`：所有命中合成一条命令，`run` 里的 `{args}` 是逐个命中渲染出的 `arg`，用空格连接。
+#
+# 字段
+# - tier：fast（几十秒内，无凭据）、slow（一分钟以上，无凭据）、external（真实模型或远端服务）。
+# - default：向用户询问时是否默认勾选。
+# - supersedes：本规则适用时，列出的规则不列出。
+# - requires: artifacts：需要新的构建产物。plan 模式会带上下面的 build-artifacts 规则，run 模式会先跑它。
+# - `when` 为空的规则不按路径适用，只由 requires: artifacts 带入。
+# - 没有规则命中时 checks 为空。
+version: 1
+
+rules:
+  # ── 构建 ──
+  # plan 模式里不默认勾选。run 模式批准了 requires: artifacts 的检查时，会自动先跑它，
+  # 并在结果里标 implied: true。
+  - id: build-artifacts
+    title: 构建产物
+    when: []
+    run: pnpm run build:artifacts
+    tier: slow
+    default: false
+
+  # ── TypeScript ──
+  - id: ts-typecheck
+    title: 仓库增量类型检查
+    when: ['**/*.ts', '**/*.tsx', '**/*.mts', '**/*.cts']
+    run: pnpm run typecheck
+    tier: slow
+    default: true
+
+  - id: ts-build
+    title: 构建并检查脚本、测试和应用
+    when:
+      - scripts/**/*.ts
+      - '**/tests/**/*.ts'
+      - '**/tests/**/*.tsx'
+      - apps/web/**/*.ts
+      - apps/web/**/*.tsx
+      - apps/cli/**/*.ts
+      - apps/desktop/**/*.ts
+      - apps/desktop-host/**/*.ts
+      - '**/tsconfig*.json'
+      - '**/package.json'
+      - pnpm-lock.yaml
+      - pnpm-workspace.yaml
+    run: pnpm run build
+    tier: slow
+    default: true
+    supersedes: [ts-typecheck]
+
+  - id: package-tests
+    title: 所属包的单测
+    when: 'packages/*/*/src/**'
+    captures: [group, package]
+    arg: packages/{group}/{package}/tests
+    run: pnpm exec vitest run {args}
+    tier: fast
+    default: true
+
+  - id: package-coverage
+    title: 所属包的逐文件覆盖率
+    when: 'packages/*/*/src/**'
+    captures: [group, package]
+    arg: packages/{group}/{package}/tests --coverage --coverage.include='packages/{group}/{package}/src/**/*.ts'
+    run: pnpm exec vitest run {args}
+    tier: slow
+    default: false
+
+  - id: changed-specs
+    title: 改动到的测试文件
+    when: ['**/*.spec.ts', '**/*.spec.tsx']
+    arg: '{path}'
+    run: pnpm exec vitest run {args}
+    tier: fast
+    default: true
+
+  - id: script-spec
+    title: 脚本自带的 spec
+    when: 'scripts/*.ts'
+    captures: [name]
+    run: pnpm exec vitest run scripts/{name}.spec.ts
+    tier: fast
+    default: true
+
+  # ── 文档与语言包 ──
+  - id: docs-sync
+    title: 文档全量门禁
+    when: ['**/*.md', '**/*.i18n.yaml', 'docs/**']
+    run: pnpm run doc-sync
+    tier: slow
+    default: true
+
+  - id: docs-quick
+    title: 文档快速检查（不含 doc-typecheck）
+    when: ['**/*.md', '**/*.i18n.yaml', 'docs/**']
+    run: pnpm run test:docs
+    tier: fast
+    default: false
+
+  - id: i18n
+    title: 语言包与配对检查
+    when: ['**/*.zh.md', '**/*.i18n.yaml', '**/locale/**']
+    run: pnpm run check:i18n
+    tier: fast
+    default: true
+
+  # ── 客户端界面 ──
+  - id: ui-lint
+    title: Lint
+    when: ['packages/client/**', 'apps/web/**']
+    run: pnpm run lint
+    tier: slow
+    default: true
+
+  - id: ui-i18n
+    title: 界面文案必须走语言包
+    when: ['packages/client/**', 'apps/web/**']
+    run: pnpm run verify-client-ui-i18n
+    tier: fast
+    default: true
+
+  - id: web-snapshots
+    title: Web 浏览器快照（先全量构建）
+    when: ['packages/client/**', 'apps/web/**']
+    run: pnpm run test:web
+    tier: slow
+    default: false
+
+  # ── 录制会话回放与期望输出 ──
+  - id: snapshot-sdk
+    title: TypeScript SDK 录制会话回放
+    when: ['packages/sdk/**']
+    run: pnpm run test:snapshot snapshots/sdk
+    tier: slow
+    default: false
+    requires: artifacts
+
+  - id: snapshot-acp
+    title: ACP 录制会话回放
+    when: ['packages/acp/**']
+    run: pnpm run test:snapshot snapshots/acp
+    tier: slow
+    default: false
+    requires: artifacts
+
+  - id: snapshot-session
+    title: 进程级录制会话回放
+    when:
+      - packages/core/**
+      - packages/session/**
+      - packages/llm/**
+      - packages/fs/**
+      - packages/shell/**
+      - packages/subprocess/**
+      - packages/skill/**
+      - packages/compaction/**
+      - packages/context/**
+      - packages/subagent/**
+      - packages/workflow/**
+      - apps/cli/**
+    run: pnpm run test:snapshot snapshots/session
+    tier: slow
+    default: false
+    requires: artifacts
+
+  - id: expected-output
+    title: CLI 与进程的期望输出
+    when: ['apps/cli/**', 'scripts/**']
+    run: pnpm run test:expected
+    tier: slow
+    default: false
+    requires: artifacts
+
+  # ── 真实模型 ──
+  # 本仓约定：e2e 用根目录 .env 里的本地模型配置，不依赖 DEEPSEEK_API_KEY。
+  # TOMATO_E2E_MAX_WORKERS=2：网关对单个 key 限流，并发高了会失败。
+  # 没有凭据时套件会整段跳过，tester 会报 vacuous，不算通过。
+  - id: e2e-file
+    title: 改动到的真实模型 e2e
+    when:
+      - packages/*/*/tests/**/*.e2e.ts
+      - apps/cli/tests/**/*.e2e.ts
+      - apps/desktop/tests/**/*.e2e.ts
+    arg: '{path}'
+    run: TOMATO_E2E_MAX_WORKERS=2 pnpm run test:e2e {args}
+    tier: external
+    default: false
+
+  - id: e2e-llm
+    title: LLM 适配层的真实模型 e2e（整条 lane）
+    when: ['packages/llm/*/src/**']
+    run: TOMATO_E2E_MAX_WORKERS=2 pnpm run test:e2e
+    tier: external
+    default: false
+
+  # ── 配置与清单 ──
+  - id: cordis-config
+    title: Cordis 配置校验
+    when: ['**/cordis*.yml', 'apps/cli/config/**']
+    run: pnpm run verify-cordis-config
+    tier: fast
+    default: true
+
+  - id: tsconfig-paths
+    title: tsconfig 路径表是最新的
+    when: ['tsconfig*.json', '**/tsconfig*.json']
+    run: pnpm run verify-tsconfig-paths
+    tier: fast
+    default: true
+
+  - id: hygiene
+    title: 包清单与依赖检查
+    when: ['**/package.json', pnpm-lock.yaml, pnpm-workspace.yaml]
+    run: pnpm run hygiene
+    tier: slow
+    default: true
+
+  - id: vendor-manifest
+    title: vendor 清单检查
+    when: ['vendor/**']
+    run: bash scripts/check-vendor-manifest.sh
+    tier: fast
+    default: true
+
+  - id: persistence
+    title: 持久化类型变更确认
+    when: ['docs/persistence-changes/**', 'packages/session/session-format*/**']
+    run: pnpm run verify-persistence-changes
+    tier: fast
+    default: true
+
+  # ── 其他语言与平台 ──
+  - id: native-build
+    title: 原生插件构建
+    when: ['native/**']
+    run: pnpm run build:native-system
+    tier: slow
+    default: true
+
+  - id: python-tests
+    title: Python SDK 测试
+    when: ['python/**']
+    run: uv run --python 3.10 --group test --project python/sdk pytest
+    tier: slow
+    default: true
+
+  - id: ios-lint
+    title: iOS SwiftLint
+    when: ['apps/ios/**']
+    run: pnpm run ios:lint
+    tier: fast
+    default: true
+
+  # ios:format 会改写文件，这里加 --lint 只报告不改写。
+  - id: ios-format
+    title: iOS SwiftFormat（只检查）
+    when: ['apps/ios/**']
+    run: pnpm run ios:format --lint
+    tier: fast
+    default: true
+
+  # ── CI 策略与性能 ──
+  - id: approval-policy
+    title: 审批权重策略测试
+    when: ['.github/review-ownership/**']
+    run: pnpm run test:approval-policy
+    tier: fast
+    default: true
+
+  - id: issue-management
+    title: Issue 生命周期策略测试
+    when: ['.github/issue-management/**']
+    run: pnpm run test:issue-management
+    tier: fast
+    default: true
+
+  # CI 的 Linux gate 负责这条；本地结果只作参考。
+  - id: bench
+    title: 性能基准
+    when: ['benchmarks/**']
+    run: pnpm run test:bench
+    tier: slow
+    default: false
