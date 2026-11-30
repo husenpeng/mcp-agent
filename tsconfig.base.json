@@ -141,6 +141,9 @@
       "@tomato/experimental-robot-remote/client": [
         "./packages/experimental/robot-remote/src/client/index.ts"
       ],
+      "@tomato/experimental-robot-crew-remote/client": [
+        "./packages/experimental/experimental-robot-crew-remote/src/client/index.ts"
+      ],
       "@tomato/evolve-detector": [
         "./packages/experimental/evolve-detector/src/index.ts"
       ],
@@ -522,6 +525,9 @@
       "@tomato/api-robot-controller/types": [
         "./packages/api/robot-controller/src/types.ts"
       ],
+      "@tomato/api-robot-crew-controller/client": [
+        "./packages/api/api-robot-crew-controller/src/client/index.ts"
+      ],
       "@tomato/api-session-controller": [
         "./packages/api/session-controller/src/index.ts"
       ],
@@ -894,6 +900,9 @@
       ],
       "@tomato/client-ui-image-evidence/client": [
         "./packages/client/ui-image-evidence/src/client/index.ts"
+      ],
+      "@tomato/client-ui-robot-crew/client": [
+        "./packages/client/client-ui-robot-crew/src/client/index.ts"
       ],
       "@tomato/client-ui-attachment": [
         "./packages/client/ui-attachment/src"

@@ -40,7 +40,6 @@ export const PRODUCT_PACKAGE_POLICY: Readonly<Record<string, ProductPackagePolic
   'packages/llm/image-evidence': { category: 'optional', reason: 'Opt-in text evidence bridge for pasted images; the default route keeps native vision input.' },
   'packages/marketing/marketing': { category: 'optional', reason: 'Ad and marketing integration plugin whose MCP servers stay off until configured.' },
   'packages/client/ui-settings-account': { category: 'optional', reason: 'Tomato account UI replaces the account section; retained as a non-default upstream package.' },
-  'packages/host/product-telemetry-otel': { category: 'optional', reason: 'Tomato sends its own OTLP spans; the upstream product telemetry row stays off.' },
   'packages/session/session-telemetry': { category: 'optional', reason: 'Tomato uses its own OTLP reporter; the upstream session telemetry seam stays off.' },
   'packages/session/session-telemetry-otel': { category: 'optional', reason: 'Tomato uses its own OTLP reporter; the upstream OTel upload stays off.' },
   'packages/telemetry/otel': { category: 'optional', reason: 'Tomato telemetry posts directly to its relay; the upstream OTel service is not mounted by default.' },

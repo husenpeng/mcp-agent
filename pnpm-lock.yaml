@@ -12700,10 +12700,10 @@ importers:
         specifier: workspace:~
         version: link:../../../vendor/cordis
       '@tomato/cordis-plugin-group':
-        specifier: workspace:*
+        specifier: workspace:~
         version: link:../../../vendor/group
       '@tomato/cordis-plugin-loader':
-        specifier: workspace:*
+        specifier: workspace:~
         version: link:../../../vendor/loader
       '@tomato/experimental-robot':
         specifier: workspace:*
@@ -20996,6 +20996,9 @@ importers:
       '@tomato/agent-preset-registry':
         specifier: workspace:*
         version: link:../../packages/preset/agent-preset-registry
+      '@tomato/agent-team':
+        specifier: workspace:*
+        version: link:../../packages/team/agent-team
       '@tomato/agent-tool-presentation':
         specifier: workspace:*
         version: link:../../packages/core/agent-tool-presentation
@@ -21095,6 +21098,9 @@ importers:
       '@tomato/deepseek-llm-api-extensions':
         specifier: workspace:*
         version: link:../../packages/llm/deepseek-llm-api-extensions
+      '@tomato/error':
+        specifier: workspace:*
+        version: link:../../packages/util/error
       '@tomato/file-reference':
         specifier: workspace:*
         version: link:../../packages/context/file-reference
