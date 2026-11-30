@@ -285,26 +285,8 @@ function createWindow(preload: string, show = false, primary = false): BrowserWi
     },
   })
   window.webContents.setWindowOpenHandler(({ url }) => {
-    // Temporary diagnostic for a stray browser handoff; the launch token never enters the log.
-    diagnostics.write('renderer', `window.open request: ${url.replace(/([?&]token=)[^&]*/u, '$1[redacted]')}`)
     if (['http:', 'https:'].includes(new URL(url).protocol)) void shell.openExternal(url)
     return { action: 'deny' }
-  })
-  // Temporary diagnostic: record the page caller of every `window.open`, since
-  // only the main process can open the authenticated Web origin externally.
-  window.webContents.on('did-finish-load', () => {
-    const script = [
-      '(() => {',
-      '  const original = window.open.bind(window)',
-      '  window.open = (url, target, features) => {',
-      '    try {',
-      "      console.error('tomato desktop diagnostic: window.open ' + String(url).replace(/token=[^&]*/g, 'token=[redacted]') + '\\n' + (new Error('open caller').stack ?? ''))",
-      '    } catch { /* diagnostics are best-effort */ }',
-      '    return original(url, target, features)',
-      '  }',
-      '})()',
-    ].join('\n')
-    void window.webContents.executeJavaScript(script).catch(() => undefined)
   })
   if (process.platform === 'darwin' || process.platform === 'win32') {
     // Fullscreen hides native window controls; overlays drop their caption clearance.
