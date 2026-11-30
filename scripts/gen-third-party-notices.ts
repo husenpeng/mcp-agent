@@ -691,8 +691,8 @@ function isPermissiveSpdx(expression: ReturnType<typeof parseSpdx>): boolean {
  * @returns true when the expression's obligations are all permissive.
  */
 export function isPermissive(license: string): boolean {
-  // Some npm manifests use a slash for a choice despite SPDX requiring `OR`.
-  const normalized = license.replace(/\s*\/\s*/g, ' OR ').trim()
+  // Some npm manifests use a slash for a choice despite SPDX requiring `OR`, and name Apache without its version.
+  const normalized = license.replace(/\s*\/\s*/g, ' OR ').replace(/(?<![\w.-])Apache(?![\w.-])/u, 'Apache-2.0').trim()
   try {
     return isPermissiveSpdx(parseSpdx(normalized))
   } catch {

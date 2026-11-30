@@ -429,6 +429,9 @@ describe('isPermissive', () => {
   it('honors grouping and SPDX precedence', () => {
     expect(isPermissive('MIT OR (GPL-3.0-only AND GPL-2.0-only)')).toBe(true)
     expect(isPermissive('(MIT OR Apache-2.0) AND ISC')).toBe(true)
+    expect(isPermissive('MIT OR Apache')).toBe(true) // the version-less token names the same license
+    expect(isPermissive('Apache')).toBe(true)
+    expect(isPermissive('GPL-3.0-only OR Apache-1.1')).toBe(false) // a versioned Apache stays unreviewed
   })
 
   it('fails closed for malformed expressions, additions, and exceptions', () => {
