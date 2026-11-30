@@ -10,8 +10,9 @@ const state = vi.hoisted(() => ({
   root: '',
   target: 'mac-arm64' as 'mac-arm64' | 'mac-x64' | 'win-x64',
   pnpm: '11.7.0' as string | undefined,
-  failure: undefined as 'electron' | 'primary' | 'cli' | undefined,
+  failure: undefined as 'electron' | 'primary' | 'cli' | 'playwright' | undefined,
   preparePrimary: vi.fn(),
+  preparePlaywright: vi.fn(),
   extractElectron: vi.fn(),
   commandLink: vi.fn(),
 }))
@@ -42,6 +43,10 @@ vi.mock('node:fs', async (importOriginal) => {
 vi.mock('../scripts/prepare-primary-runtime.ts', () => ({
   preparePrimaryRuntime: state.preparePrimary,
 }))
+// The Chromium headless shell is a downloaded resource; the preparation order is what these cases observe.
+vi.mock('../scripts/prepare-playwright-browsers.ts', () => ({
+  preparePlaywrightBrowsers: state.preparePlaywright,
+}))
 
 const originalArgv = process.argv
 beforeEach(() => {
@@ -55,6 +60,10 @@ beforeEach(() => {
   vi.stubEnv('TOMATO_DESKTOP_PACKAGING_RUN_DIR', undefined)
   state.extractElectron.mockImplementation(async () => {
     if (state.failure === 'electron') throw new Error('Electron extraction failed')
+  })
+  state.preparePlaywright.mockImplementation(async () => {
+    if (state.failure === 'playwright') throw new Error('Playwright preparation failed')
+    return join(state.root, 'runtime', 'playwright-browsers', 'shell')
   })
   state.preparePrimary.mockImplementation(async () => {
     if (state.failure === 'primary') throw new Error('primary preparation failed')
@@ -93,6 +102,7 @@ it.each(['mac-arm64', 'mac-x64', 'win-x64'] as const)('prepares %s with one pnpm
     schemaVersion: 1, node: '24.18.1', pnpm: '11.7.0',
   })
   expect(state.preparePrimary).toHaveBeenCalledWith({ deferSmoke: windows })
+  expect(state.preparePlaywright).toHaveBeenCalledOnce()
   if (windows) expect(state.commandLink).not.toHaveBeenCalled()
   else expect(state.commandLink).toHaveBeenCalledWith(join(runtime, 'cli'), target === 'mac-arm64' ? 'arm64' : 'x64', '12.0')
 })
@@ -101,6 +111,7 @@ it.each([
   ['electron', 'Electron extraction failed'],
   ['primary', 'primary preparation failed'],
   ['cli', 'command manager copy failed'],
+  ['playwright', 'Playwright preparation failed'],
 ] as const)('does not publish versions when %s preparation fails', async (failure, error) => {
   state.failure = failure
   const runtime = join(state.root, 'runtime')

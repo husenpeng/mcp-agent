@@ -37,9 +37,12 @@ it('loads unsigned public settings without requiring the signing secret file or 
 
 it('loads pack concurrency from the public preset and rejects an invalid worker count', async () => {
   await withPreset(async (root) => {
-    const env = { TOMATO_PACKAGING_CONFIG_DIR: root, TOMATO_PACKAGING_PRESET: 'test', TOMATO_DESKTOP_WINDOWS_PACK_CONCURRENCY: '8' }
-    const load = () => resolveWindowsPackageSettings(loadDesktopPackageEnvironment('win32', env, root, { unsigned: true }))
+    const env = { TOMATO_PACKAGING_CONFIG_DIR: root, TOMATO_PACKAGING_PRESET: 'test' }
+    const load = (personal: NodeJS.ProcessEnv = {}) =>
+      resolveWindowsPackageSettings(loadDesktopPackageEnvironment('win32', { ...env, ...personal }, root, { unsigned: true }))
     expect(load().packConcurrency).toBe(4)
+    // A personal export overrides the public preset without editing it.
+    expect(load({ TOMATO_DESKTOP_WINDOWS_PACK_CONCURRENCY: '8' }).packConcurrency).toBe(8)
     await writeFile(join(root, 'presets/test.env'), 'TOMATO_DESKTOP_AUTO_UPDATE_ENV=test\nTOMATO_DESKTOP_WINDOWS_PACK_CONCURRENCY=2\n')
     expect(load().packConcurrency).toBe(2)
     await writeFile(join(root, 'presets/test.env'), 'TOMATO_DESKTOP_AUTO_UPDATE_ENV=test\nTOMATO_DESKTOP_WINDOWS_PACK_CONCURRENCY=0\n')
@@ -62,7 +65,7 @@ it('resolves signing file paths relative to the secret file and rejects public o
 
 it('preserves the selected preset when Windows environment enumeration uses lowercase keys', async () => {
   await withPreset(async (root) => {
-    const values: NodeJS.ProcessEnv = { dsh_packaging_config_dir: root, dsh_packaging_preset: 'test' }
+    const values: NodeJS.ProcessEnv = { tomato_packaging_config_dir: root, tomato_packaging_preset: 'test' }
     const environment = new Proxy(values, {
       get: (target, name) => typeof name === 'string' ? target[name.toLowerCase()] : undefined,
     })
@@ -76,7 +79,9 @@ it('rejects missing presets, traversal, deployment mismatches and secrets in pub
     const env = { TOMATO_PACKAGING_CONFIG_DIR: root, TOMATO_PACKAGING_PRESET: 'test' }
     const load = (override = {}) => loadDesktopPackageEnvironment('win32', { ...env, ...override }, root, { unsigned: true })
     expect(() => load({ TOMATO_PACKAGING_CONFIG_DIR: 'relative' })).toThrow(/absolute/u)
-    expect(() => load({ TOMATO_PACKAGING_CONFIG_DIR: undefined })).toThrow(/absolute/u)
+    // Without a machine configuration the preset comes from the checkout, where only the example file is tracked.
+    const checkoutPreset = /cannot read .*config[\\/]windows-packaging[\\/]test\.env; copy .*\.example/u
+    expect(() => load({ TOMATO_PACKAGING_CONFIG_DIR: undefined })).toThrow(checkoutPreset)
     expect(() => load({ TOMATO_PACKAGING_PRESET: '../secrets' })).toThrow(/preset must/u)
     expect(() => load({ TOMATO_PACKAGING_PRESET: 'production' })).toThrow(/cannot read/u)
     await writeFile(join(root, 'presets/test.env'), 'TOMATO_DESKTOP_AUTO_UPDATE_ENV=production\n')
