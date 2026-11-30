@@ -1,81 +1,83 @@
-import { describe, expect, it, vi } from 'vitest'
-import type { Context as ClientContext } from '@tomato/cordis'
+// @vitest-environment jsdom
+import { Context } from '@tomato/cordis'
+import { afterEach, describe, expect, it, onTestFinished, vi } from 'vitest'
+import type { ReactNode } from 'react'
+import type { PropsRenderSlots } from '@tomato/client-ui-slots'
+import { SlotRegistry } from '@tomato/client-ui-renderer/client'
+import { LocaleRuntime } from '@tomato/client-locale/client'
+import { TestRemote } from '@tomato/client-test-runtime'
 import { apply } from '../src/client/index.ts'
 import type { MarketTabProps } from '../src/client/contract.ts'
 
+/** Every effect the plugin registers, in registration order. */
+const PLUGIN_EFFECTS = ['dictionaries', 'language', 'installed plugins', 'controllers'].map(name => `ui-tomato-market: ${name}`)
+
+afterEach(() => { vi.unstubAllGlobals() })
+
 /**
- * A context whose slots registry and locale are recorded, and whose remote event subscription can fire.
- * @returns the context and its recorders.
+ * The Plugins page's root entry: it declares the tab seat the market tabs register into and renders it.
+ * @param props - the root entry's child-render share.
+ * @returns the tab seat.
  */
-function context(): {
-  readonly ctx: ClientContext
-  readonly registrations: Array<{ readonly options: Record<string, unknown>; readonly component: unknown }>
-  readonly effects: string[]
-  readonly dictionaries: Record<string, unknown>[]
-  readonly labels: string[]
-  readonly fire: () => void
-} {
-  const registrations: Array<{ options: Record<string, unknown>; component: unknown }> = []
-  const effects: string[] = []
-  const dictionaries: Record<string, unknown>[] = []
-  const labels: string[] = []
-  let changed: (() => void) | undefined
-  const ctx = {
-    locale: {
-      register: (_ns: string, dictionary: Record<string, unknown>) => { dictionaries.push(dictionary); return () => undefined },
-      bind: () => (key: string) => { labels.push(key); return key },
-      getSnapshot: () => ({ active: 'en', locales: [], revision: 0 }),
-      subscribe: () => () => undefined,
-    },
-    remote: { $on: (_event: string, listener: () => void) => { changed = listener; return () => { changed = undefined } } },
-    effect: (fn: () => unknown, label: string) => {
-      effects.push(label)
-      const disposer = fn()
-      if (typeof disposer === 'function') (disposer as () => void)()
-    },
-    slots: {
-      inject: (_slot: string, fn: () => Generator) => {
-        for (const value of fn()) registrations.push(value as { options: Record<string, unknown>; component: unknown })
-      },
-      register: (options: Record<string, unknown>, component: unknown) => ({ options, component }),
-    },
-  } as unknown as ClientContext
-  return { ctx, registrations, effects, dictionaries, labels, fire: () => { changed?.() } }
+function PluginPageRoot({ renderSlot }: PropsRenderSlots<'plugins.tab'>): ReactNode {
+  return renderSlot('plugins.tab', { install: () => {}, update: () => {}, openPackage: () => {} })
+}
+
+/** The labels of the live effects the plugin registered. @param ctx - the booted context. @returns those labels. */
+function pluginEffects(ctx: Context): string[] {
+  return ctx.fiber.getEffects().map(effect => effect.label).filter(label => PLUGIN_EFFECTS.includes(label))
+}
+
+/**
+ * Boot the plugin over a real slot registry, locale runtime, and forwarded-event double, with the market route answering
+ * an empty catalog.
+ * @returns the context, the locale dictionary recorder, the event driver, and the route recorder.
+ */
+async function bench() {
+  const fetchMock = vi.fn(async () => new Response(JSON.stringify({
+    ok: true, data: { format: 1, generatedAt: '2026-11-03', categories: [], entries: [], installed: [] },
+  }), { status: 200, headers: { 'content-type': 'application/json' } }))
+  vi.stubGlobal('fetch', fetchMock)
+  const ctx = new Context()
+  onTestFinished(async () => { await ctx.fiber.dispose() })
+  await ctx.plugin(SlotRegistry).await()
+  const locale = new LocaleRuntime(ctx)
+  const register = vi.spyOn(locale, 'register')
+  ctx.provide('locale', locale)
+  const remote = new TestRemote(ctx)
+  ctx.slots.register({ name: 'root', children: { 'plugins.tab': { kind: 'list', scope: 'root' } } }, PluginPageRoot)
+  apply(ctx)
+  return { ctx, register, remote, fetchMock }
 }
 
 describe('ui-tomato-market entry', () => {
-  it('registers both market tabs and their cleanup effects', () => {
-    const { ctx, registrations, effects, dictionaries } = context()
-    apply(ctx)
-    expect(dictionaries).toHaveLength(1)
+  it('registers both market tabs and their cleanup effects', async () => {
+    const { ctx, register } = await bench()
+    expect(register).toHaveBeenCalledOnce()
+    const tabs = ctx.slots.entries('plugins.tab')
     // General plugins come first, then Marketing plugins, both ahead of Discover.
-    expect(registrations.map(registration => registration.options['id'])).toEqual(['market', 'marketing'])
-    expect(registrations.map(registration => registration.options['order'])).toEqual([-2, -1])
-    expect(registrations.every(registration => typeof registration.component === 'function')).toBe(true)
-    expect(effects).toEqual([
-      'ui-tomato-market: dictionaries',
-      'ui-tomato-market: language',
-      'ui-tomato-market: installed plugins',
-      'ui-tomato-market: controllers',
-    ])
+    expect(tabs.map(entry => entry.options.id)).toEqual(['market', 'marketing'])
+    expect(tabs.map(entry => entry.options.order)).toEqual([-2, -1])
+    expect(tabs.every(entry => typeof entry.component === 'function')).toBe(true)
+    expect(pluginEffects(ctx)).toEqual(PLUGIN_EFFECTS)
   })
 
-  it('follows a locale switch and reloads the marketing catalog on a profile change', () => {
-    const { ctx, labels, fire } = context()
-    apply(ctx)
-    // Tab labels are resolved through the binder at render time.
-    const label = (registrations: Array<{ options: Record<string, unknown> }>): unknown => registrations[0]?.options['label']
+  it('follows a locale switch and reloads the marketing catalog on a profile change', async () => {
+    const { ctx, remote, fetchMock } = await bench()
+    // Tab labels are resolved through the binder at render time; registration leaves a function in their place.
+    const label = (entries: ReturnType<SlotRegistry['entries']>): unknown => entries[0]?.options.label
     expect(typeof label([])).toBe('undefined')
-    expect(labels.length).toBeGreaterThanOrEqual(0)
-    expect(() => { fire() }).not.toThrow()
+    expect(ctx.slots.entries('plugins.tab').map(entry => typeof label([entry]))).toEqual(['function', 'function'])
+    expect(fetchMock).not.toHaveBeenCalled()
+    remote.emit('plugin-manager/changed', [])
+    await vi.waitFor(() => { expect(fetchMock).toHaveBeenCalledOnce() })
   })
 
-  it('releases both controllers when the plugin unloads', () => {
-    const { ctx, effects } = context()
-    apply(ctx)
-    const dispose = vi.fn()
-    void dispose
-    expect(effects).toContain('ui-tomato-market: controllers')
+  it('releases both controllers when the plugin unloads', async () => {
+    const { ctx } = await bench()
+    expect(pluginEffects(ctx)).toContain('ui-tomato-market: controllers')
+    await ctx.fiber.dispose()
+    expect(pluginEffects(ctx)).toEqual([])
   })
 })
 

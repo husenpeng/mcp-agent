@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { Context } from '@tomato/cordis'
-import Loader from '@tomato/cordis-plugin-loader'
+import Loader, { type ModuleLoaderV2 } from '@tomato/cordis-plugin-loader'
 import Include, { applyEntryPatches } from '@tomato/cordis-plugin-include'
 import { loadOverlayPatches } from '@tomato/app-boot'
 import { OfficeSourceKey, type OfficeKitRequest } from '@tomato/office-kit'
@@ -34,13 +34,19 @@ it('loads one shared conversion row and retains caller-owned PDFs after disposal
   await ctx.plugin(Loader)
   ctx.loader.builtins.include = Include
   // The Loader resolves the same source-plane module namespace as the test.
-  ctx.loader.internal = {
+  const internal: ModuleLoaderV2 = {
     version: 'v2',
+    loadCache: new Map(),
     async import(specifier: string) {
       if (specifier !== '@tomato/office-kit') throw new Error(`Unexpected plugin: ${specifier}`)
       return LibreOfficeProvider
     },
-  } as unknown as NonNullable<typeof ctx.loader.internal>
+    register(): never { throw new Error('unexpected module hook registration') },
+    getOrCreateModuleJob(): never { throw new Error('unexpected module job creation') },
+    resolveSync(): never { throw new Error('unexpected synchronous module resolution') },
+    load(): never { throw new Error('unexpected module load') },
+  }
+  ctx.loader.internal = internal
   await ctx.loader.create({ name: 'cordis:include', config: { path: pathToFileURL(configPath).href } })
   await ctx.loader.await()
   const entry = [...ctx.loader.entries()].find(candidate => candidate.options.id === 'office-kit')!

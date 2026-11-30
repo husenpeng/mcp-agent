@@ -8,7 +8,6 @@ import type { Agent } from '@tomato/agent'
 import type { ContentBlock, MessageId, MessageSource } from '@tomato/llm'
 import type { SessionId } from '@tomato/session'
 import type { ToolDefinition } from '@tomato/tools'
-import type SubagentRuntime from './index.ts'
 import type { SubagentDelivery } from './control-types.ts'
 
 /** Process-stable identity carried only by the standard adjacent-Agent messaging tool. */
@@ -55,7 +54,7 @@ export interface HostPromptDeliverer {
 
 /**
  * Queue one host-protocol message without exposing another Service operation.
- * @param runtime - subagent runtime owning continuation residency.
+ * @param runtime - the runtime's {@link HostPromptDeliverer} face.
  * @param parent - exact live direct parent authorizing delivery.
  * @param childId - durable direct-child session id.
  * @param content - host-authored content to deliver.
@@ -64,14 +63,14 @@ export interface HostPromptDeliverer {
  * @returns the accepted message's inbox id.
  */
 export function queueHostSubagentPrompt(
-  runtime: SubagentRuntime,
+  runtime: HostPromptDeliverer,
   parent: Agent,
   childId: SessionId,
   content: ContentBlock[],
   source: MessageSource,
   signal: AbortSignal,
 ): Promise<MessageId> {
-  return (runtime as unknown as HostPromptDeliverer)[deliverSubagentPrompt](
+  return runtime[deliverSubagentPrompt](
     parent,
     childId,
     content,
@@ -83,7 +82,7 @@ export function queueHostSubagentPrompt(
 
 /**
  * Steer one host-protocol message without exposing another Service operation.
- * @param runtime - subagent runtime owning continuation residency.
+ * @param runtime - the runtime's {@link HostPromptDeliverer} face.
  * @param parent - exact live direct parent authorizing delivery.
  * @param childId - durable direct-child session id.
  * @param content - host-authored content to deliver.
@@ -92,14 +91,14 @@ export function queueHostSubagentPrompt(
  * @returns the accepted message's inbox id.
  */
 export function steerHostSubagentPrompt(
-  runtime: SubagentRuntime,
+  runtime: HostPromptDeliverer,
   parent: Agent,
   childId: SessionId,
   content: ContentBlock[],
   source: MessageSource,
   signal: AbortSignal,
 ): Promise<MessageId> {
-  return (runtime as unknown as HostPromptDeliverer)[deliverSubagentPrompt](
+  return runtime[deliverSubagentPrompt](
     parent,
     childId,
     content,

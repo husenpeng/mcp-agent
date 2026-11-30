@@ -47,6 +47,28 @@ async function bench() {
   return { ctx, fiber }
 }
 
+/**
+ * Read the face the overlay entry injects. The registry types every entry's factory loosely, so each member the tests
+ * read is checked before the result stands in for the face the plugin documents.
+ * @param ctx - the booted context.
+ * @returns the injected face.
+ */
+function injectedOf(ctx: Context): SystemMonitorInjected {
+  const factory = ctx.slots.entries('shell.overlay')[0]?.inject
+  if (factory === undefined) throw new Error('the overlay entry declares no inject face')
+  const { hooks, watch, surface, floatPanel, closeWindow, resizeWindow } = factory()
+  if (typeof hooks !== 'object' || hooks === null || !('monitor' in hooks)) {
+    throw new TypeError('the overlay face carries no monitor source')
+  }
+  if (typeof watch !== 'function' || (surface !== 'overlay' && surface !== 'window')) {
+    throw new TypeError('the overlay face carries no stream watch or surface')
+  }
+  for (const callback of [floatPanel, closeWindow, resizeWindow]) {
+    if (callback !== null && typeof callback !== 'function') throw new TypeError('the overlay face carries a malformed panel callback')
+  }
+  return { hooks, watch, surface, floatPanel, closeWindow, resizeWindow } as SystemMonitorInjected
+}
+
 describe('ui-system-monitor browser plugin', () => {
   it('registers one overlay entry with the injected monitor face', async () => {
     const { ctx } = await bench()
@@ -55,9 +77,9 @@ describe('ui-system-monitor browser plugin', () => {
     const entry = entries[0]!
     expect(entry.options).toMatchObject({ id: 'system-monitor' })
     expect(entry.locale).toBe('systemMonitor')
-    const injected = entry.inject as unknown as () => SystemMonitorInjected
-    expect(injected().hooks.monitor).toBe(monitor.state)
-    expect(typeof injected().watch()).toBe('function')
+    const injected = injectedOf(ctx)
+    expect(injected.hooks.monitor).toBe(monitor.state)
+    expect(typeof injected.watch()).toBe('function')
   })
 
   it('registers its dictionaries', async () => {
@@ -69,9 +91,9 @@ describe('ui-system-monitor browser plugin', () => {
     setSearch('?surface=system-monitor')
     const { ctx } = await bench()
     expect(document.documentElement.dataset.systemMonitorWindow).toBe('')
-    const injected = ctx.slots.entries('shell.overlay')[0]!.inject as unknown as () => SystemMonitorInjected
-    expect(injected().surface).toBe('window')
-    expect(injected().closeWindow).toBeNull()
+    const injected = injectedOf(ctx)
+    expect(injected.surface).toBe('window')
+    expect(injected.closeWindow).toBeNull()
     await ctx.fiber.dispose()
     expect(document.documentElement.dataset.systemMonitorWindow).toBeUndefined()
   })
@@ -81,14 +103,14 @@ describe('ui-system-monitor browser plugin', () => {
     const close = vi.fn(async () => {})
     Reflect.set(window, 'tomatoDesktop', { systemMonitor: { toggle, close } })
     const { ctx } = await bench()
-    const injected = ctx.slots.entries('shell.overlay')[0]!.inject as unknown as () => SystemMonitorInjected
-    expect(injected().surface).toBe('overlay')
-    injected().floatPanel?.()
+    const injected = injectedOf(ctx)
+    expect(injected.surface).toBe('overlay')
+    injected.floatPanel?.()
     expect(toggle).toHaveBeenCalledTimes(1)
     setSearch('?surface=system-monitor')
     const windowed = await bench()
-    const face = windowed.ctx.slots.entries('shell.overlay')[0]!.inject as unknown as () => SystemMonitorInjected
-    face().closeWindow?.()
+    const face = injectedOf(windowed.ctx)
+    face.closeWindow?.()
     expect(close).toHaveBeenCalledTimes(1)
   })
 

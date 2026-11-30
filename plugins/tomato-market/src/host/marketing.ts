@@ -151,6 +151,7 @@ function entryProblem(entry: RawEntry): string | undefined {
   if (!isLocalized(entry.title)) return 'title is not localized text'
   if (!isLocalized(entry.description)) return 'description is not localized text'
   if (!Array.isArray(entry.categories) || entry.categories.length === 0) return 'categories are missing'
+  if (!entry.categories.every(category => typeof category === 'string')) return 'categories must name category ids'
   if (entry.access !== undefined && !ACCESS.includes(entry.access as (typeof ACCESS)[number])) return 'access is invalid'
   if (entry.env !== undefined && (!Array.isArray(entry.env) || !entry.env.every(name => typeof name === 'string' && ENV_NAME.test(name)))) {
     return 'env names are invalid'
@@ -164,6 +165,7 @@ function entryProblem(entry: RawEntry): string | undefined {
  */
 function catalogProblem(document: RawEntry): string | undefined {
   if (document.format !== 1) return 'format must be 1'
+  if (typeof document.generatedAt !== 'string') return 'generatedAt is not a string'
   const categories = document.categories
   if (!Array.isArray(categories) || categories.length === 0) return 'categories are missing'
   if (!Array.isArray(document.entries)) return 'entries are missing'
@@ -175,12 +177,11 @@ function catalogProblem(document: RawEntry): string | undefined {
 }
 
 /**
- * Validate the bundled catalog.
+ * Narrow a parsed document to {@link MarketingCatalog} once every field the type requires validates.
  * @param document - the parsed catalog file.
- * @returns the catalog.
- * @throws {Error} naming the first invalid entry.
+ * @throws {Error} naming the first invalid field or entry.
  */
-export function validateMarketingCatalog(document: unknown): MarketingCatalog {
+function assertMarketingCatalog(document: unknown): asserts document is MarketingCatalog {
   if (typeof document !== 'object' || document === null) throw new Error('the marketing catalog is not an object')
   const raw = document as RawEntry
   const problem = catalogProblem(raw)
@@ -190,7 +191,17 @@ export function validateMarketingCatalog(document: unknown): MarketingCatalog {
     const invalid = entryProblem(entry)
     if (invalid !== undefined) throw new Error(`marketing catalog ${String(entry.id)}: ${invalid}`)
   }
-  return raw as unknown as MarketingCatalog
+}
+
+/**
+ * Validate the bundled catalog.
+ * @param document - the parsed catalog file.
+ * @returns the catalog.
+ * @throws {Error} naming the first invalid field or entry.
+ */
+export function validateMarketingCatalog(document: unknown): MarketingCatalog {
+  assertMarketingCatalog(document)
+  return document
 }
 
 /** The parts of the catalog the browser reads, without the install commands it never runs itself. */

@@ -4,6 +4,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { bindSnapshotSelector } from '@tomato/client-test-runtime'
 import { createSnapshotStore } from '@tomato/client-store'
 import type { LocaleSnapshot } from '@tomato/client-locale/client'
+import type { GlobalStandardProps } from '@tomato/client-ui-slots'
 import type { MarketCatalog } from '../src/client/contract.ts'
 import { GeneralMarket, type GeneralMarketProps } from '../src/client/GeneralMarket.tsx'
 import { InstallNoticeDialog } from '../src/client/InstallNotice.tsx'
@@ -15,11 +16,35 @@ import type { MarketingEntry } from '../src/client/contract.ts'
 
 afterEach(cleanup)
 
+/**
+ * Fail loudly should a market tab read a shell hook this bench leaves unbound.
+ * @param name - the hook the tab reached for.
+ * @returns never.
+ */
+function unread(name: string): never {
+  throw new Error(`no market tab reads ${name}`)
+}
+
+/** The shell's standard hooks, which no market tab reads; a tab that reaches for one names it. */
+const SHELL_HOOKS: GlobalStandardProps = {
+  usePanelInfo: () => unread('usePanelInfo'),
+  useRemoteAccess: () => unread('useRemoteAccess'),
+  useResource: () => unread('useResource'),
+  useContextMenu: () => unread('useContextMenu'),
+  useSessions: () => unread('useSessions'),
+  useSessionStatus: () => unread('useSessionStatus'),
+  useSessionRetainInfo: () => unread('useSessionRetainInfo'),
+  useSessionAccess: () => unread('useSessionAccess'),
+  useWorkspaces: () => unread('useWorkspaces'),
+  useWorkspaceAccess: () => unread('useWorkspaceAccess'),
+}
+
 function translator(
   dictionary: Record<TomatoMarketLocaleKey, string>,
-): (key: TomatoMarketLocaleKey, params?: Readonly<Record<string, string>>) => string {
+): GeneralMarketProps['t'] {
+  const templates: Readonly<Record<string, string>> = dictionary
   return (key, params) => Object.entries(params ?? {})
-    .reduce<string>((text, [name, value]) => text.replaceAll(`{${name}}`, value), dictionary[key])
+    .reduce<string>((text, [name, value]) => text.replaceAll(`{${name}}`, String(value)), templates[key] ?? key)
 }
 
 const PLUGINS = [
@@ -40,20 +65,19 @@ function renderGeneral(state: Partial<GeneralState> = {}, dictionary: Record<Tom
   const store = createSnapshotStore<GeneralState>({ ...GENERAL, ...state })
   const locale = createSnapshotStore<LocaleSnapshot>({ active: dictionary === en ? 'en' : 'zh', locales: [], revision: 0 })
   const t = translator(dictionary)
-  const install = vi.fn()
   const actions = {
     ensure: vi.fn(), reload: vi.fn(), retry: vi.fn(), setQuery: vi.fn(), setCategory: vi.fn(), setSort: vi.fn(), showMore: vi.fn(),
     open: vi.fn(), back: vi.fn(), retryDetail: vi.fn(), install: vi.fn(), adaptAndInstall: vi.fn(), confirmOverride: vi.fn(),
     dismissNotice: vi.fn(), dismissSubstitution: vi.fn(), installPinned: vi.fn(),
   }
-  const props = {
+  const props: GeneralMarketProps = {
     t, update: vi.fn(), openPackage: vi.fn(), ...actions,
-    tab: { install, openPackage: vi.fn(), t },
     useGeneral: bindSnapshotSelector(store),
     locale: bindSnapshotSelector(locale),
-  } as unknown as GeneralMarketProps
+    ...SHELL_HOOKS,
+  }
   render(<GeneralMarket {...props} />)
-  return { actions, install }
+  return { actions }
 }
 
 describe('catalog edges', () => {

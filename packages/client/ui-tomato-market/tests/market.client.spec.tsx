@@ -4,6 +4,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { bindSnapshotSelector } from '@tomato/client-test-runtime'
 import { createSnapshotStore } from '@tomato/client-store'
 import type { LocaleSnapshot } from '@tomato/client-locale/client'
+import type { GlobalStandardProps } from '@tomato/client-ui-slots'
 import type { MarketCatalog, MarketingCatalog } from '../src/client/contract.ts'
 import { GeneralMarket, type GeneralMarketProps } from '../src/client/GeneralMarket.tsx'
 import { MarketingMarket, type MarketingMarketProps } from '../src/client/MarketingMarket.tsx'
@@ -16,11 +17,35 @@ import { filterEntries, kindKey, oneClick, pluginTarget, sortEntries, entryCount
 
 afterEach(cleanup)
 
+/**
+ * Fail loudly should a market tab read a shell hook this bench leaves unbound.
+ * @param name - the hook the tab reached for.
+ * @returns never.
+ */
+function unread(name: string): never {
+  throw new Error(`no market tab reads ${name}`)
+}
+
+/** The shell's standard hooks, which no market tab reads; a tab that reaches for one names it. */
+const SHELL_HOOKS: GlobalStandardProps = {
+  usePanelInfo: () => unread('usePanelInfo'),
+  useRemoteAccess: () => unread('useRemoteAccess'),
+  useResource: () => unread('useResource'),
+  useContextMenu: () => unread('useContextMenu'),
+  useSessions: () => unread('useSessions'),
+  useSessionStatus: () => unread('useSessionStatus'),
+  useSessionRetainInfo: () => unread('useSessionRetainInfo'),
+  useSessionAccess: () => unread('useSessionAccess'),
+  useWorkspaces: () => unread('useWorkspaces'),
+  useWorkspaceAccess: () => unread('useWorkspaceAccess'),
+}
+
 function translator(
   dictionary: Record<TomatoMarketLocaleKey, string>,
-): (key: TomatoMarketLocaleKey, params?: Readonly<Record<string, string>>) => string {
+): GeneralMarketProps['t'] {
+  const templates: Readonly<Record<string, string>> = dictionary
   return (key, params) => Object.entries(params ?? {})
-    .reduce<string>((text, [name, value]) => text.replaceAll(`{${name}}`, value), dictionary[key])
+    .reduce<string>((text, [name, value]) => text.replaceAll(`{${name}}`, String(value)), templates[key] ?? key)
 }
 
 const CATALOG: MarketCatalog = {
@@ -82,13 +107,12 @@ function renderGeneral(state: Partial<GeneralState> = {}, dictionary: Record<Tom
     dismissNotice: vi.fn(), dismissSubstitution: vi.fn(), installPinned: vi.fn(),
   }
   const install = vi.fn()
-  // The actions spread supplies props.install; the page's install bridge stays on tab.install.
-  const props = {
-    t: translator(dictionary), openPackage: vi.fn(), ...actions,
-    tab: { install, openPackage: vi.fn(), t: translator(dictionary) },
+  const props: GeneralMarketProps = {
+    t: translator(dictionary), openPackage: vi.fn(), update: vi.fn(), ...actions,
     useGeneral: bindSnapshotSelector(store),
     locale: bindSnapshotSelector(locale),
-  } as unknown as GeneralMarketProps
+    ...SHELL_HOOKS,
+  }
   render(<GeneralMarket {...props} />)
   const set = (next: Partial<GeneralState>): void => { act(() => { store.set({ ...store.getSnapshot(), ...next }) }) }
   return { actions, install, set }
@@ -104,13 +128,13 @@ function renderMarketing(state: Partial<MarketingState> = {}, dictionary: Record
     closeDialog: vi.fn(), installPinned: vi.fn(), dismissPluginNotice: vi.fn(), adaptPlugin: vi.fn(), confirmPluginOverride: vi.fn(),
   }
   const install = vi.fn()
-  const props = {
-    t: translator(dictionary), install, openPackage: vi.fn(), ...actions,
-    tab: { install, openPackage: vi.fn(), t: translator(dictionary) },
+  const props: MarketingMarketProps = {
+    t: translator(dictionary), install, openPackage: vi.fn(), update: vi.fn(), ...actions,
     useMarketing: bindSnapshotSelector(store),
     usePlugins: bindSnapshotSelector(general),
     locale: bindSnapshotSelector(locale),
-  } as unknown as MarketingMarketProps
+    ...SHELL_HOOKS,
+  }
   render(<MarketingMarket {...props} />)
   const set = (next: Partial<MarketingState>): void => { act(() => { store.set({ ...store.getSnapshot(), ...next }) }) }
   return { actions, install, set, general }

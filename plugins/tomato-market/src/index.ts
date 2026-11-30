@@ -156,7 +156,7 @@ export function createMarket(config: MarketOptions = {}, host: { profile?: HostP
     ttlMs: cacheTtlMs,
     read: async () => {
       const { document, indexUrl } = await readCatalog(readJson, config.indexUrls ?? DEFAULT_INDEX_URLS, controller.signal)
-      return compactCatalog(document, { indexUrl }) as unknown as MarketCatalog
+      return compactCatalog(document, { indexUrl })
     },
   })
   const starCache = createCache({

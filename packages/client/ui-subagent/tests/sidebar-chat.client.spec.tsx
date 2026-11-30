@@ -9,11 +9,12 @@ import type {
 import type { ResourceProvider } from '@tomato/client-resources/client'
 import type {} from '@tomato/client-ui-conversation/client'
 import type { SidebarRightTabDefinition } from '@tomato/client-ui-sidebar-right/client'
+import { allowAllAccess } from '@tomato/client-test-runtime'
 import type { SessionId } from '@tomato/session/types'
 import type { SubagentAddress } from '@tomato/subagent/client'
 import {
   ConversationSlotPanel, parseSubagentChatAddress,
-  registerSidebarChat, subagentChatAddress, SUBAGENT_CHAT_ID, type SidebarChatTabProps,
+  registerSidebarChat, subagentChatAddress, SUBAGENT_CHAT_ID, type ConversationSlotPanelProps, type SidebarChatTabProps,
 } from '../src/client/sidebar-chat/index.tsx'
 import { SidebarChatTab } from '../src/client/sidebar-chat/index.tsx'
 
@@ -165,8 +166,38 @@ describe('Sidebar chat components', () => {
   })
 
   it('hosts the shared embedded Conversation occurrence', () => {
-    const renderFactorySlot = vi.fn(() => null)
-    render(<ConversationSlotPanel {...({ renderFactorySlot } as unknown as Parameters<typeof ConversationSlotPanel>[0])} />)
+    const renderFactorySlot = vi.fn<ConversationSlotPanelProps['renderFactorySlot']>(() => null)
+    const unused = (): never => { throw new Error('the Conversation host reads no Session state') }
+    const props = {
+      renderFactorySlot,
+      sessionId: CHILD,
+      useSession: unused,
+      useSessions: unused,
+      useSessionStatus: unused,
+      usePanelInfo: unused,
+      useSessionRetainInfo: unused,
+      useWorkspaces: unused,
+      useResource: unused,
+      useProjection: unused,
+      useConversation: unused,
+      useInput: unused,
+      useChat: unused,
+      useTrajectory: unused,
+      inputActions: {
+        insertQuote: unused,
+        captureInsertion: unused,
+        insertText: unused,
+        setDraft: unused,
+        persistDraft: unused,
+        addAttachments: unused,
+        removeAttachment: unused,
+        pruneAttachments: unused,
+        submit: unused,
+      },
+      ...allowAllAccess,
+      useContextMenu: unused,
+    } satisfies ConversationSlotPanelProps
+    render(<ConversationSlotPanel {...props} />)
     expect(renderFactorySlot).toHaveBeenCalledWith('conversation.embedded', {})
   })
 })

@@ -47,7 +47,7 @@ function fakeRemote(list = success([row('ticket-1')])): {
     dispose: vi.fn(),
   }
   const ok = <T>(value: T): Promise<RemoteResult<T>> => Promise.resolve({ ok: true, value })
-  const remote = {
+  const remote: TicketsRemote = {
     list,
     watch: vi.fn(() => stream),
     submit: vi.fn((request: { text: string }): Promise<RemoteResult<SubmitResult>> =>
@@ -62,7 +62,7 @@ function fakeRemote(list = success([row('ticket-1')])): {
     message: vi.fn((_request: { ticket: string; text: string }): Promise<RemoteResult<TicketSummary>> => ok(row('ticket-1'))),
     cancel: vi.fn((_request: { ticket: string }): Promise<RemoteResult<TicketSummary>> => ok(row('ticket-1'))),
     stop: vi.fn((_request: { ticket: string }): Promise<RemoteResult<TicketSummary>> => ok(row('ticket-1'))),
-  } as unknown as TicketsRemote
+  }
   return {
     remote,
     list,

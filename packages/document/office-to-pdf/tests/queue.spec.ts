@@ -16,6 +16,27 @@ function harness(config: Partial<Config> = {}) {
   return { queue, convert }
 }
 
+/** The queue's private source index: source key → job retaining the source keys it merged. */
+type SourceIndex = Map<string, { readonly sources: Set<string> }>
+
+/** Whether a value is a source index whose every job keeps its merged source keys in a Set. */
+function isSourceIndex(value: unknown): value is SourceIndex {
+  if (!(value instanceof Map)) return false
+  let valid = true
+  value.forEach((job: unknown, source: unknown) => {
+    valid &&= typeof source === 'string' && job instanceof Object && 'sources' in job && job.sources instanceof Set
+  })
+  return valid
+}
+
+/** The queue's private source index, read by name; retention has no public reader. */
+function sourceIndexes(queue: ConversionQueue): SourceIndex {
+  const holder: object = queue
+  const index: unknown = 'sources' in holder ? holder.sources : undefined
+  if (!isSourceIndex(index)) throw new Error('the queue keeps no readable source index')
+  return index
+}
+
 it('shares authorized source metadata before reading and content across distinct source paths', async () => {
   const h = harness()
   const entered = Promise.withResolvers<undefined>()
@@ -492,8 +513,8 @@ it('releases source indexes when the last reader for each digest-shared path lea
   const first = h.queue.read(source('retained').request)
   await entered.promise
   // Both retained indexes must stay bounded while the underlying converter is blocked.
-  const indexes = h.queue as unknown as { sources: Map<string, { sources: Set<string> }> }
-  const retained = [...indexes.sources.values()][0]!
+  const indexes = sourceIndexes(h.queue)
+  const retained = [...indexes.values()][0]!
   try {
     for (let index = 0; index < 5; index++) {
       const alias = source(`cancelled-${index}`), caller = new AbortController()
@@ -502,7 +523,7 @@ it('releases source indexes when the last reader for each digest-shared path lea
       await vi.waitFor(() => { expect(retained.sources.size).toBe(2) })
       caller.abort()
       await rejected
-      expect(indexes.sources.size).toBe(1)
+      expect(indexes.size).toBe(1)
       expect(retained.sources.size).toBe(1)
     }
     expect(h.convert).toHaveBeenCalledOnce()

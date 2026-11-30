@@ -19,6 +19,13 @@ import {
 } from './scaffold.ts'
 import { openSettings, ZH_BROWSER_LOCALE, connectFreshWorkspaceZh, saveFailureShot } from './support.ts'
 
+declare global {
+  interface Window {
+    /** Takeover-chrome sightings the sampler init script of the configured-reload test records. */
+    __takeoverSightings?: string[]
+  }
+}
+
 const SNAPSHOT_DIR = fileURLToPath(new URL('./expected/onboarding-deepseek-config', import.meta.url))
 const WELCOME_EXPECTED = join(SNAPSHOT_DIR, 'welcome.expected.md')
 const SIGN_IN_EXPECTED = join(SNAPSHOT_DIR, 'sign-in.expected.md')
@@ -159,7 +166,7 @@ describe.skipIf(MODE === 'record')('web e2e: first-run DeepSeek credential setup
     // takeover, and only this test reads __takeoverSightings.
     await page.addInitScript(() => {
       const sightings: string[] = []
-      ;(window as unknown as { __takeoverSightings: string[] }).__takeoverSightings = sightings
+      window.__takeoverSightings = sightings
       setInterval(() => {
         if (document.querySelector(
           '[role="dialog"][aria-label="预览版说明"], '
@@ -193,8 +200,7 @@ describe.skipIf(MODE === 'record')('web e2e: first-run DeepSeek credential setup
     await page.waitForTimeout(400)
     await page.unroute('**/api/settings/describe')
     acknowledgeReloadConnectionLoss(tripwire, warningsBefore)
-    expect(await page.evaluate(() =>
-      (window as unknown as { __takeoverSightings: string[] }).__takeoverSightings)).toEqual([])
+    expect(await page.evaluate(() => window.__takeoverSightings)).toEqual([])
     expect(await page.getByRole('dialog', { name: WELCOME_NOTICE_COPY.zh.title }).count()).toBe(0)
     expect(await page.getByRole('dialog', { name: '添加一个 API Key 开始使用' }).count()).toBe(0)
     expect(tripwire.pageErrors).toEqual([])

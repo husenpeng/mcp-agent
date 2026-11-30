@@ -34,27 +34,25 @@ const MARKETING: MarketingCatalog & { installed: readonly string[] } = {
  */
 function market(overrides: Partial<MarketClient> = {}): MarketClient & { readonly calls: string[] } {
   const calls: string[] = []
-  const handlers: Record<string, (...args: unknown[]) => Promise<unknown>> = {
-    catalog: vi.fn(async () => { calls.push('catalog'); return CATALOG }),
-    manifest: vi.fn(async () => {
+  const client: MarketClient = {
+    catalog: async () => { calls.push('catalog'); return CATALOG },
+    manifest: async () => {
       calls.push('manifest')
       return { class: 'tomato', declaredBundle: true, tomatoPeers: [], registry: 'npm', compatibility: { status: 'compatible' } }
-    }),
-    resolve: vi.fn(async () => {
+    },
+    resolve: async () => {
       calls.push('resolve')
       return { status: 'resolved', requested: '2.0.0', selected: '1.0.0', runtimeVersion: '0.2.2' }
-    }),
-    detail: vi.fn(async () => ({ status: 'found', markdown: '# A' })),
-    adapt: vi.fn(async () => ({ adapted: true, spec: '/tmp/adapted.tgz' })),
-    marketingCatalog: vi.fn(async () => { calls.push('marketing'); return MARKETING }),
-    marketingPreview: vi.fn(async () => ({ kind: 'mcp', command: 'npx -y p@1.0.0', yaml: '- id: mkt-mcp-mcp-one' })),
-    marketingInstall: vi.fn(async () => ({ application: 'applied' })),
-    marketingUninstall: vi.fn(async () => ({ removed: true })),
-    marketingDetail: vi.fn(async () => ({ status: 'none' })),
+    },
+    detail: async () => ({ status: 'found', markdown: '# A' }),
+    adapt: async () => ({ adapted: true, spec: '/tmp/adapted.tgz' }),
+    marketingCatalog: async () => { calls.push('marketing'); return MARKETING },
+    marketingPreview: async () => ({ kind: 'mcp', command: 'npx -y p@1.0.0', yaml: '- id: mkt-mcp-mcp-one' }),
+    marketingInstall: async () => ({ application: 'applied' }),
+    marketingUninstall: async () => ({ application: 'applied' }),
+    marketingDetail: async () => ({ status: 'none' }),
   }
-  const merged = { ...handlers, ...overrides } as Record<string, unknown>
-  merged.calls = calls
-  return merged as unknown as MarketClient & { readonly calls: string[] }
+  return { ...client, ...overrides, calls }
 }
 
 const flush = async (): Promise<void> => { await new Promise(resolve => setTimeout(resolve, 0)) }

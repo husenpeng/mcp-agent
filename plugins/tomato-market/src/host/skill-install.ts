@@ -102,7 +102,9 @@ async function inBatches<T>(items: readonly T[], task: (item: T) => Promise<void
     }
   }
   const outcomes = await Promise.allSettled(Array.from({ length: Math.min(DOWNLOADS_AT_ONCE, items.length) }, worker))
-  for (const outcome of outcomes) if (outcome.status === 'rejected') throw outcome.reason as unknown
+  for (const outcome of outcomes) {
+    if (outcome.status === 'rejected') throw outcome.reason instanceof Error ? outcome.reason : new Error(String(outcome.reason))
+  }
 }
 
 /**

@@ -90,12 +90,15 @@ export function classifyManifest(manifest: unknown): ManifestClass {
   }
 }
 
+/** One listed version, with the package name its README is read for. */
+export type NamedVersion = ListedVersion & { readonly name: string }
+
 /**
  * The README reads for one listed version, most specific first.
- * @param request - the version.
+ * @param request - the version and its package name.
  * @returns candidate reads.
  */
-export function readmeCandidates(request: ListedVersion): Array<{ url: string; hint: string }> {
+export function readmeCandidates(request: NamedVersion): Array<{ url: string; hint: string }> {
   const { source } = request
   const candidates: Array<{ url: string; hint: string }> = []
   if (source.type === 'git' && typeof source.url === 'string' && typeof source.commit === 'string') {
@@ -108,7 +111,7 @@ export function readmeCandidates(request: ListedVersion): Array<{ url: string; h
       })
     }
   }
-  const packageSpec = `${String((request as unknown as { name?: string }).name)}@${request.version}`
+  const packageSpec = `${request.name}@${request.version}`
   for (const cdn of README_CDNS) candidates.push({ url: `${cdn}/${packageSpec}/README.md`, hint: cdn })
   candidates.push({ url: `https://registry.npmmirror.com/${packageSpec}/files/README.md`, hint: 'npmmirror' })
   return candidates
@@ -173,7 +176,7 @@ export async function readReadme(
     readonly signal?: AbortSignal | undefined
   },
 ): Promise<{ status: 'found'; markdown: string; origin: string } | { status: 'none' }> {
-  for (const { url, hint } of readmeCandidates({ version: request.version, source: request.source, ...{ name: request.name } } as ListedVersion & { name: string })) {
+  for (const { url, hint } of readmeCandidates({ version: request.version, source: request.source, name: request.name })) {
     try {
       const { text } = await readText(url, { signal: request.signal, maxBytes: README_MAX_BYTES })
       if (text.trim() !== '') return { status: 'found', markdown: stripFrontMatter(text), origin: hint }

@@ -16,6 +16,7 @@ import { join, relative } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import SubagentRuntime from '@tomato/subagent'
 import SessionProjectionRegistry from '@tomato/session-projection'
+import { SESSION_FORMAT_VERSION, Session, SessionId } from '@tomato/session'
 import type { Agent, AgentOptions } from '@tomato/agent'
 import {
   DeepSeekHarness,
@@ -69,8 +70,40 @@ afterEach(() => {
   runInternals.createHarness = defaultCreateHarness
 })
 
+/**
+ * A detached parent Agent fixture: a real Session header carries the identity and origin the backend reads, and
+ * every live face is inert. The activation helper swaps in a registered parent; `startSdkRun` reads only the header.
+ * @param cwd - the parent's origin directory; absent leaves the child on its runtime directory.
+ * @returns the fixture.
+ */
+function fixtureParent(cwd?: string): Agent {
+  const id = SessionId('parent')
+  return {
+    id,
+    session: Session.create(id, [], {
+      version: SESSION_FORMAT_VERSION, id, createdAt: Date.now(), isSeeded: false,
+      ...cwd === undefined ? {} : { cwd },
+    }),
+    ctx: new Context(),
+    options: {},
+    status: 'idle',
+    model: { current: () => undefined, select: () => {} },
+    inbox: {
+      nextTurn: [], nextStep: [], clear: () => {}, append: () => {}, prepend: () => {},
+      replace: () => false, remove: () => false, splice: () => [],
+    },
+    send: () => {},
+    followup: () => {},
+    steer: () => {},
+    inject: () => {},
+    cancel: () => {},
+    whenIdle: () => Promise.resolve(),
+    runMaintenance: task => task(new AbortController().signal),
+  }
+}
+
 /** Parent identity and immutable origin supplied to the activation fixture. */
-const fakeParent = { id: 'parent', session: { header: { cwd: process.cwd() } } } as unknown as Agent
+const fakeParent = fixtureParent(process.cwd())
 
 function request(text = 'p', signal = new AbortController().signal, agentOptions?: AgentOptions) {
   return {
@@ -690,7 +723,7 @@ describe('@tomato/subagent-sdk provider', () => {
     const ctx = await setup()
     const controller = new AbortController()
     controller.abort()
-    const parent = { id: 'parent', session: { header: {} } } as unknown as Agent
+    const parent = fixtureParent()
     const provider = ctx.subagents.getProvider('tomato-sdk')!
     await expect(Promise.resolve().then(() => provider.start!({
       label: 'p',
@@ -976,7 +1009,7 @@ describe('@tomato/subagent-sdk provider', () => {
 
   it('uses the runtime directory when the parent has no origin', async () => {
     const ctx = await setup()
-    const parent = { id: 'parent', session: { header: {} } } as unknown as Agent
+    const parent = fixtureParent()
     const run = await startExternalActivation(ctx, 'tomato-sdk', { ...request(), parent })
     expect((await run.result).stopReason).toBe('completed')
     await run.dispose()
