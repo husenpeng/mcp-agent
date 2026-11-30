@@ -18,7 +18,7 @@ import { z as zod } from 'zod'
 import type { Agent, PreStepDecision } from '@tomato/agent'
 import { CommandDefinitionId } from '@tomato/commands/brand'
 import type { CommandInvocation, CommandResult } from '@tomato/commands'
-import { createUserMessage, HarnessError, ReasoningEffortId } from '@tomato/llm'
+import { boundContextSummary, createUserMessage, HarnessError, ReasoningEffortId } from '@tomato/llm'
 import type { UserMessage } from '@tomato/llm'
 import { SessionSeq, appendPluginRecord, isReplacementSurfaceEvent } from '@tomato/session'
 import type { Session, SessionEvent, SessionId } from '@tomato/session'
@@ -28,7 +28,7 @@ import type {} from '@tomato/memory-dream'
 import { defineTool } from '@tomato/tools'
 import type { ToolRunContext } from '@tomato/tools'
 import {
-  MEMORY_KINDS, MEMORY_RELATIONS, MAX_RELATION_DEPTH, MemoryError, MemoryId, isDue, isMemoryIdentifier,
+  EpisodeId, MEMORY_KINDS, MEMORY_RELATIONS, MAX_RELATION_DEPTH, MemoryError, MemoryId, isDue, isMemoryIdentifier,
   normalizeIdentifier, normalizeStatement, scoreMemories,
 } from '@tomato/experimental-memory'
 import type { EpisodeRecord, MemoryErrorCode, MemoryKind, MemoryRecord, MemoryRelation, MemoryScope, MemoryView, MemoryWorkspace, PromotionOutcome, RelatedMemory } from '@tomato/experimental-memory'
@@ -37,9 +37,11 @@ import { captureSkipped, captureTurn, collectTurnMessages, collectTurnTools } fr
 import { boundText, captureEpisode, fingerprintOf } from './episodes.ts'
 import { shouldCaptureEpisode } from './sampling.ts'
 import type { EpisodeSamplingPolicy } from './sampling.ts'
-import { buildObservationCard, normalizeFailure } from './observations.ts'
+import { buildObservationCard, isRoutineCommandCard } from './observations.ts'
 import type { ObservationCard } from './observations.ts'
-import { globLesson, retryLesson, GLOB_LESSON_MIN_PATHS, LESSON_MAX_PER_SESSION } from './lessons.ts'
+import { globLesson, GLOB_LESSON_MIN_PATHS, LESSON_MAX_PER_SESSION } from './lessons.ts'
+import { failureLessonsOf, failureSignatureOf, groupFailureLessons, recoveryToolsOf } from './pitfalls.ts'
+import type { BufferedCall, FailureSignature } from './pitfalls.ts'
 import type { EpisodeCaptureInput } from './episodes.ts'
 import type {} from '@tomato/session-query'
 import type {} from '@tomato/settings'
@@ -75,11 +77,34 @@ export type {
   TurnCaptureRecord,
   TurnTranscript,
 } from './capture.ts'
-export { buildObservationCard } from './observations.ts'
+export { buildObservationCard, isRoutineCommandCard } from './observations.ts'
 export type { ObservationCall, ObservationCard } from './observations.ts'
 export type { TurnQuote } from './quote.ts'
 export { GLOB_LESSON_MIN_PATHS, LESSON_MAX_PER_SESSION, globLesson } from './lessons.ts'
 export type { LessonDraft } from './lessons.ts'
+export {
+  CHANGED_ARGUMENTS_RECOVERY,
+  RECOVERY_TAG_PREFIX,
+  SIGNATURE_TAG_PREFIX,
+  SWITCHED_RECOVERY_PREFIX,
+  failureLesson,
+  failureLessonsOf,
+  failureSignatureOf,
+  groupFailureLessons,
+  recoveryOf,
+  recoveryToolsOf,
+  switchedRecoveryOf,
+} from './pitfalls.ts'
+export type {
+  BufferedCall,
+  FailureDetail,
+  FailureLessonGroup,
+  FailureLessonInput,
+  FailureLessonMember,
+  FailureSignature,
+  Recovery,
+} from './pitfalls.ts'
+export { normalizeFailure } from './observations.ts'
 export {
   EPISODE_CAPTURE_SYSTEM,
   boundText,
@@ -117,6 +142,15 @@ export const MAX_ANNOUNCED_CANDIDATES = 3
 /** Most characters of one announced statement. */
 export const MAX_ANNOUNCED_CHARS = 200
 
+/** Subject a remembered failure signature is stored under. */
+export const PITFALL_ENTITY = 'pitfall'
+
+/** Distinct Sessions a failure signature needs before it becomes a pitfall. */
+export const PITFALL_MIN_SESSIONS = 3
+
+/** Most active pitfalls one workspace keeps. */
+export const PITFALL_MAX_ACTIVE = 10
+
 /** One candidate a client can put in front of a person. */
 export interface AnnouncedCandidate {
   /** Record identity, which the confirm and dismiss commands take. */
@@ -152,7 +186,7 @@ declare module '@tomato/session/types' {
 
 declare module '@tomato/session/types' {
   interface PluginRecordMap {
-    /** One turn-end promotion pass over repeated project episodes. */
+    /** One turn-end promotion pass over repeated project episodes or agreed failure signatures. */
     'plugin:tool-memory/promotion': PromotionRecord
   }
 }
@@ -238,10 +272,18 @@ export interface Config {
   lessonGlobMinPaths?: number | Volatile<number | undefined>
   /** Most lessons one Session records. */
   lessonMaxPerSession?: number | Volatile<number | undefined>
+  /** Distinct Sessions a failure signature needs before it becomes a pitfall. */
+  pitfallMinSessions?: number | Volatile<number | undefined>
+  /** Most active pitfalls one workspace keeps; `0` keeps none. */
+  pitfallMaxActive?: number | Volatile<number | undefined>
+  /** Whether a failure matching a stored pitfall is answered with its recovery. */
+  pitfallHints?: boolean | Volatile<boolean | undefined>
   /** Whether finished tool calls become deterministic observation cards without a model request. */
   observationCards?: boolean | Volatile<boolean | undefined>
   /** Tool names observation cards cover; memory tools are always skipped. */
   observationTools?: string[] | Volatile<string[] | undefined>
+  /** Whether a successful command whose only outcome is exit code zero still stores a card. */
+  observationKeepRoutineCommands?: boolean | Volatile<boolean | undefined>
   /** Most relevant episodes one memory index adds to the turn snapshot; 0 disables the index. */
   maxIndexCards?: number | Volatile<number | undefined>
   /** Maximum UTF-8 bytes of the memory index block. */
@@ -293,8 +335,12 @@ interface ConfigInput {
   lessonCapture?: boolean
   lessonGlobMinPaths?: number
   lessonMaxPerSession?: number
+  pitfallMinSessions?: number
+  pitfallMaxActive?: number
+  pitfallHints?: boolean
   observationCards?: boolean
   observationTools?: string[]
+  observationKeepRoutineCommands?: boolean
   maxIndexCards?: number
   maxIndexBytes?: number
   budgetHeader?: boolean
@@ -348,8 +394,12 @@ export const Config: z<ConfigInput, Config> = z.object({
   lessonCapture: z.boolean().default(true).volatile(),
   lessonGlobMinPaths: z.number().step(1).min(1).max(100_000).default(GLOB_LESSON_MIN_PATHS).volatile(),
   lessonMaxPerSession: z.number().step(1).min(0).max(100).default(LESSON_MAX_PER_SESSION).volatile(),
+  pitfallMinSessions: z.number().step(1).min(1).max(20).default(PITFALL_MIN_SESSIONS).volatile(),
+  pitfallMaxActive: z.number().step(1).min(0).max(50).default(PITFALL_MAX_ACTIVE).volatile(),
+  pitfallHints: z.boolean().default(true).volatile(),
   observationCards: z.boolean().default(true).volatile(),
   observationTools: z.array(z.string()).default(['edit', 'write', 'bash']).volatile(),
+  observationKeepRoutineCommands: z.boolean().default(false).volatile(),
   maxIndexCards: z.number().step(1).min(0).max(20).default(5).volatile(),
   maxIndexBytes: z.number().step(1).min(0).max(16_384).default(1024).volatile(),
   budgetHeader: z.boolean().default(true).volatile(),
@@ -1811,6 +1861,7 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
       output,
       ...result.isError ? {} : { value: result.value },
     })
+    if (current(config.observationKeepRoutineCommands) !== true && isRoutineCommandCard(card)) return decision
     startObservationCard(exec.agent, { ...access.view, workspace: access.view.workspace }, exec.callId, card)
     return decision
   })
@@ -1839,10 +1890,10 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
   }
 
   /**
-   * Buffer one turn's tool outcomes per Session so a retry can be paired with
-   * the failure it followed. Cleared at every turn end.
+   * Buffer one turn's tool outcomes per Session so a failure can be paired with
+   * the retry that followed it. Cleared at every turn end.
    */
-  const retryBuffers = new Map<string, { tool: string; target: string; failed: boolean; failure?: string }[]>()
+  const retryBuffers = new Map<string, BufferedCall[]>()
 
   /**
    * When this process last asked about candidates. Only statements changed
@@ -1861,6 +1912,18 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
     return JSON.stringify(args ?? null).slice(0, 200)
   }
 
+  /** Structured failure detail of one tool result. */
+  type FailureDetailInput = { readonly message: string; readonly info?: { readonly code: string } }
+
+  /** Signature of one failure, using the code it carries when it has one. */
+  function signatureOfFailure(tool: string, failure: FailureDetailInput): FailureSignature {
+    return failureSignatureOf({
+      tool,
+      message: failure.message,
+      ...failure.info === undefined ? {} : { code: failure.info.code },
+    })
+  }
+
   ctx.on('tools/post-execute', async (exec, result, next) => {
     const decision = await next()
     if (exec.agent === undefined || exec.parent !== undefined || exec.name.startsWith('memory_')) return decision
@@ -1869,19 +1932,57 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
       tool: exec.name,
       target: callTarget(exec.arguments),
       failed: result.isError,
-      ...result.isError ? { failure: normalizeFailure(result.error.message) } : {},
+      ...result.isError ? { signature: signatureOfFailure(exec.name, result.error) } : {},
     })
     retryBuffers.set(exec.agent.session.id, buffer)
     return decision
   })
 
+  /** Signature tags this Session has already been reminded about. */
+  const hintedSignatures = new WeakMap<Session, Set<string>>()
+
+  /**
+   * Answer a failure that a stored pitfall already describes with the recovery
+   * that pitfall names, once per Session and signature. A failure whose own
+   * message already names the recovery is left alone: repeating it adds noise.
+   */
+  ctx.on('tools/post-execute', async (exec, result, next) => {
+    const decision = await next()
+    if (current(config.pitfallHints) === false || !result.isError) return decision
+    if (exec.agent === undefined || exec.parent !== undefined || exec.name.startsWith('memory_')) return decision
+    const session = exec.agent.session
+    const signature = signatureOfFailure(exec.name, result.error)
+    const seen = hintedSignatures.get(session) ?? new Set<string>()
+    if (seen.has(signature.tag)) return decision
+    const access = await ctx.memory.accessOf(session)
+    if (access.kind !== 'available') return decision
+    const pitfall = ctx.memory.list(access.view).find(record => record.validTo === undefined
+      && record.status === 'active' && record.entity === PITFALL_ENTITY && record.key === signature.key)
+    if (pitfall === undefined) return decision
+    const message = result.error.message.toLowerCase()
+    const named = recoveryToolsOf(pitfall.value)
+    if (named.length > 0 && named.every(tool => new RegExp(`\\b${tool}\\b`, 'u').test(message))) return decision
+    seen.add(signature.tag)
+    hintedSignatures.set(session, seen)
+    const text = `Remembered: ${pitfall.value}`
+    return {
+      ...decision,
+      additionalContexts: [
+        createUserMessage({
+          content: [{ type: 'text', text }],
+          source: { kind: 'experimental-memory', form: 'notice', summary: boundContextSummary(text) },
+        }),
+        ...decision.additionalContexts ?? [],
+      ],
+    }
+  })
+
   ctx.on('session/event', (session, event) => {
     if (event.type !== 'turn/end') return
-    void startRetryLessons(session)
+    void startFailureLessons(session)
     startPromotion(session)
     void announceDueCandidates(session, event.data.turn)
   })
-
   /**
    * Log the high-value candidates a person has not settled yet, so the client
    * can ask about them without a model or a scan of every record. Selection is
@@ -1924,42 +2025,111 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
     }
   }
 
-  /** Store one lesson for every failure that a same-target retry later followed in the finished turn. */
-  async function startRetryLessons(session: Session): Promise<void> {
+  /**
+   * Store one lesson for every failure a same-target retry followed in the
+   * finished turn, then promote the signatures enough Sessions agree on. A
+   * pitfall states how the harness's own tools behave and names the recovery a
+   * retry proved, so it is active without a person's confirmation; every rule
+   * about the person still waits.
+   * @param session - Session whose turn just ended.
+   */
+  async function startFailureLessons(session: Session): Promise<void> {
     const buffer = retryBuffers.get(session.id) ?? []
     retryBuffers.delete(session.id)
     if (current(config.lessonCapture) === false) return
-    const pairs: { tool: string; target: string; failure: string }[] = []
-    const used = new Set<number>()
-    for (const [index, call] of buffer.entries()) {
-      if (!call.failed) continue
-      const retried = buffer.findIndex((later, position) => position > index && !used.has(position)
-        && !later.failed && later.tool === call.tool && later.target === call.target)
-      if (retried === -1) continue
-      used.add(retried)
-      // v8 ignore next -- a failed buffer entry always carries its normalized failure
-      pairs.push({ tool: call.tool, target: call.target, failure: call.failure ?? 'failed' })
-    }
-    if (pairs.length === 0) return
+    /* v8 ignore next -- the Loader schema fills this default; the fallback serves direct construction */
+    const lessons = failureLessonsOf(buffer, session.id, current(config.lessonMaxPerSession) ?? LESSON_MAX_PER_SESSION)
+    if (lessons.length === 0) return
     const access = await ctx.memory.accessOf(session)
     if (access.kind !== 'available' || access.view.workspace === undefined) return
-    for (const pair of pairs) {
-      const lesson = retryLesson(pair)
-      await ctx.memory.rememberEpisode({
-        owner: access.view.owner,
-        scope: { kind: 'project', workspaceId: access.view.workspace.id, path: access.view.workspace.path },
-        kind: 'observation',
-        type: 'lesson',
-        title: lesson.title,
-        narrative: lesson.narrative,
-        facts: lesson.facts,
-        concepts: lesson.concepts,
-        fingerprint: lesson.fingerprint,
-        source: { sessionId: session.id },
-      }).catch((error: unknown) => {
-        ctx.logger.warn(`experimental-tool-memory: recording a retry lesson failed: ${error instanceof Error ? error.message : String(error)}`)
-      })
+    const { view } = access
+    const workspace = access.view.workspace
+    let stored = 0
+    for (const lesson of lessons) {
+      try {
+        await ctx.memory.rememberEpisode({
+          owner: view.owner,
+          scope: { kind: 'project', workspaceId: workspace.id, path: workspace.path },
+          kind: 'observation',
+          type: 'lesson',
+          title: lesson.title,
+          narrative: lesson.narrative,
+          facts: lesson.facts,
+          concepts: lesson.concepts,
+          fingerprint: lesson.fingerprint,
+          source: { sessionId: session.id },
+        })
+        stored += 1
+      } catch (error: unknown) {
+        ctx.logger.warn(`experimental-tool-memory: recording a failure lesson failed: ${error instanceof Error ? error.message : String(error)}`)
+      }
     }
+    if (stored > 0) await promotePitfalls(session, { ...view, workspace })
+  }
+
+  /**
+   * Turn the signatures enough Sessions agree on into pitfall records. A
+   * signature whose statement is already stored only gains its new evidence;
+   * a workspace at `pitfallMaxActive` gives up its lowest-value pitfall first.
+   * @param session - Session whose turn produced the new lessons.
+   * @param view - owner, project, and the records they see.
+   */
+  async function promotePitfalls(
+    session: Session,
+    view: MemoryView & { readonly workspace: MemoryWorkspace },
+  ): Promise<void> {
+    /* v8 ignore next -- the Loader schema fills this default; the fallback serves direct construction */
+    const max = current(config.pitfallMaxActive) ?? PITFALL_MAX_ACTIVE
+    if (max === 0) return
+    /* v8 ignore next -- the Loader schema fills this default; the fallback serves direct construction */
+    const minSessions = current(config.pitfallMinSessions) ?? PITFALL_MIN_SESSIONS
+    const episodes = ctx.memory.listEpisodes(view)
+    const groups = groupFailureLessons(episodes
+      .filter(episode => episode.kind === 'observation' && episode.type === 'lesson' && episode.promotedTo === undefined)
+      .map(episode => ({
+        id: episode.id,
+        sessionId: episode.source.sessionId,
+        concepts: episode.concepts,
+        facts: episode.facts,
+        createdAt: episode.createdAt,
+      })), minSessions)
+    if (groups.length === 0) return
+    const outcomes: { id: string; episodes: readonly string[]; entity: string; key: string }[] = []
+    for (const group of groups) {
+      try {
+        const current = ctx.memory.list(view).filter(record => record.validTo === undefined && record.entity === 'pitfall')
+        const existing = current.find(record => record.key === group.key)
+        if (existing !== undefined && normalizeStatement(existing.value) === normalizeStatement(group.value)) {
+          await ctx.memory.markEpisodesPromoted(view, group.episodeIds, existing.id)
+          continue
+        }
+        if (existing === undefined && current.length >= max) {
+          const scored = current.filter(record => record.status === 'active' && !record.pinned)
+          /* v8 ignore next -- the service scores every id its own list returned */
+          const ranked = scored.map(record => ({ record, value: ctx.memory.valueOf(view, record.id) ?? 0 }))
+          const lowest = ranked.sort((left, right) => left.value - right.value)[0]
+          // A workspace whose pitfalls are all pinned keeps what a person kept.
+          if (lowest === undefined) continue
+          await ctx.memory.forget(view, lowest.record.id)
+        }
+        const saved = await ctx.memory.remember({
+          owner: view.owner,
+          scope: { kind: 'workspace', workspaceId: view.workspace.id, path: view.workspace.path },
+          kind: 'constraint',
+          entity: PITFALL_ENTITY,
+          key: group.key,
+          value: group.value,
+          status: 'active',
+          pinned: false,
+          source: { sessionId: session.id, episodeId: EpisodeId(String(group.episodeIds[0])) },
+        })
+        await ctx.memory.markEpisodesPromoted(view, group.episodeIds, saved.id)
+        outcomes.push({ id: saved.id, episodes: group.episodeIds, entity: PITFALL_ENTITY, key: group.key })
+      } catch (error: unknown) {
+        ctx.logger.warn(`experimental-tool-memory: promoting a pitfall failed: ${error instanceof Error ? error.message : String(error)}`)
+      }
+    }
+    if (outcomes.length > 0) appendPluginRecord(session, 'plugin:tool-memory/promotion', { records: outcomes })
   }
 
   ctx.effect(() => () => Promise.allSettled([...promotionOperations]).then(() => {}))

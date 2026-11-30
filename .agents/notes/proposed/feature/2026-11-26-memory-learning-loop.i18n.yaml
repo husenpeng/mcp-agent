@@ -1,0 +1,43 @@
+# Bilingual-pair consistency record for 2026-11-26-memory-learning-loop.md (docs/i18n/README.md): per heading
+# section, a hash of its English and Chinese blocks outside code blocks and generated regions.
+# After editing either side, bring the other along and re-record with:
+#   pnpm run verify-translation-pairing --write .agents/notes/proposed/feature/2026-11-26-memory-learning-loop.md
+/agent-note-memory-learning-loop-failure-pitfalls-learned-capture-and-transcript-dreaming:
+  en: eb312a72545d430a
+  zh: 96ee9c005c45b42b
+/agent-note-memory-learning-loop-failure-pitfalls-learned-capture-and-transcript-dreaming/problem:
+  en: 6bf26e5a156bb44d
+  zh: 734246bc3bc33c88
+/agent-note-memory-learning-loop-failure-pitfalls-learned-capture-and-transcript-dreaming/proposal:
+  en: 2a0a03a090b8fb88
+  zh: 422efcb2736cbb3e
+/agent-note-memory-learning-loop-failure-pitfalls-learned-capture-and-transcript-dreaming/proposal/p1-failure-signatures-become-pitfalls-shipped:
+  en: a6cf99282b077602
+  zh: 9a0a870d845f1360
+/agent-note-memory-learning-loop-failure-pitfalls-learned-capture-and-transcript-dreaming/proposal/p4-store-only-observations-that-state-something-shipped:
+  en: 508539f4dc754f2b
+  zh: dd8e42bc1209b01f
+/agent-note-memory-learning-loop-failure-pitfalls-learned-capture-and-transcript-dreaming/proposal/p2-capture-records-what-was-learned:
+  en: 8dd7d41079b463ee
+  zh: 3a9046fdc71cf8c4
+/agent-note-memory-learning-loop-failure-pitfalls-learned-capture-and-transcript-dreaming/proposal/p3-dreaming-reads-the-transcripts:
+  en: 72557f27ebff3e7d
+  zh: 59ffb08828f90d4c
+/agent-note-memory-learning-loop-failure-pitfalls-learned-capture-and-transcript-dreaming/proposal/existing-data:
+  en: 4fd5fb9b36cd2fa1
+  zh: a7e4172afbf22e73
+/agent-note-memory-learning-loop-failure-pitfalls-learned-capture-and-transcript-dreaming/proposal/supersession:
+  en: cbb26c2184439c16
+  zh: 444342123965464d
+/agent-note-memory-learning-loop-failure-pitfalls-learned-capture-and-transcript-dreaming/alternatives-considered:
+  en: e7963bf4c74f3cbb
+  zh: 016ecfa455f0dd6d
+/agent-note-memory-learning-loop-failure-pitfalls-learned-capture-and-transcript-dreaming/alternatives-considered/why-not-keep-every-promoted-rule-waiting-for-a-person:
+  en: 984bc09fc7d77be2
+  zh: 1b411b6e176cd8b4
+/agent-note-memory-learning-loop-failure-pitfalls-learned-capture-and-transcript-dreaming/acceptance-criteria:
+  en: e31b9e7b8d8f8cd1
+  zh: 7c21b9843bb30565
+/agent-note-memory-learning-loop-failure-pitfalls-learned-capture-and-transcript-dreaming/risks:
+  en: fde2ca20380f1e3f
+  zh: d3b3ca9f21dfeee5

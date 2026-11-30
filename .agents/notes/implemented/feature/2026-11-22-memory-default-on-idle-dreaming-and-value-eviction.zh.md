@@ -39,3 +39,5 @@ Muse 记忆层交付时能力齐备，但大部分处于关闭状态。语义检
 - `pnpm exec vitest run packages/experimental/memory/tests packages/experimental/memory-dream packages/experimental/tool-memory packages/experimental/muse-bundle packages/experimental/muse-insights` 覆盖价值打分、候选淘汰与宽限剪除、情节淘汰顺序、空闲状态机（装上计时器、取消、中断、保留游标、处置）、失败事实排除、`reported` 状态、询问阈值与变化门、轮次尾部卡片的操作与失败文案，以及组装后的配置包行。
 - `pnpm run gen-config-catalog` 记录新字段，`pnpm run verify-config-catalog` 在生成页面与字段不一致时失败。
 - 配置包组合测试启动真实 profile Loader，并断言启用的 embedding、dream 与 memory 行。
+
+一份提议中的[记忆学习闭环](../../proposed/feature/2026-11-26-memory-learning-loop.zh.md)将以一份 dream 运行报告取代逐轮候选卡片，并以分级策略取代 `applyMode: candidates`；在它落地之前，本笔记描述的是已发布的默认值。

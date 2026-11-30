@@ -50,21 +50,38 @@ const filePathArguments = z.object({ file_path: z.string() })
 const pathArguments = z.object({ path: z.string() })
 const exitValue = z.object({ exitCode: z.number().int().nullable() })
 
+/** Placeholder for one file path in a normalized failure line. */
+const FAILURE_PATH = '<path>'
+
+/** Placeholder for one URL in a normalized failure line. */
+const FAILURE_URL = '<url>'
+
+/** Placeholder for one count, duration, port, or line offset. */
+const FAILURE_NUMBER = '<n>'
+
+/** Placeholder for one hexadecimal hash or object id. */
+const FAILURE_ID = '<id>'
+
 /**
- * Normalize one failure line so the same fault from different paths, line
- * numbers, hashes, ports, and ids produces one lesson: absolute or relative
- * directories are reduced to the file name, positions and hex ids become
- * placeholders, and whitespace collapses. The result is bounded to 200
- * characters because it becomes a title and a stored fact.
+ * Normalize one failure line so the same fault in different files, hosts, and
+ * runs produces one lesson: URLs, hashes, counts, and every path become
+ * placeholders, a position keeps the line number it names, and whitespace
+ * collapses. The result is bounded to 200 characters because it becomes a
+ * title and a stored fact.
  * @param text - raw failure text.
- * @returns the stable one-line signature.
+ * @returns the stable one-line signature text.
  */
 export function normalizeFailure(text: string): string {
   const line = text.replace(/\s+/gu, ' ').trim()
   return line
-    .replace(/\b[0-9a-f]{7,}\b/giu, '<id>')
-    .replace(/\b(?:at )?(?:[A-Za-z]:)?[^\s:()]*(?:[\\/][^\s:()]+)+:(\d+)(?::\d+)?\b/gu, (_match, line?: string) => `<path>:${line ?? '0'}`)
-    .replace(/\b\d{2,5}\b(?=\s*(?:ms|s)?\b)/gu, '<n>')
+    .replace(/\bhttps?:\/\/[^\s"'`)]+/giu, FAILURE_URL)
+    .replace(/(["'`])([^"'`]*[\\/][^"'`]*|[^"'`]*\.[a-z0-9]{1,6})\1/giu, (_match, quote: string) => `${quote}${FAILURE_PATH}${quote}`)
+    .replace(
+      /\b(?:at )?(?:[A-Za-z]:)?[^\s:()"']*(?:[\\/][^\s:()"']+)+(?::(\d+))?(?::\d+)?\b/gu,
+      (_match, position?: string) => position === undefined ? FAILURE_PATH : `${FAILURE_PATH}:${position}`,
+    )
+    .replace(/\b[0-9a-f]{7,}\b/giu, FAILURE_ID)
+    .replace(/(?<!<path>:)\b\d+\b/gu, FAILURE_NUMBER)
     .slice(0, 200)
 }
 
@@ -188,4 +205,16 @@ export function buildObservationCard(call: ObservationCall): ObservationCard {
     filesModified: (call.tool === 'write' || call.tool === 'edit') && path !== undefined ? [path] : [],
     fingerprint: signature,
   }
+}
+
+/**
+ * Whether a card states nothing about the project: a successful shell command
+ * whose only outcome is exit code zero. Failures, non-zero exits, and file
+ * changes still state something, and a failure reaches the lesson path through
+ * the turn's call buffer whether or not its card is stored.
+ * @param card - the card a finished call produced.
+ * @returns `true` when storing the card would only add noise.
+ */
+export function isRoutineCommandCard(card: ObservationCard): boolean {
+  return card.type === 'command' && card.facts.every(fact => /^exit 0$/u.test(fact))
 }

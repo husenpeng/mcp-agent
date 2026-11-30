@@ -39,3 +39,5 @@ Eviction used time alone. Candidates were pruned by age, and a full project drop
 - `pnpm exec vitest run packages/experimental/memory/tests packages/experimental/memory-dream packages/experimental/tool-memory packages/experimental/muse-bundle packages/experimental/muse-insights` covers value scoring, candidate eviction and grace pruning, episode victim ordering, the idle state machine (timer arm, cancel, abort, cursor retention, dispose), failure-fact exclusion, the `reported` status, the announcement threshold and change gate, the turn-tail card actions and failure copy, and the composed bundle rows.
 - `pnpm run gen-config-catalog` records the new fields, and `pnpm run verify-config-catalog` fails until the generated pages match them.
 - The bundle composition test boots the real profile Loader and asserts the enabled embedding, dream, and memory rows.
+
+A proposed [memory learning loop](../../proposed/feature/2026-11-26-memory-learning-loop.md) would replace the per-turn candidate card with one dream-run report and replace `applyMode: candidates` with a tiered policy; this note stays current for the shipped defaults until that lands.

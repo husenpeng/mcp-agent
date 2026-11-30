@@ -286,7 +286,9 @@ describe('plugin exports', () => {
       episodeMaxTokens: 500, episodeTimeoutMs: 20_000, episodeSampleRate: 1, episodeSampleBudget: 0, maxHistoryBytes: 1536,
       minHistoryScore: 0.25,
       lessonCapture: true, lessonGlobMinPaths: 200, lessonMaxPerSession: 5,
-      observationCards: true, observationTools: ['edit', 'write', 'bash'], maxIndexCards: 5, maxIndexBytes: 1024,
+      pitfallMinSessions: 3, pitfallMaxActive: 10, pitfallHints: true,
+      observationCards: true, observationTools: ['edit', 'write', 'bash'], observationKeepRoutineCommands: false,
+      maxIndexCards: 5, maxIndexBytes: 1024,
       budgetHeader: true, maxSearchEpisodes: 5, maxGetBytes: 4096,
       announceCandidates: true, announceMinValue: 25,
     })
@@ -2561,7 +2563,7 @@ describe('observation cards', () => {
   }
 
   it('records one deterministic card per distinct call without a model request', async () => {
-    const test = await harness()
+    const test = await harness({ observationKeepRoutineCommands: true })
     registerBash(test)
     const { agent } = await live(test)
     await call(test, 'bash', { command: 'pnpm test' }, agent)
@@ -2594,7 +2596,7 @@ describe('observation cards', () => {
 
   it('reports an Error storage failure with its message', async () => {
     const test = await harness()
-    registerBash(test)
+    registerBash(test, 'error')
     const { agent } = await live(test)
     const warn = vi.spyOn(test.ctx.logger, 'warn')
     vi.spyOn(test.ctx.memory, 'rememberEpisode').mockRejectedValueOnce(new Error('boom'))
@@ -2604,7 +2606,7 @@ describe('observation cards', () => {
 
   it('contains a non-Error storage failure while a card is written', async () => {
     const test = await harness()
-    registerBash(test)
+    registerBash(test, 'error')
     const { agent } = await live(test)
     const warn = vi.spyOn(test.ctx.logger, 'warn')
     vi.spyOn(test.ctx.memory, 'rememberEpisode').mockRejectedValueOnce('store down')
@@ -2612,9 +2614,24 @@ describe('observation cards', () => {
     await vi.waitFor(() => { expect(warn).toHaveBeenCalledWith('experimental-tool-memory: observation card failed: store down') })
   })
 
-  it('skips a delegated caller and a Session without a project', async () => {
+  it('stores no card for a routine command unless it is asked to', async () => {
     const test = await harness()
     registerBash(test)
+    const { agent } = await live(test)
+    await call(test, 'bash', { command: 'pnpm test' }, agent)
+    await new Promise(resolve => setTimeout(resolve, 20))
+    // Exit code zero with no file change states nothing about the project.
+    expect(test.ctx.memory.listEpisodes(test.view)).toEqual([])
+    const kept = await harness({ observationKeepRoutineCommands: true })
+    registerBash(kept)
+    const keptRun = await live(kept)
+    await call(kept, 'bash', { command: 'pnpm test' }, keptRun.agent)
+    await vi.waitFor(() => { expect(kept.ctx.memory.listEpisodes(kept.view)).toHaveLength(1) })
+  })
+
+  it('skips a delegated caller and a Session without a project', async () => {
+    const test = await harness()
+    registerBash(test, 'error')
     const { agent: root } = await live(test)
     const delegated = await live(test, { owner: root })
     await call(test, 'bash', { command: 'pnpm test' }, delegated.agent)
@@ -2939,7 +2956,11 @@ describe('glob lessons', () => {
       expect(test.ctx.memory.listEpisodes(test.view).some(episode => episode.type === 'lesson')).toBe(true)
     })
     expect(test.ctx.memory.listEpisodes(test.view).find(episode => episode.type === 'lesson'))
-      .toMatchObject({ kind: 'observation', type: 'lesson', title: 'edit retry succeeded after a failure' })
+      .toMatchObject({
+        kind: 'observation',
+        type: 'lesson',
+        title: 'edit fails with old_string matched <n> times; change the arguments',
+      })
     // A call that was never retried records nothing.
     const alone = await harness({ lessonCapture: true })
     const lone = await live(alone)
@@ -2957,7 +2978,7 @@ describe('glob lessons', () => {
     vi.spyOn(broken.ctx.memory, 'rememberEpisode').mockRejectedValueOnce(new Error('store down'))
     brokenRun.session.append('turn/end', { turn: 1, reason: { kind: 'completed' } } as never)
     await vi.waitFor(() => {
-      expect(warn).toHaveBeenCalledWith('experimental-tool-memory: recording a retry lesson failed: store down')
+      expect(warn).toHaveBeenCalledWith(expect.stringContaining('store down'))
     })
   })
 
@@ -3028,5 +3049,316 @@ describe('glob lesson boundaries', () => {
 
   it('parses depth without configured caps', () => {
     expect(memoryTools.globLesson({ pattern: '*' }, { shape: 'paths', truncated: true, total: 300 })).toBeDefined()
+  })
+})
+
+describe('failure pitfalls', () => {
+  const FAILURE = 'cannot modify "src/a.ts": file has not been read — read the file, then retry'
+  const SIGNATURE = memoryTools.failureSignatureOf({ tool: 'edit', message: FAILURE, code: 'FS_NOT_OBSERVED' })
+
+  /** Run one tool call through the real post-execute waterfall. */
+  async function call(
+    ctx: Context,
+    agent: Agent,
+    callId: string,
+    tool: string,
+    outcome: { failed: boolean; message?: string; code?: string; args?: Record<string, unknown> },
+  ): Promise<{ additionalContexts?: readonly { source: MessageSource; content: readonly { type: string; text?: string }[] }[] }> {
+    return ctx.waterfall(
+      'tools/post-execute',
+      { name: tool, callId: ToolCallId(callId), arguments: outcome.args ?? { file_path: 'src/a.ts' }, agent, signal: SIGNAL } as never,
+      outcome.failed
+        ? {
+          isError: true, content: [],
+          error: {
+            message: outcome.message ?? FAILURE,
+            ...outcome.code === undefined ? {} : { info: { name: 'FsError', code: outcome.code } },
+          },
+        } as never
+        : { isError: false, content: [], value: {}, meta: {} } as never,
+      () => Promise.resolve({ kind: 'accept' as const }),
+    ) as never
+  }
+
+  /** One Session that fails the guard on one path, reads it, and retries the edit. */
+  async function lessonSession(test: Harness, path: string): Promise<Live> {
+    const live_ = await live(test)
+    await call(test.ctx, live_.agent, `fail-${path}`, 'edit', {
+      failed: true, code: 'FS_NOT_OBSERVED', args: { file_path: path },
+    })
+    await call(test.ctx, live_.agent, `read-${path}`, 'read', { failed: false, args: { file_path: path } })
+    await call(test.ctx, live_.agent, `ok-${path}`, 'edit', { failed: false, args: { file_path: path } })
+    live_.session.append('turn/end', { turn: 1, reason: { kind: 'completed' } } as never)
+    return live_
+  }
+
+  it('records one lesson naming the recovery the retry proved', async () => {
+    const test = await harness({ lessonCapture: true })
+    await lessonSession(test, 'src/a.ts')
+    await vi.waitFor(() => {
+      expect(test.ctx.memory.listEpisodes(test.view).filter(episode => episode.type === 'lesson')).toHaveLength(1)
+    }, { timeout: 5000 })
+    const [lesson] = test.ctx.memory.listEpisodes(test.view).filter(episode => episode.type === 'lesson')
+    expect(lesson).toMatchObject({
+      type: 'lesson',
+      title: 'edit fails with FS_NOT_OBSERVED; read first',
+      facts: ['When edit fails with "code:FS_NOT_OBSERVED" (recovery: read), read the same target first, then retry.'],
+      concepts: [SIGNATURE.tag, 'recover-read', 'edit', 'failure', 'retry'],
+    })
+  })
+
+  it('turns a signature three Sessions agree on into one active pitfall', async () => {
+    const test = await harness({ lessonCapture: true })
+    await lessonSession(test, 'src/a.ts')
+    await lessonSession(test, 'src/b.ts')
+    await vi.waitFor(() => { expect(test.ctx.memory.listEpisodes(test.view).length).toBeGreaterThanOrEqual(4) }, { timeout: 5000 })
+    // Two Sessions state a habit, not a rule about the harness.
+    expect(test.ctx.memory.list(test.view).filter(record => record.entity === 'pitfall')).toEqual([])
+    const third = await lessonSession(test, 'src/c.ts')
+    await vi.waitFor(() => {
+      expect(test.ctx.memory.list(test.view).filter(record => record.entity === 'pitfall')).toHaveLength(1)
+    }, { timeout: 5000 })
+    const [pitfall] = test.ctx.memory.list(test.view).filter(record => record.entity === 'pitfall')
+    expect(pitfall).toMatchObject({
+      entity: 'pitfall',
+      key: SIGNATURE.key,
+      kind: 'constraint',
+      status: 'active',
+      value: 'When edit fails with "code:FS_NOT_OBSERVED" (recovery: read), read the same target first, then retry.',
+    })
+    // The pass names the record and the evidence, so the promotion is reconstructable.
+    await vi.waitFor(() => {
+      const promotions = third.session.snapshotEvents()
+        .flatMap(event => pluginRecordOf(event)?.type === 'plugin:tool-memory/promotion' ? [event] : [])
+      expect(promotions).toHaveLength(1)
+    }, { timeout: 5000 })
+    // A fourth Session stating the same signature adds evidence, not a new version.
+    await lessonSession(test, 'src/d.ts')
+    await vi.waitFor(() => {
+      expect(test.ctx.memory.listEpisodes(test.view)
+        .filter(episode => episode.concepts.includes(SIGNATURE.tag))
+        .every(episode => episode.promotedTo === pitfall?.id)).toBe(true)
+    }, { timeout: 5000 })
+    expect(test.ctx.memory.list(test.view).filter(record => record.entity === 'pitfall')).toHaveLength(1)
+    expect(test.ctx.memory.versions(test.view, pitfall?.id as never)).toHaveLength(1)
+  })
+
+  it('reaches the next Session snapshot and the failure that names no recovery', async () => {
+    const test = await harness({ lessonCapture: true })
+    await lessonSession(test, 'src/a.ts')
+    await lessonSession(test, 'src/b.ts')
+    await lessonSession(test, 'src/c.ts')
+    await vi.waitFor(() => {
+      expect(test.ctx.memory.list(test.view).filter(record => record.entity === 'pitfall')).toHaveLength(1)
+    }, { timeout: 5000 })
+    // The pitfall carries the statement into a later turn without a search.
+    const later = await live(test)
+    expect((await preStep(test, later.agent)).join('\n')).toContain(
+      'When edit fails with "code:FS_NOT_OBSERVED" (recovery: read), read the same target first, then retry.',
+    )
+    // A failure that already names the recovery gets no duplicate hint.
+    const repeated = await call(test.ctx, later.agent, 'again', 'edit', { failed: true, code: 'FS_NOT_OBSERVED' })
+    expect(repeated.additionalContexts ?? []).toEqual([])
+  })
+
+  it('answers a failure whose text names no recovery, once per Session', async () => {
+    const test = await harness()
+    const { agent } = await live(test)
+    await seed(test, agent, {
+      kind: 'constraint', entity: 'pitfall', key: SIGNATURE.key,
+      value: 'When edit fails with "code:FS_NOT_OBSERVED" (recovery: read), read the same target first, then retry.',
+    })
+    const hinted = await call(test.ctx, agent, 'silent', 'edit', {
+      failed: true, code: 'FS_NOT_OBSERVED', message: 'the guard rejected this write',
+    })
+    expect(hinted.additionalContexts).toHaveLength(1)
+    expect(hinted.additionalContexts?.[0]).toMatchObject({
+      source: { kind: 'experimental-memory', form: 'notice' },
+      content: [{
+        type: 'text',
+        text: 'Remembered: When edit fails with "code:FS_NOT_OBSERVED" (recovery: read), read the same target first, then retry.',
+      }],
+    })
+    // The same Session is not reminded twice.
+    const again = await call(test.ctx, agent, 'silent-2', 'edit', {
+      failed: true, code: 'FS_NOT_OBSERVED', message: 'the guard rejected this write',
+    })
+    expect(again.additionalContexts ?? []).toEqual([])
+    // A different signature has no pitfall, and a disabled hint says nothing.
+    const other = await call(test.ctx, agent, 'other', 'bash', { failed: true, message: 'boom' })
+    expect(other.additionalContexts ?? []).toEqual([])
+    const off = await harness({ pitfallHints: false })
+    const offRun = await live(off)
+    await seed(off, offRun.agent, {
+      kind: 'constraint', entity: 'pitfall', key: SIGNATURE.key,
+      value: 'When edit fails with "code:FS_NOT_OBSERVED" (recovery: read), read the same target first, then retry.',
+    })
+    const silent = await call(off.ctx, offRun.agent, 'off', 'edit', {
+      failed: true, code: 'FS_NOT_OBSERVED', message: 'the guard rejected this write',
+    })
+    expect(silent.additionalContexts ?? []).toEqual([])
+  })
+
+  it('keeps the pitfall budget by dropping the lowest-value pitfall', async () => {
+    const test = await harness({ lessonCapture: true, pitfallMaxActive: 2 })
+    const { agent } = await live(test)
+    await seed(test, agent, {
+      kind: 'constraint', entity: 'pitfall', key: 'pitfall-00000000', value: 'An older pitfall nobody pins',
+      pinned: true, source: { sessionId: agent.session.id },
+    })
+    await seed(test, agent, {
+      kind: 'constraint', entity: 'pitfall', key: 'pitfall-11111111', value: 'A second pitfall',
+      source: { sessionId: agent.session.id },
+    })
+    await seed(test, agent, {
+      kind: 'constraint', entity: 'pitfall', key: 'pitfall-22222222', value: 'A third pitfall',
+      source: { sessionId: agent.session.id },
+    })
+    await lessonSession(test, 'src/a.ts')
+    await lessonSession(test, 'src/b.ts')
+    await lessonSession(test, 'src/c.ts')
+    await vi.waitFor(() => {
+      const pitfalls = test.ctx.memory.list(test.view).filter(record => record.entity === 'pitfall')
+      // One unpinned pitfall gave up its place; the pinned one stays.
+      expect(pitfalls).toHaveLength(3)
+      expect(pitfalls.some(record => record.key === 'pitfall-00000000')).toBe(true)
+      expect(pitfalls.some(record => record.key === SIGNATURE.key)).toBe(true)
+    }, { timeout: 5000 })
+  })
+
+  it('writes no pitfall when the budget is zero or the turn recorded no lesson', async () => {
+    const none = await harness({ lessonCapture: true, pitfallMaxActive: 0 })
+    await live(none)
+    await lessonSession(none, 'src/a.ts')
+    await new Promise(resolve => setTimeout(resolve, 40))
+    expect(none.ctx.memory.list(none.view)).toEqual([])
+
+    const quiet = await harness({ lessonCapture: true })
+    const quietRun = await live(quiet)
+    const warn = vi.spyOn(quiet.ctx.logger, 'warn')
+    quietRun.session.append('turn/end', { turn: 1, reason: { kind: 'completed' } } as never)
+    await new Promise(resolve => setTimeout(resolve, 20))
+    expect(warn).not.toHaveBeenCalled()
+    expect(quiet.ctx.memory.list(quiet.view)).toEqual([])
+  })
+
+  it('only links new evidence when the stored pitfall already states the same rule', async () => {
+    const test = await harness({ lessonCapture: true })
+    const value = 'When edit fails with "code:FS_NOT_OBSERVED" (recovery: read), read the same target first, then retry.'
+    const seeded: string[] = []
+    for (const session of ['e1', 'e2', 'e3']) {
+      seeded.push((await test.ctx.memory.rememberEpisode({
+        owner: LOCAL_MEMORY_OWNER,
+        scope: { kind: 'project', workspaceId: provisionalProjectId(test.workspace), path: test.workspace },
+        kind: 'observation', type: 'lesson', title: 'edit fails with FS_NOT_OBSERVED; read first',
+        narrative: 'A seeded lesson.', facts: [value], concepts: [SIGNATURE.tag, 'recover-read', 'edit', 'failure', 'retry'],
+        fingerprint: `seeded-${session}`, source: { sessionId: SessionId(session) },
+      })).id)
+    }
+    const seeder = await live(test)
+    const stated = await seed(test, seeder.agent, {
+      kind: 'constraint', entity: 'pitfall', key: SIGNATURE.key, value,
+    })
+    await lessonSession(test, 'src/a.ts')
+    await vi.waitFor(() => {
+      expect(test.ctx.memory.listEpisodes(test.view)
+        .filter(episode => seeded.includes(episode.id))
+        .every(episode => episode.promotedTo === stated.id)).toBe(true)
+    }, { timeout: 5000 })
+    // The rule is unchanged, so the record keeps one version and no second record appears.
+    expect(test.ctx.memory.versions(test.view, stated.id)).toHaveLength(1)
+    expect(test.ctx.memory.list(test.view).filter(record => record.entity === 'pitfall')).toHaveLength(1)
+  })
+
+  it('skips promotion without a workspace, a signed-out Host, and a store that refuses the write', async () => {
+    const homeless = await harness({ lessonCapture: true })
+    const homelessRun = await live(homeless, { cwd: null })
+    await call(homeless.ctx, homelessRun.agent, 'hf', 'edit', { failed: true, code: 'FS_NOT_OBSERVED' })
+    await call(homeless.ctx, homelessRun.agent, 'hr', 'read', { failed: false })
+    await call(homeless.ctx, homelessRun.agent, 'ho', 'edit', { failed: false })
+    homelessRun.session.append('turn/end', { turn: 1, reason: { kind: 'completed' } } as never)
+    await new Promise(resolve => setTimeout(resolve, 20))
+    expect(homeless.ctx.memory.listEpisodes(homeless.view)).toEqual([])
+
+    const signedOut = await harness({ lessonCapture: true })
+    signedOut.ctx.provide('tomatoAccount', new AccountState().view())
+    const signedOutRun = await live(signedOut)
+    await call(signedOut.ctx, signedOutRun.agent, 'f', 'edit', { failed: true, code: 'FS_NOT_OBSERVED' })
+    await call(signedOut.ctx, signedOutRun.agent, 'r', 'read', { failed: false })
+    await call(signedOut.ctx, signedOutRun.agent, 'o', 'edit', { failed: false })
+    signedOutRun.session.append('turn/end', { turn: 1, reason: { kind: 'completed' } } as never)
+    await new Promise(resolve => setTimeout(resolve, 20))
+    expect(signedOut.ctx.memory.listEpisodes(signedOut.view)).toEqual([])
+
+    const off = await harness({ lessonCapture: false })
+    await live(off)
+    await lessonSession(off, 'src/a.ts')
+    await new Promise(resolve => setTimeout(resolve, 20))
+    // Observation cards still record the calls; the lesson and the pitfall do not.
+    expect(off.ctx.memory.listEpisodes(off.view).filter(episode => episode.type === 'lesson')).toEqual([])
+    expect(off.ctx.memory.list(off.view)).toEqual([])
+
+    const broken = await harness({ lessonCapture: true })
+    const brokenRun = await live(broken)
+    const warn = vi.spyOn(broken.ctx.logger, 'warn')
+    await call(broken.ctx, brokenRun.agent, 'bf', 'edit', { failed: true, code: 'FS_NOT_OBSERVED' })
+    await call(broken.ctx, brokenRun.agent, 'br', 'read', { failed: false })
+    await call(broken.ctx, brokenRun.agent, 'bo', 'edit', { failed: false })
+    vi.spyOn(broken.ctx.memory, 'rememberEpisode').mockRejectedValueOnce(new Error('store down'))
+    brokenRun.session.append('turn/end', { turn: 1, reason: { kind: 'completed' } } as never)
+    await vi.waitFor(() => { expect(warn).toHaveBeenCalledWith(expect.stringContaining('store down')) }, { timeout: 5000 })
+  })
+
+  it('contains a lesson or a promotion failure that is not an Error', async () => {
+    const lessonTest = await harness({ lessonCapture: true })
+    const lessonRun = await live(lessonTest)
+    const lessonWarn = vi.spyOn(lessonTest.ctx.logger, 'warn')
+    await call(lessonTest.ctx, lessonRun.agent, 'lf', 'edit', { failed: true, code: 'FS_NOT_OBSERVED' })
+    await call(lessonTest.ctx, lessonRun.agent, 'lr', 'read', { failed: false })
+    await call(lessonTest.ctx, lessonRun.agent, 'lo', 'edit', { failed: false })
+    vi.spyOn(lessonTest.ctx.memory, 'rememberEpisode').mockRejectedValueOnce('store down')
+    lessonRun.session.append('turn/end', { turn: 1, reason: { kind: 'completed' } } as never)
+    await vi.waitFor(() => { expect(lessonWarn).toHaveBeenCalledWith(expect.stringContaining('store down')) }, { timeout: 5000 })
+
+    const promoteTest = await harness({ lessonCapture: true })
+    const promoteRun = await live(promoteTest)
+    const promoteWarn = vi.spyOn(promoteTest.ctx.logger, 'warn')
+    for (const session of ['p1', 'p2', 'p3']) {
+      await promoteTest.ctx.memory.rememberEpisode({
+        owner: LOCAL_MEMORY_OWNER,
+        scope: { kind: 'project', workspaceId: provisionalProjectId(promoteTest.workspace), path: promoteTest.workspace },
+        kind: 'observation', type: 'lesson', title: 'edit fails with FS_NOT_OBSERVED; read first',
+        narrative: 'A seeded lesson.',
+        facts: ['When edit fails with "code:FS_NOT_OBSERVED" (recovery: read), read the same target first, then retry.'],
+        concepts: [SIGNATURE.tag, 'recover-read', 'edit', 'failure', 'retry'],
+        fingerprint: `promote-${session}`, source: { sessionId: SessionId(session) },
+      })
+    }
+    vi.spyOn(promoteTest.ctx.memory, 'markEpisodesPromoted').mockRejectedValueOnce('link failed')
+    await call(promoteTest.ctx, promoteRun.agent, 'pf', 'edit', { failed: true, code: 'FS_NOT_OBSERVED' })
+    await call(promoteTest.ctx, promoteRun.agent, 'pr', 'read', { failed: false })
+    await call(promoteTest.ctx, promoteRun.agent, 'po', 'edit', { failed: false })
+    promoteRun.session.append('turn/end', { turn: 1, reason: { kind: 'completed' } } as never)
+    await vi.waitFor(() => { expect(promoteWarn).toHaveBeenCalledWith(expect.stringContaining('link failed')) }, { timeout: 5000 })
+  })
+
+  it('contains a pitfall write that the store refuses and skips a pinned budget', async () => {
+    const test = await harness({ lessonCapture: true, pitfallMinSessions: 1 })
+    await live(test)
+    const warn = vi.spyOn(test.ctx.logger, 'warn')
+    vi.spyOn(test.ctx.memory, 'remember').mockRejectedValueOnce(new Error('pitfall write failed'))
+    await lessonSession(test, 'src/a.ts')
+    await vi.waitFor(() => { expect(warn).toHaveBeenCalledWith(expect.stringContaining('pitfall write failed')) }, { timeout: 5000 })
+
+    const pinned = await harness({ lessonCapture: true, pitfallMinSessions: 1, pitfallMaxActive: 1 })
+    const pinnedRun = await live(pinned)
+    await seed(pinned, pinnedRun.agent, {
+      kind: 'constraint', entity: 'pitfall', key: 'pitfall-00000000', value: 'A pinned pitfall', status: 'candidate',
+    })
+    await pinned.ctx.memory.setPinned(pinned.view, pinned.ctx.memory.list(pinned.view)[0]?.id as never, true)
+    await lessonSession(pinned, 'src/a.ts')
+    await new Promise(resolve => setTimeout(resolve, 40))
+    // Every slot is held by a record a person kept, so nothing is dropped for the new one.
+    expect(pinned.ctx.memory.list(pinned.view).map(record => record.key)).toEqual(['pitfall-00000000'])
   })
 })

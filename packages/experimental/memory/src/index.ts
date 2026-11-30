@@ -370,15 +370,16 @@ function promotionKey(fact: string, episode: EpisodeRecord): string {
 
 /**
  * First fact of an observation that may become a saved record. A failed call
- * only reports its error text, and a successful shell call often reports its
- * exit code; neither is a durable statement about the project.
+ * only reports its error text, a lesson states how a tool behaves rather than
+ * what the project is, and a successful shell call often reports its exit
+ * code; none is a durable statement about the project.
  * @param episode - stored observation.
  * @returns the promotable fact, or `undefined` for session noise.
  */
 function promotableFact(episode: EpisodeRecord): string | undefined {
   const fact = episode.facts[0]?.trim()
   if (fact === undefined || fact === '' || /^exit \d+$/u.test(fact) || /^failed\b/iu.test(fact)
-    || episode.type === 'failure') return undefined
+    || episode.type === 'failure' || episode.type === 'lesson') return undefined
   return fact
 }
 
@@ -2115,17 +2116,12 @@ export class MemoryService extends Service {
       if (group.length === 0) continue
       const members = [episode, ...group]
       for (const member of members) claimed.add(member.id)
-      // Three Sessions repeating the same lesson make it a pitfall of the workspace.
-      // It still waits for the person who confirms every rule that reaches a Session.
-      const pitfall = members.length >= 3
-        && new Set(members.map(member => member.source.sessionId)).size >= 3
-        && members.every(member => member.type === 'lesson')
-      const key = pitfall ? `pitfall-${createHash('sha256').update(fact).digest('hex').slice(0, 8)}` : promotionKey(fact, episode)
+      const key = promotionKey(fact, episode)
       const scope = { kind: 'workspace', workspaceId: view.workspace.id, path: view.workspace.path } as const
-      const entity = pitfall ? 'pitfall' : 'project'
-      const kind = pitfall ? 'constraint' : 'fact'
+      const entity = 'project'
+      const kind = 'fact'
       const status = 'candidate'
-      const value = pitfall ? `${fact} (repeated in ${members.length} sessions)` : fact
+      const value = fact
       const existing = this.all().find(record => record.owner === view.owner && sameScope(record.scope, scope)
         && isCurrent(record) && record.entity === entity && record.key === key)
       const duplicate = existing ?? this.duplicates({

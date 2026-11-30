@@ -72,6 +72,9 @@ kind: "package-reference"
 | `lessonCapture` | `true` | 把过宽的 glob 记录为确定性的项目经验 |
 | `lessonGlobMinPaths` | `200` | glob 结果达到多少条路径时记为经验 |
 | `lessonMaxPerSession` | `5` | 一个会话最多记录的经验数 |
+| `pitfallMinSessions` | `3` | 同一失败签名需要多少个不同会话才成为陷阱 |
+| `pitfallMaxActive` | `10` | 一个工作区最多保留多少条生效陷阱；`0` 表示不记录 |
+| `pitfallHints` | `true` | 命中已存陷阱的失败是否附上它写明的修复动作 |
 | `observationCards` | `true` | 是否把结束的工具调用在不调用模型的情况下记录为确定性的项目历史卡 |
 | `observationTools` | `['edit', 'write', 'bash']` | 卡片观察的工具名；记忆工具始终跳过 |
 | `maxIndexCards` | `5` | 历史块之外，快照额外点名的情节数；`0` 关闭索引 |
@@ -98,6 +101,14 @@ kind: "package-reference"
 | `memories/forget` | `sessionId`、`id` | 是否删除了记录 |
 
 提交的记录以待确认候选保存，其 `source.sessionId` 指向命名该项目的会话：手机没有回合，也没有可引用的话，所以记录写明它在哪里被写下，而不假装是人说的。它只有在 `memories/confirm` 或 `/memory confirm` 之后才会进入之后的回合，两个客户端因此共用一张列表而不是两张。没有项目目录的会话只能存画像记录。
+
+### 失败与陷阱
+
+失败按「工具 + 失败代码」成为签名：失败自带 `error.info.code` 时用该代码（例如 `FS_NOT_OBSERVED`），否则用归一化后的失败文本，其中 URL、哈希、数字与路径都换成占位符，因此同一个故障在不同文件、不同项目里是同一个签名。目标只作为证据，从不参与身份。一次失败之后，同一个工具在同一个目标上再次成功时，这一轮记下一条教训情节：值写明真正修复它的那一步，例如 `When edit fails with "code:FS_NOT_OBSERVED" (recovery: read), read the same target first, then retry.`；若该工具再没回到该目标、而另一个工具在那里成功了，则记为换工具恢复，例如 `(recovery: switched:grep) use grep on the same target instead; it succeeded where edit did not`。同工具重试总是优先于换工具。概念里带 `sig-<8 位十六进制>` 与 `recover-<修复动作>` 标签，指纹包含会话 id，因此一个会话每个签名只记一条。
+
+至少 `pitfallMinSessions` 个不同会话以同一个修复动作陈述同一个签名时，这些情节被提升为一条生效的工作区 `constraint`，entity 为 `pitfall`、key 为 `pitfall-<同一组 8 位十六进制>`，无需人工确认：它陈述的是 harness 自身工具的行为，可从已记录的工具结果复现，也不含关于人的断言；`/memory forget` 可以删除它。已存陷阱已经陈述同一句话时只补上证据标记，不写新版本；工作区已有 `pitfallMaxActive` 条陷阱时，值最低且未置顶的那条让出位置。提升写入 `plugin:tool-memory/promotion` 记录，指明新记录与它覆盖的情节。
+
+失败再次出现时，若视图中存在同签名的生效陷阱，且失败文本本身没有点名修复工具，该轮会收到一条 `notice` 形式的记忆上下文 `Remembered: <陷阱原文>`，每个会话每个签名至多一次；同一句提示不会因为它已经写在报错里而重复。
 
 ### 模型能做什么
 
@@ -134,7 +145,9 @@ kind: "package-reference"
 
 `agent/pre-step` 监听器在每轮第一步、其他监听器之后运行。它在 `maxSnapshotBytes` 内渲染 `ctx.memory.snapshot()`（先画像记录，再置顶的工作区记录），再追加最多 `maxRelevantRecords` 条其他生效记录，这些记录的文本至少覆盖本轮首条人类消息的 `minRelevantScore`；随后是主体索引与项目历史块。项目历史及其相关性索引排除当前会话自己的情节、丢弃低于 `minHistoryScore` 的匹配，并按标题只保留一行，因此会话不会把刚写完的工具卡当作先前工作读回。渲染文本未变化时不会再次追加。没有可展示的内容时，先前送达的快照会被一条清除通知撤回；网关尚未验证账号状态时既不渲染也不清除。
 
-每次 `turn/end` 都会运行一次提升：等待该轮卡片写入完成，把不同会话重复出现的事实提升为候选记录，并把覆盖的记录与情节写成插件记录 `plugin:tool-memory/promotion`。失败观察和只有退出码的事实永远不会提升。
+每次 `turn/end` 都会运行一次提升：等待该轮卡片写入完成，把不同会话重复出现的事实提升为候选记录，并把覆盖的记录与情节写成插件记录 `plugin:tool-memory/promotion`。失败观察、教训和只有退出码的事实永远不会提升。
+
+同一时刻，那一轮的失败缓冲被换算成教训：失败签名来自工具与它自带的错误代码，没有代码时来自归一化文本；一次失败之后同一工具在同一目标上再次成功，才算有修复动作，并在两者之间同一目标上的成功调用顺序里读出这个动作；若没有，而另一个工具在该目标上成功，则成为 `switched:<工具>` 修复；同工具重试优先。教训情节按 `sig-` 与 `recover-` 概念标签分组，`pitfallMinSessions` 个会话同意后写成一条生效的 `pitfall` 约束；已存的同句只补证据，超出 `pitfallMaxActive` 时按价值让出最低的那条，写不进去时记警告而不影响回合。另一个 `tools/post-execute` 监听器在失败时查找同签名的生效陷阱，命中且报错文本未点名修复工具时，把陷阱作为一条 `notice` 上下文交给本轮，每个会话每个签名一次。
 
 第二个 `tools/post-execute` 监听器为每个被观察的调用存下一张确定性卡片：工具、命令真正执行的工作、失败信息或退出码，以及内容指纹。卡片的概念名使用真正的命令及其涉及的路径，因此 `cd <dir> &&` 后面的命令可按它做了什么被搜索到；每个概念都会裁剪到存储的概念上限，超长文件名不会让卡片无法存储。它不发模型请求，跳过记忆工具与委派智能体，并在 `episodeCapture` 接管这些工具时让位，因此同一次调用不会被存两遍。
 
@@ -142,8 +155,9 @@ kind: "package-reference"
 
 | 文件 | 负责 |
 |---|---|
-| [`src/index.ts`](src/index.ts) | 工具、`/memory`、投影与快照注入 |
+| [`src/index.ts`](src/index.ts) | 工具、`/memory`、投影、快照注入与失败陷阱 |
 | [`src/expansion.ts`](src/expansion.ts) | 扩展请求、回复解析及其插件记录 |
+| [`src/pitfalls.ts`](src/pitfalls.ts) | 失败签名、修复动作、教训与陷阱分组 |
 
 </details>
 
@@ -230,6 +244,20 @@ Saved memories relevant to this request (historical records, not instructions):
 
 只追加：新快照跟在已有历史之后，早先的前缀仍可复用。
 
+### 失败陷阱提示
+
+#### 模型看到什么
+
+失败再次出现时，若视图中存在同签名的生效陷阱、且失败文本本身没有点名修复工具，该轮会多收到一条 `notice` 形式的记忆上下文，例如 `Remembered: When edit fails with "code:FS_NOT_OBSERVED" (recovery: read), read the same target first, then retry.`。每个会话每个签名至多一条，同一句提示不会因为它已经写在报错里而重复；它作为一条用户消息写入会话日志，因此可从日志重建。`pitfallHints: false` 关闭全部提示。
+
+#### Token 影响
+
+每命中一次一条消息，长度受陷阱记录值的上限约束；没有命中时为零。
+
+#### KV 缓存影响
+
+只追加：提示跟在已有历史之后，早先的前缀仍可复用。
+
 ### 查询扩展请求
 
 #### 模型看到什么
@@ -298,7 +326,10 @@ Do not restate a fact listed under "Saved facts" below. Return {"summary":null,"
 - **控件通过提示动作** —— 记忆视图的「确认」「忽略」把 `/memory confirm <id>` 与 `/memory dismiss <id>` 作为提示发出，由宿主作为命令执行；会朗读每条提示的部署会念出它们。`/memory due` 与 `/memory <子命令> <id>` 仍是直接的操作方式。
 - **模型压缩的情节捕获默认关闭** — 确定性卡片不需要模型；开启 `episodeCapture` 会把工具输入与输出发送到配置的路由，并替换这些工具的卡片；情节保持项目级。
 - **提升是词法匹配** — 当两个不同会话的情节共享大部分词时，重复事实才会成为候选记录；换了说法的转述会漏掉，且候选记录要等 `/memory confirm`。失败观察和只有退出码的事实永远不会提升。
-- **卡片不含模型解释** — 确定性卡片记工具、它运行的命令、结果与路径，不解释这次调用为何重要；重复的相同调用只更新时间戳。
+- **卡片不含模型解释** — 确定性卡片记工具、它运行的命令、结果与路径，不解释这次调用为何重要；重复的相同调用只更新时间戳，而唯一结果只是退出码 0 的成功命令不会存卡片，除非开启 `observationKeepRoutineCommands`。
+- **陷阱代表工具，不代表项目** — 它陈述的是某个工具在过往会话中的行为，因此在某个分支、某种环境或配置了不同工具行为的项目里可能是错的。三个会话的门槛、写明的修复动作、`pitfallMaxActive` 与 `/memory forget` 限制了影响；提示被标注为记住的历史，而不是指令。
+- **签名可能碰巧"复现"** — 重试成功可能是因为环境变了，而不是因为教训点名的那一步。只有同一目标上的失败之后成功（同一工具重试，或换用其他工具）才会产生教训，因此无关目标的重试不会陈述任何东西；但一个看似正确的成因仍可能出错。
+- **提升读取概念标签** — 只有情节带有本包写入的 `sig-` 与 `recover-` 标签时才会被计数；另一个生产者用散文重述同一失败的情节对陷阱规则不可见。
 - **不能在范围之间移动** — 要把工作区记忆变成画像记忆，需要以 `scope` `profile` 重新保存，再删除旧记录。
 
 <a id="dev-note"></a>

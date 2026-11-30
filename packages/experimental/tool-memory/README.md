@@ -72,6 +72,9 @@ Choose it whenever the memory service is mounted: the service alone has no model
 | `lessonCapture` | `true` | Record a broad glob as a deterministic project lesson |
 | `lessonGlobMinPaths` | `200` | Path count at which a glob becomes a lesson |
 | `lessonMaxPerSession` | `5` | Most lessons one Session records |
+| `pitfallMinSessions` | `3` | Distinct Sessions a failure signature needs before it becomes a pitfall |
+| `pitfallMaxActive` | `10` | Most active pitfalls one workspace keeps; `0` records none |
+| `pitfallHints` | `true` | Whether a failure matching a stored pitfall is answered with its recovery |
 | `observationCards` | `true` | Whether finished tool calls become deterministic project-history cards without a model request |
 | `observationTools` | `['edit', 'write', 'bash']` | Tool names cards observe; memory tools are always skipped |
 | `maxIndexCards` | `5` | Episodes the turn snapshot names beyond the history block; `0` disables the index |
@@ -98,6 +101,14 @@ The plugin also serves the `memories` Remote namespace, so a phone acts on the s
 | `memories/forget` | `sessionId`, `id` | whether a record was removed |
 
 A proposal is stored as an unconfirmed candidate whose `source.sessionId` is the Session that named the project, and every method resolves the same namespaced view a Host tool would see for that Session (a closed Session is resolved from its persisted header), so a robot conversation acts on its own memory namespace: the phone has no turn and no quoted message, so the record names where it was written instead of pretending the person said it. It reaches later turns only after `memories/confirm` or `/memory confirm`, which keeps the two clients on one list instead of two. A Session without a project directory can store only profile records.
+
+### Failures and pitfalls
+
+A failure becomes a signature from its tool and its failure code: `error.info.code` when the failure carries one (for example `FS_NOT_OBSERVED`), otherwise the normalized failure text, in which URLs, hashes, numbers, and paths become placeholders, so one fault is one signature across files and projects. The target is evidence, never identity. A failure earns one lesson episode when the same tool later succeeds on the same target in that turn — the lesson states the step that actually fixed it, for example `When edit fails with "code:FS_NOT_OBSERVED" (recovery: read), read the same target first, then retry.` — or, when that tool never returned to the target but another tool succeeded there, a switched recovery, for example `(recovery: switched:grep) use grep on the same target instead; it succeeded where edit did not`. A same-tool retry always wins over a switch. Its concepts carry `sig-<8 hex>` and `recover-<recovery>` tags, and its fingerprint includes the Session, so one Session records one lesson per signature.
+
+When at least `pitfallMinSessions` distinct Sessions state one signature with the same recovery, those episodes are promoted into one active workspace `constraint` whose entity is `pitfall` and whose key is `pitfall-<the same 8 hex>`, without a person's confirmation: it states how the harness's own tools behave, is reproducible from logged tool results, and asserts nothing about the person. `/memory forget` removes it. An existing pitfall that already states the same sentence only gains evidence marks, not a new version; a workspace holding `pitfallMaxActive` pitfalls gives up its lowest-value unpinned one. The pass writes `plugin:tool-memory/promotion`, naming the record and the episodes it covers.
+
+When the failure happens again, a view holding an active pitfall for that signature answers it with one `notice`-form memory context, `Remembered: <the pitfall statement>`, once per Session and signature — and not at all when the failure text already names the recovery tool.
 
 ### What the model can do
 
@@ -134,7 +145,9 @@ A host-only Session projection `experimentalMemory` folds two facts from the log
 
 The `agent/pre-step` listener runs after the other listeners on the first step of each turn. It renders `ctx.memory.snapshot()` (profile records first, then pinned workspace records) within `maxSnapshotBytes`, adds up to `maxRelevantRecords` other active records whose text covers at least `minRelevantScore` of the turn's first human message, then a subject index and the project-history block. The project history and its relevance index exclude the asking Session's own episodes, drop matches below `minHistoryScore`, and keep one line per title, so a Session never reads its own just-written tool cards back as earlier work. An unchanged rendered text is not appended again. When nothing is left to show, a snapshot delivered earlier is withdrawn with one cleared notice; an account state the gateway has not verified yet is neither rendered nor cleared.
 
-At every `turn/end` a promotion pass waits for the turn's card writes, promotes facts repeated by episodes from different Sessions into candidate records, and appends the plugin record `plugin:tool-memory/promotion` with the records and episodes it covered. Failure observations and bare exit codes never promote.
+At every `turn/end` a promotion pass waits for the turn's card writes, promotes facts repeated by episodes from different Sessions into candidate records, and appends the plugin record `plugin:tool-memory/promotion` with the records and episodes it covered. Failure observations, lessons, and bare exit codes never promote.
+
+At the same moment the turn's failure buffer becomes lessons. A failure's signature comes from the tool and the error code it carries, or from its normalized text when it carries none; a failure has a recovery when the same tool later succeeds on the same target — read from the successful calls on that target between the two — or, failing that, when another tool succeeds on that target, which becomes a `switched:<tool>` recovery; the same-tool retry takes precedence. Lesson episodes group by their `sig-` and `recover-` concept tags, and `pitfallMinSessions` agreeing Sessions write one active `pitfall` constraint; an identical stored statement only gains evidence, a workspace over `pitfallMaxActive` gives up its lowest-value pitfall, and a refused write logs a warning without touching the turn. Another `tools/post-execute` listener looks up an active pitfall for every failure's signature and, when the failure text does not name its recovery tool, hands it to the turn as one `notice` context, once per Session and signature.
 
 A second `tools/post-execute` listener stores one deterministic card per observed call: the tool, the work its command performs, its failure message or exit code, and a content fingerprint. The card's concepts name the real command and the paths it touched, so a command behind `cd <dir> &&` is searchable by what it did, and each concept is clipped to the stored concept bound so a long file name cannot make the card unstorable. It writes no model request, skips memory tools and delegated agents, and stands down while `episodeCapture` owns the observed tools, so a call is never stored twice.
 
@@ -142,8 +155,9 @@ Query expansion sends one request through `ctx.llm.prepareCall()` under its own 
 
 | File | Owns |
 |---|---|
-| [`src/index.ts`](src/index.ts) | Tools, `/memory`, the projection, and snapshot injection |
+| [`src/index.ts`](src/index.ts) | Tools, `/memory`, the projection, snapshot injection, and failure pitfalls |
 | [`src/expansion.ts`](src/expansion.ts) | The expansion request, reply parsing, and its plugin record |
+| [`src/pitfalls.ts`](src/pitfalls.ts) | Failure signatures, recoveries, lessons, and pitfall grouping |
 
 </details>
 
@@ -230,6 +244,20 @@ At most `maxSnapshotBytes` per change of the snapshot set; an unchanged set adds
 
 Append-only: a new snapshot follows the existing history and leaves the earlier prefix reusable.
 
+### Failure pitfall hint
+
+#### What the model sees
+
+When a failure matches an active pitfall whose statement the failure text does not itself name, that turn receives one extra `notice`-form memory context, for example `Remembered: When edit fails with "code:FS_NOT_OBSERVED" (recovery: read), read the same target first, then retry.` Each Session gets at most one per signature, and a hint the failure already spells out is never repeated. It reaches the Session as a logged user message, so the log reconstructs it. `pitfallHints: false` turns every hint off.
+
+#### Token effect
+
+One message per match, bounded by the pitfall record's value limit, and nothing when nothing matches.
+
+#### KV Cache effect
+
+Append-only: the hint follows the existing history and leaves the earlier prefix reusable.
+
 ### Query expansion request
 
 #### What the model sees
@@ -297,8 +325,11 @@ The request has its own prefix, which does not touch the calling agent's prefix;
 - **Semantic reach needs a provider** — without one, expansion is lexical and the model only proposes other words; with one, the service sends record text and the query to that provider.
 - **Controls act through a prompt** — the Memory view's Confirm and Ignore send `/memory confirm <id>` and `/memory dismiss <id>` as a prompt so the host runs them as commands; a deployment that voices every prompt would hear them. `/memory due` and `/memory <verb> <id>` remain the direct way to act.
 - **Model episode capture is off by default** — deterministic cards need no model, while enabling `episodeCapture` sends tool input and output to the configured route and replaces cards for those tools; episodes stay project-scoped.
-- **Promotion is lexical** — a repeated fact becomes a candidate record when two episodes from different Sessions share most of its words; a paraphrase is missed, and the candidate waits for `/memory confirm`. Failure observations and bare exit codes never promote.
-- **Cards carry no model summary** — a deterministic card holds the tool, the command it ran, its outcome, and its paths; it does not explain why the call mattered, and a repeated identical call only refreshes its timestamp.
+- **Promotion is lexical** — a repeated fact becomes a candidate record when two episodes from different Sessions share most of its words; a paraphrase is missed, and the candidate waits for `/memory confirm`. Failure observations, lessons, and bare exit codes never promote.
+- **Cards carry no model summary** — a deterministic card holds the tool, the command it ran, its outcome, and its paths; it does not explain why the call mattered, and a repeated identical call only refreshes its timestamp. A successful command whose only outcome is exit code zero stores no card unless `observationKeepRoutineCommands` is on.
+- **A pitfall speaks for the tool, not for the project** — it states how a tool behaved in past Sessions, so it can be wrong for a branch, an environment, or a project that configures the tool differently. Three-Session agreement, the stated recovery, `pitfallMaxActive`, and `/memory forget` bound it; the hint is labelled as remembered history, not an instruction.
+- **A signature can recover by coincidence** — a retry can succeed because the world changed rather than because of the step the lesson names. Only a failure followed by a success of the same tool on the same target produces a lesson, so an unrelated retry states nothing, but a true-looking cause can still be wrong.
+- **Promotion reads concept tags** — a lesson is counted only when its episode carries the `sig-` and `recover-` tags this package writes; an episode from another producer that restates the same failure in prose is invisible to the pitfall rule.
 - **No move between scopes** — turning a workspace memory into a profile memory means saving it again with `scope` `profile` and deleting the old one.
 
 <a id="dev-note"></a>

@@ -1,6 +1,6 @@
 /** Deterministic observation cards for finished tool calls, without a model or Context. */
 import { describe, expect, it } from 'vitest'
-import { buildObservationCard } from '@tomato/experimental-tool-memory'
+import { buildObservationCard, isRoutineCommandCard } from '@tomato/experimental-tool-memory'
 
 describe('buildObservationCard', () => {
   it('names a shell command and records its exit code', () => {
@@ -93,5 +93,23 @@ describe('buildObservationCard', () => {
     const call = { tool: 'bash', arguments: { command: 'pnpm test' }, failed: false, output: 'ok', value: { exitCode: 0 } }
     expect(buildObservationCard(call).fingerprint).toBe(buildObservationCard(call).fingerprint)
     expect(buildObservationCard({ ...call, failed: true, output: 'boom' }).fingerprint).not.toBe(buildObservationCard(call).fingerprint)
+  })
+})
+
+describe('isRoutineCommandCard', () => {
+  it('drops a command whose only outcome is a zero exit', () => {
+    const ok = buildObservationCard({ tool: 'bash', arguments: { command: 'pnpm test' }, failed: false, output: '', value: { exitCode: 0 } })
+    expect(isRoutineCommandCard(ok)).toBe(true)
+    const unstated = buildObservationCard({ tool: 'bash', arguments: { command: 'true' }, failed: false, output: '', value: { exitCode: null } })
+    expect(isRoutineCommandCard(unstated)).toBe(true)
+  })
+
+  it('keeps a failure, a non-zero exit, and a file change', () => {
+    const failed = buildObservationCard({ tool: 'bash', arguments: { command: 'pnpm build' }, failed: true, output: 'boom' })
+    expect(isRoutineCommandCard(failed)).toBe(false)
+    const nonZero = buildObservationCard({ tool: 'bash', arguments: { command: 'pnpm lint' }, failed: false, output: '', value: { exitCode: 1 } })
+    expect(isRoutineCommandCard(nonZero)).toBe(false)
+    const changed = buildObservationCard({ tool: 'edit', arguments: { file_path: '/repo/a.ts' }, failed: false, output: '' })
+    expect(isRoutineCommandCard(changed)).toBe(false)
   })
 })

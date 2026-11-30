@@ -2223,7 +2223,7 @@ describe('project history', () => {
     expect(other.evidence).toBeUndefined()
   })
 
-  it('marks a lesson three different sessions repeat as a pitfall that still waits for a person', async () => {
+  it('leaves lessons and failures to the tool layer that states them', async () => {
     const { memory } = await harness()
     for (const session of ['s1', 's2', 's3']) {
       await memory.rememberEpisode(episodeRequest({
@@ -2231,14 +2231,11 @@ describe('project history', () => {
         facts: ['A capped glob hides the file you want'],
       }))
     }
-    const [outcome] = await memory.promote(VIEW_A)
-    expect(outcome).toMatchObject({ entity: 'pitfall', value: 'A capped glob hides the file you want (repeated in 3 sessions)' })
-    expect(outcome?.key).toMatch(/^pitfall-[0-9a-f]{8}$/u)
-    // Repetition marks the subject, not the authority: a rule reaches Sessions only once a person confirms it.
-    const [record] = memory.list(VIEW_A)
-    expect(record).toMatchObject({ status: 'candidate', kind: 'constraint', entity: 'pitfall' })
-    expect(await memory.recall({ view: VIEW_A, text: 'capped glob' })).toEqual([])
-    expect((await memory.confirm(VIEW_A, record?.id ?? MemoryId('memory-missing')))?.status).toBe('active')
+    expect(await memory.promote(VIEW_A)).toEqual([])
+    // Repetition across Sessions is not authority: only the owner of the tool
+    // vocabulary states a rule about it, and that rule is written by that owner.
+    expect(memory.list(VIEW_A)).toEqual([])
+    expect(memory.listEpisodes(VIEW_A).every(episode => episode.promotedTo === undefined)).toBe(true)
   })
 
   it('excludes a Session from indexed episode search', async () => {
