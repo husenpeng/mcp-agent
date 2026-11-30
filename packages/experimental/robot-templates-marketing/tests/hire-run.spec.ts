@@ -1,8 +1,11 @@
-/** A hired marketing template runs through the production runtime and AgentLoop; only the model is scripted. */
+/** A hired marketing template runs through the production runtime, preset registry, and AgentLoop; only the model is scripted. */
 import AgentDefaultModelConfig from '@tomato/agent-default-model'
 import { mountAgentLoopTestDependencies, mountAgentLoopTestHarness } from '@tomato/agent-loop-testkit'
+import AgentPresets from '@tomato/agent-preset-registry'
 import { brandString } from '@tomato/branded'
 import { Context } from '@tomato/cordis'
+import Group from '@tomato/cordis-plugin-group'
+import Loader, { type ModuleLoaderV1 } from '@tomato/cordis-plugin-loader'
 import { isTerminalRunState } from '@tomato/experimental-robot'
 import type { Robots, Run, RunId, RobotTemplateId } from '@tomato/experimental-robot'
 import RobotTemplateRegistry from '@tomato/experimental-robot/templates'
@@ -11,6 +14,7 @@ import { apply as applyRuntime, inject as runtimeInject, name as runtimeName } f
 import RobotController from '@tomato/api-robot-controller'
 import { LlmAdapter } from '@tomato/llm'
 import type { GenerateOptions, LlmResolvedModelInfo, StreamChunk } from '@tomato/llm'
+import * as RobotAgent from '@tomato/robot-agent'
 import Skills from '@tomato/skill'
 import * as SkillTool from '@tomato/tool-skill'
 import Storage from '@tomato/storage'
@@ -48,6 +52,31 @@ async function waitForRun(robots: Robots, id: RunId): Promise<Run> {
 async function bench() {
   const ctx = new Context()
   await mountAgentLoopTestDependencies(ctx, { workingDirectory: true })
+  // The baseline rows read only the confinement mode at registration; their
+  // providers own every execution-time call, and the scripted model calls no tool.
+  ctx.provide('shell', { sandboxMode: undefined } as never)
+  ctx.provide('shellEnv', {} as never)
+  ctx.provide('web', { searchReady: () => false, fetchReady: () => false } as never)
+  // The robot preset names its row by package. The Loader would import the built
+  // lib, so the row resolves to the source module this test imports; a preset row
+  // reaches the module loader through import() alone.
+  const importer: ModuleLoaderV1 = {
+    version: 'v1',
+    loadCache: new Map() as ModuleLoaderV1['loadCache'],
+    import: async (specifier: string) => {
+      if (specifier !== '@tomato/robot-agent') throw new Error(`unexpected preset row ${specifier}`)
+      return RobotAgent
+    },
+    register: () => { throw new Error('a preset row registers no loader hook') },
+    getModuleJobForImport: () => { throw new Error('a preset row imports its module directly') },
+    resolve: async (specifier: string) => ({ url: specifier, format: 'module' }),
+    resolveSync: (specifier: string) => ({ url: specifier, format: 'module' }),
+    load: () => { throw new Error('a preset row imports its module directly') },
+  }
+  await ctx.plugin(Loader)
+  ctx.loader.builtins.group = Group
+  ctx.loader.internal = importer
+  await ctx.plugin(AgentPresets, { default: 'standard' })
   await ctx.plugin(AgentDefaultModelConfig, { provider: 'test-provider', model: 'test-model' })
   const adapter = new TextAdapter()
   ctx.llm.registerAdapter(['test-provider'], adapter)
@@ -76,7 +105,7 @@ async function bench() {
 }
 
 describe('hired marketing template', () => {
-  it('runs with the localized mission and the bundled skill in the catalog', async () => {
+  it('runs with the localized mission and the bundled skill in the configured skills', async () => {
     const { ctx, adapter } = await bench()
     try {
       const robot = await ctx.robotController.hire({ templateId: brandString<RobotTemplateId>('youtube-data-insight'), locale: 'zh' })
@@ -90,8 +119,8 @@ describe('hired marketing template', () => {
       expect(request).toContain('## Robot mission')
       expect(request).toContain('采集数据前先加载 youtube-data-insight 技能')
       expect(request).toContain('在工作目录写出一份可独立打开的 HTML 报告和一份 xlsx 明细表')
-      expect(request).toContain('<available_skills>')
-      expect(request).toMatch(/youtube-data-insight/u)
+      expect(request).toContain('## Configured skills')
+      expect(request).toContain('- youtube-data-insight')
       expect(request).toContain('分析 @mkbhd 最近 30 个视频')
     } finally {
       await ctx.fiber.dispose()

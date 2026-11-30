@@ -40,10 +40,14 @@
     "@tomato/skill": "workspace:*"
   },
   "devDependencies": {
+    "@tomato/agent-preset-registry": "workspace:*",
     "@tomato/branded": "workspace:*",
     "@tomato/cordis": "workspace:~",
+    "@tomato/cordis-plugin-group": "workspace:~",
+    "@tomato/cordis-plugin-loader": "workspace:~",
     "@tomato/experimental-robot": "workspace:*",
     "@tomato/experimental-robot-local": "workspace:*",
+    "@tomato/robot-agent": "workspace:*",
     "@tomato/skill": "workspace:*"
   }
 }

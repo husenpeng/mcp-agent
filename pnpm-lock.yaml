@@ -12971,18 +12971,30 @@ importers:
 
   packages/experimental/robot-templates-marketing:
     devDependencies:
+      '@tomato/agent-preset-registry':
+        specifier: workspace:*
+        version: link:../../preset/agent-preset-registry
       '@tomato/branded':
         specifier: workspace:*
         version: link:../../util/branded
       '@tomato/cordis':
         specifier: workspace:~
         version: link:../../../vendor/cordis
+      '@tomato/cordis-plugin-group':
+        specifier: workspace:~
+        version: link:../../../vendor/group
+      '@tomato/cordis-plugin-loader':
+        specifier: workspace:~
+        version: link:../../../vendor/loader
       '@tomato/experimental-robot':
         specifier: workspace:*
         version: link:../robot
       '@tomato/experimental-robot-local':
         specifier: workspace:*
         version: link:../robot-local
+      '@tomato/robot-agent':
+        specifier: workspace:*
+        version: link:../robot-agent
       '@tomato/skill':
         specifier: workspace:*
         version: link:../../skill/skill
