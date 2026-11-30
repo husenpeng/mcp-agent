@@ -150,7 +150,8 @@ const weatherTool: ToolSchema = {
   },
 }
 
-describe.skipIf(!process.env.DEEPSEEK_API_KEY)('llm-deepseek e2e (real API)', () => {
+// Official-only: these cases exercise the public DeepSeek behaviors or pin its model ids; a relay route (scripts/e2e-model.ts) skips them.
+describe.skipIf(!process.env.DEEPSEEK_API_KEY || process.env.TOMATO_E2E_MODEL_OFFICIAL === '0')('llm-deepseek e2e (real API)', () => {
   it.skipIf(process.env.DEEPSEEK_FLASH_E2E !== '1')('deepseek-flash accepts images and retains system updates', async () => {
     const ctx = new Context()
     contexts.push(ctx)

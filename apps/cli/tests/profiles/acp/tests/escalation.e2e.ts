@@ -137,7 +137,8 @@ describe('default sandbox composition keyless smoke (real cordis.yml via the Loa
 
 })
 
-describe.skipIf(!process.env.DEEPSEEK_API_KEY || !hasRunner)('default sandbox composition e2e: the live approval loop', () => {
+// The recorded ACP profile pins the official model id, so these need the official route (scripts/e2e-model.ts).
+describe.skipIf(!process.env.DEEPSEEK_API_KEY || process.env.TOMATO_E2E_MODEL_OFFICIAL === '0' || !hasRunner)('default sandbox composition e2e: the live approval loop', () => {
   it('denial → model escalation → machine allow-once → the retried write lands on disk', async () => {
     workdir = await mkdtemp(join(tmpdir(), 'sandbox-acp-e2e-'))
     spawned = launchExampleAcpAgent(workdir, 'allow-once', 'read-only')

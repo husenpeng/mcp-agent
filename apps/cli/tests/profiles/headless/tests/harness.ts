@@ -73,7 +73,7 @@ export async function codingHarness(workdir: string, options: CodingHarnessOptio
   await ctx.plugin(LlmDeepSeek, {
     ...options.modelContextWindow === undefined && options.modelMaxTokens === undefined ? {} : {
       models: [{
-        id: 'deepseek-v4-flash',
+        id: process.env.TOMATO_E2E_MODEL ?? 'deepseek-v4-flash',
         ...options.modelContextWindow === undefined ? {} : { contextWindow: options.modelContextWindow },
         ...options.modelMaxTokens === undefined ? {} : { maxTokens: options.modelMaxTokens },
       }],

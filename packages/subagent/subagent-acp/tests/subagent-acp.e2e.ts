@@ -56,7 +56,8 @@ afterEach(async () => {
   workdir = undefined
 })
 
-describe.skipIf(!process.env.DEEPSEEK_API_KEY)('ACP backend with-key e2e (drive our own acp-agent)', () => {
+// The recorded ACP profile pins the official model id, so these need the official route (scripts/e2e-model.ts).
+describe.skipIf(!process.env.DEEPSEEK_API_KEY || process.env.TOMATO_E2E_MODEL_OFFICIAL === '0')('ACP backend with-key e2e (drive our own acp-agent)', () => {
   it('drives the real acp-agent example process to answer a prompt', async () => {
     workdir = await mkdtemp(join(tmpdir(), 'tomato-subagent-acp-e2e-'))
     const childLaunch = resolveChildLaunch(join(workdir, '.tomato-child'))

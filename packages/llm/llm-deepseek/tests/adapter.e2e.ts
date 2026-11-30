@@ -49,7 +49,8 @@ async function boot(models?: Messages.Options['models']) {
 }
 const tool = { name: 'lookup_value', description: 'Read the requested value. Always call this tool to obtain a value.', parameters: { type: 'object', properties: { key: { type: 'string' } }, required: ['key'] } }
 
-describe.skipIf(!process.env.DEEPSEEK_API_KEY)('DeepSeek Messages real API', () => {
+// Official-only: these cases exercise the public DeepSeek behaviors or pin its model ids; a relay route (scripts/e2e-model.ts) skips them.
+describe.skipIf(!process.env.DEEPSEEK_API_KEY || process.env.TOMATO_E2E_MODEL_OFFICIAL === '0')('DeepSeek Messages real API', () => {
   it.skipIf(!IN_HISTORY_MODEL).each([false, true])('updates system instructions during a conversation, in-history=%s', async (inHistory) => {
     const model = IN_HISTORY_MODEL as string
     // Each case owns the capability, even for a model with an in-history catalog default.

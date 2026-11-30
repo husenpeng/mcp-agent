@@ -7,23 +7,20 @@
   disabled: true
 
 - id: llm-deepseek
+  # The base bundle leaves the adapter off; a live run mounts it.
+  disabled: false
   config:
     thinking: enabled
     reasoningEffort: max
-    models:
-      - id: deepseek-v4-pro
-        contextWindow: 128000
-        maxTokens: 8192
-      - id: deepseek-v4-flash
-        contextWindow: 128000
-        maxTokens: 8192
+    # The model ids follow the test route that `scripts/e2e-model.ts` publishes.
+    models: !!js "[{ id: process.env.TOMATO_E2E_MODEL_PRO ?? 'deepseek-v4-pro', contextWindow: 128000, maxTokens: 8192 }, { id: process.env.TOMATO_E2E_MODEL ?? 'deepseek-v4-flash', contextWindow: 128000, maxTokens: 8192 }]"
 
 - id: agent-loop
   config:
     agents:
       - id: main
         provider: deepseek-official
-        model: deepseek-v4-flash
+        model: !!js process.env.TOMATO_E2E_MODEL ?? 'deepseek-v4-flash'
         cwd: !!js process.cwd()
 
 - id: session-persistence-jsonl

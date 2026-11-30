@@ -71,7 +71,8 @@ function registryChanges(previous: ObservedRequest, request: ObservedRequest): {
   ]
 }
 
-describe.skipIf(!process.env.DEEPSEEK_API_KEY)('SDK native tool updates with real DeepSeek', () => {
+// Official-only: in-history tool updates are DeepSeek Messages behaviors; a relay route (scripts/e2e-model.ts) skips them.
+describe.skipIf(!process.env.DEEPSEEK_API_KEY || process.env.TOMATO_E2E_MODEL_OFFICIAL === '0')('SDK native tool updates with real DeepSeek', () => {
   it.each([false, true])('keeps the preceding conversation cached after a tool addition (prompt update: %s)', async (updatePrompt) => {
     const root = await mkdtemp(join(tmpdir(), 'tomato-sdk-tool-cache-'))
     onTestFinished(async () => { await rm(root, { recursive: true, force: true }) })
@@ -83,7 +84,7 @@ describe.skipIf(!process.env.DEEPSEEK_API_KEY)('SDK native tool updates with rea
       { id: 'llm-deepseek', config: {
         apiKeyEnv: 'DEEPSEEK_API_KEY', thinking: 'disabled', maxTokens: 1024,
         retryPolicy: { mode: 'normal', maxRetries: 0 } satisfies RetryPolicyConfig,
-        models: [{ id: 'deepseek-flash', systemPromptUpdate: 'in-history', toolUpdate: 'addition-only' }],
+        models: [{ id: process.env.TOMATO_E2E_MODEL ?? 'deepseek-flash', systemPromptUpdate: 'in-history', toolUpdate: 'addition-only' }],
       } },
       { id: 'session-log-deepseek', disabled: true },
       { id: 'plugin-package-inventory-deepseek', disabled: true },
@@ -91,7 +92,7 @@ describe.skipIf(!process.env.DEEPSEEK_API_KEY)('SDK native tool updates with rea
     ]))
     const harness = new DeepSeekHarness({
       tomatoBin, profile: 'sdk', patches: [patch], tomatoHome: join(root, 'home'),
-      cwd: root, processCwd: root, provider: 'deepseek-official', model: 'deepseek-flash',
+      cwd: root, processCwd: root, provider: 'deepseek-official', model: process.env.TOMATO_E2E_MODEL ?? 'deepseek-flash',
       env: { ...process.env, TOMATO_TELEMETRY_DISABLED: '1', TOMATO_PERMISSION_MODE: 'danger-full-access' },
       initializeTimeoutMs: 30_000,
     })

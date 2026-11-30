@@ -5,7 +5,7 @@ import { Session, SessionId, type SessionEvent } from '@tomato/session'
 
 /** @returns Model provider patches for the configured development or official API. */
 export function officeModelPatches() {
-  const model = process.env.MODEL_NAME ?? 'deepseek-flash'
+  const model = process.env.MODEL_NAME ?? process.env.TOMATO_E2E_MODEL ?? 'deepseek-flash'
   const completions = process.env.TOMATO_OFFICE_TEST_API === 'openai-completions'
   return [
     ...completions ? [

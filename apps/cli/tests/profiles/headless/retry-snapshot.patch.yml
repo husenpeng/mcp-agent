@@ -13,7 +13,7 @@
     agents:
       - id: main
         provider: deepseek-official
-        model: deepseek-v4-flash
+        model: !!js process.env.TOMATO_E2E_MODEL ?? 'deepseek-v4-flash'
         cwd: !!js process.cwd()
 
 - id: session-persistence-jsonl
