@@ -181,14 +181,14 @@ enum AgentServiceStats {
     /// - Returns: bucket counts, or nil when the event reports none.
     private static func buckets(
         _ payload: JSONValue?
-    ) -> (uncached: Int, cacheRead: Int, cacheWrite: Int, output: Int)? {
+    ) -> TokenBuckets? {
         guard let payload else { return nil }
         let prompt = count(payload["prompt_tokens"])
         let cacheRead = count(payload["cached_tokens"])
         let cacheWrite = count(payload["cache_creation_tokens"])
         let output = count(payload["completion_tokens"])
         guard prompt + cacheRead + cacheWrite + output > 0 else { return nil }
-        return (max(0, prompt - cacheRead - cacheWrite), cacheRead, cacheWrite, output)
+        return TokenBuckets(uncached: max(0, prompt - cacheRead - cacheWrite), cacheRead: cacheRead, cacheWrite: cacheWrite, output: output)
     }
 
     /// Non-negative integer a payload field carries.
@@ -207,4 +207,12 @@ enum AgentServiceStats {
     private static func milliseconds(from start: Date, to end: Date) -> Int {
         max(0, Int((end.timeIntervalSince(start) * 1000).rounded()))
     }
+}
+
+/// Token counts one usage payload reports, split by where the input came from.
+private struct TokenBuckets {
+    let uncached: Int
+    let cacheRead: Int
+    let cacheWrite: Int
+    let output: Int
 }

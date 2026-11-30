@@ -379,29 +379,6 @@ struct PhoneConversationListSheet: View {
         }
     }
 
-    private func group(for date: Date) -> String {
-        let calendar = Calendar.current
-        if calendar.isDateInToday(date) {
-            return "今天"
-        }
-        if calendar.isDateInYesterday(date) {
-            return "昨天"
-        }
-        return "更早"
-    }
-
-    private func whenText(_ summary: PhoneConversationSummary) -> String {
-        relativeTime(summary.updatedAt.timeIntervalSince1970 * 1000)
-    }
-
-    private func deleteMessage(for summary: PhoneConversationSummary) -> String {
-        let isRunning = agent.isRunning && summary.id == agent.activeConversationId
-        if isRunning {
-            return "当前回答会停止；消息和附件会从这台手机上移除，不能恢复。"
-        }
-        return "消息和附件会从这台手机上移除，不能恢复。"
-    }
-
     /// Conversations matching the search, in history order.
     private var filtered: [PhoneConversationSummary] {
         let needle = query.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -435,6 +412,31 @@ struct PhoneConversationListSheet: View {
     private func open(_ summary: PhoneConversationSummary) {
         agent.selectConversation(summary.id)
         dismiss()
+    }
+}
+
+extension PhoneConversationListSheet {
+    private func group(for date: Date) -> String {
+        let calendar = Calendar.current
+        if calendar.isDateInToday(date) {
+            return "今天"
+        }
+        if calendar.isDateInYesterday(date) {
+            return "昨天"
+        }
+        return "更早"
+    }
+
+    private func whenText(_ summary: PhoneConversationSummary) -> String {
+        relativeTime(summary.updatedAt.timeIntervalSince1970 * 1000)
+    }
+
+    private func deleteMessage(for summary: PhoneConversationSummary) -> String {
+        let isRunning = agent.isRunning && summary.id == agent.activeConversationId
+        if isRunning {
+            return "当前回答会停止；消息和附件会从这台手机上移除，不能恢复。"
+        }
+        return "消息和附件会从这台手机上移除，不能恢复。"
     }
 }
 

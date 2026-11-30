@@ -518,7 +518,10 @@ struct ChatView: View {
         .task { await adoptCachedPreview() }
         .task { await chat.loadPermissions(hub: model.hub) }
     }
+}
 
+/// The cached preview a cold open paints first, and the links a message carries.
+extension ChatView {
     /// Paint the buffered page without decoding it on the main actor; the
     /// network opening page still replaces it once it lands.
     private func adoptCachedPreview() async {
@@ -713,44 +716,6 @@ extension ChatView {
     }
 
     // MARK: - Model
-
-    /// The choice the next message uses: the Session's recorded one, or the
-    /// deployment default until this Session records its own.
-    private var modelRoute: ModelRoute? {
-        chat.modelSelection ?? models.defaultRoute
-    }
-
-    /// The catalog entry of the choice in use, when the Host advertises it.
-    private var catalogModel: ModelCatalogModel? {
-        modelRoute.flatMap { models.model(for: $0) }
-    }
-
-    /// What the model chip shows, or nil when this screen offers no choice.
-    private var modelChipTitle: String? {
-        guard model.hub != nil, chat.allowsModelSwitch else { return nil }
-        return catalogModel?.name ?? modelRoute?.model ?? "选择模型"
-    }
-
-    /// The level the next model step actually uses.
-    private var effectiveEffort: String? {
-        modelRoute?.reasoningEffort ?? catalogModel?.reasoning?.defaultEffort
-    }
-
-    /// What the reasoning chip shows, or nil when the model has no levels.
-    private var effortChipTitle: String? {
-        guard chat.allowsModelSwitch else { return nil }
-        if let pinned = modelRoute?.reasoningEffort {
-            return ModelEffortLabel.text(pinned, in: catalogModel?.reasoning)
-        }
-        guard catalogModel?.reasoning != nil else { return nil }
-        return ModelEffortLabel.automatic
-    }
-
-    /// Whether the model actually reasons, which tints the reasoning chip.
-    private var effortIsActive: Bool {
-        guard let effort = effectiveEffort else { return false }
-        return effort != "off"
-    }
 
     // MARK: - Content
 
@@ -1425,6 +1390,46 @@ extension ChatView {
             await Task.yield()
             proxy.scrollTo(anchor, anchor: .top)
         }
+    }
+}
+
+extension ChatView {
+    /// The choice the next message uses: the Session's recorded one, or the
+    /// deployment default until this Session records its own.
+    private var modelRoute: ModelRoute? {
+        chat.modelSelection ?? models.defaultRoute
+    }
+
+    /// The catalog entry of the choice in use, when the Host advertises it.
+    private var catalogModel: ModelCatalogModel? {
+        modelRoute.flatMap { models.model(for: $0) }
+    }
+
+    /// What the model chip shows, or nil when this screen offers no choice.
+    private var modelChipTitle: String? {
+        guard model.hub != nil, chat.allowsModelSwitch else { return nil }
+        return catalogModel?.name ?? modelRoute?.model ?? "选择模型"
+    }
+
+    /// The level the next model step actually uses.
+    private var effectiveEffort: String? {
+        modelRoute?.reasoningEffort ?? catalogModel?.reasoning?.defaultEffort
+    }
+
+    /// What the reasoning chip shows, or nil when the model has no levels.
+    private var effortChipTitle: String? {
+        guard chat.allowsModelSwitch else { return nil }
+        if let pinned = modelRoute?.reasoningEffort {
+            return ModelEffortLabel.text(pinned, in: catalogModel?.reasoning)
+        }
+        guard catalogModel?.reasoning != nil else { return nil }
+        return ModelEffortLabel.automatic
+    }
+
+    /// Whether the model actually reasons, which tints the reasoning chip.
+    private var effortIsActive: Bool {
+        guard let effort = effectiveEffort else { return false }
+        return effort != "off"
     }
 }
 

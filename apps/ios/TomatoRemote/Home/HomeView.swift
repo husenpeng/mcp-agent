@@ -10,6 +10,36 @@
 import Combine
 import SwiftUI
 
+/// Live progress of one session row: the goal round, its bound, the token count, and the phase text.
+private struct LiveMeta {
+    let round: Int
+    let max: Int?
+    let tok: Int?
+    let phase: String
+}
+
+extension HomeView {
+    private func liveMeta(_ s: SessionSummary) -> LiveMeta {
+        let values = s.projections?.values
+        let goal = GoalProgress(projection: values?["goal"])
+        var tok = 0
+        var turns = 0
+        if let page = model.previews.page(for: s.sessionId) {
+            for event in page {
+                guard let usage = event["data"]?["usage"] else { continue }
+                turns += 1
+                tok += Int(usage["inputTokens"]?.doubleValue ?? usage["input"]?.doubleValue ?? 0)
+                tok += Int(usage["outputTokens"]?.doubleValue ?? usage["output"]?.doubleValue ?? 0)
+            }
+        }
+        if tok == 0, let usage = values?["usage"] ?? values?["totals"] ?? values?["tokenTotals"] {
+            tok = Int(usage["inputTokens"]?.doubleValue ?? 0) + Int(usage["outputTokens"]?.doubleValue ?? 0)
+        }
+        let round = goal?.roundsStarted ?? turns
+        return LiveMeta(round: round, max: goal?.maxGoalRounds, tok: tok > 0 ? tok : nil, phase: goal?.phaseText ?? "进行中")
+    }
+}
+
 struct HomeView: View {
     @EnvironmentObject private var model: AppModel
     @EnvironmentObject private var interactions: InteractionCenter
@@ -25,7 +55,7 @@ struct HomeView: View {
         min(liveIndex, max(0, runningSessions.count - 1))
     }
 
-    @State private var liveMetas: [String: (round: Int, max: Int?, tok: Int?, phase: String)] = [:]
+    @State private var liveMetas: [String: LiveMeta] = [:]
 
     var body: some View {
         NavigationStack {
@@ -253,26 +283,6 @@ struct HomeView: View {
             .background(TomatoGradient.signature)
         }
         .buttonStyle(.plain)
-    }
-
-    private func liveMeta(_ s: SessionSummary) -> (round: Int, max: Int?, tok: Int?, phase: String) {
-        let values = s.projections?.values
-        let goal = GoalProgress(projection: values?["goal"])
-        var tok = 0
-        var turns = 0
-        if let page = model.previews.page(for: s.sessionId) {
-            for event in page {
-                guard let usage = event["data"]?["usage"] else { continue }
-                turns += 1
-                tok += Int(usage["inputTokens"]?.doubleValue ?? usage["input"]?.doubleValue ?? 0)
-                tok += Int(usage["outputTokens"]?.doubleValue ?? usage["output"]?.doubleValue ?? 0)
-            }
-        }
-        if tok == 0, let usage = values?["usage"] ?? values?["totals"] ?? values?["tokenTotals"] {
-            tok = Int(usage["inputTokens"]?.doubleValue ?? 0) + Int(usage["outputTokens"]?.doubleValue ?? 0)
-        }
-        let round = goal?.roundsStarted ?? turns
-        return (round, goal?.maxGoalRounds, tok > 0 ? tok : nil, goal?.phaseText ?? "进行中")
     }
 
     private static func formatTok(_ n: Int) -> String {

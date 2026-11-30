@@ -347,74 +347,6 @@ struct AccountView: View {
         .padding(.top, 16)
     }
 
-    // MARK: - State
-
-    /// Whether this phone holds a session of its own or inherits the Host's.
-    private var isSignedIn: Bool {
-        auth.isSignedIn || session?.isSignedIn == true
-    }
-
-    /// Display name from whichever account the phone can see.
-    private var displayName: String? {
-        localUser?.displayName ?? session?.user?.displayName
-    }
-
-    /// Email from whichever account the phone can see.
-    private var email: String? {
-        localUser?.email ?? session?.user?.email
-    }
-
-    private var profileTitle: String {
-        if let displayName {
-            return displayName
-        }
-        return isSignedIn ? "已登录" : "未登录"
-    }
-
-    private var profileSubtitle: String {
-        email ?? subtitle
-    }
-
-    private var subtitle: String {
-        if auth.isSignedIn {
-            return "本机飞书登录"
-        }
-        if session?.isUnavailable == true {
-            return "Host 没有配置登录服务"
-        }
-        if session?.isShared == true {
-            return "来自这台 Mac 的登录"
-        }
-        return session?.user?.email ?? "Host 账号"
-    }
-
-    private var statusText: String {
-        if isLoading {
-            return "读取中"
-        }
-        if isSignedIn {
-            return "已登录"
-        }
-        if session?.isUnavailable == true {
-            return "未启用"
-        }
-        return "未登录"
-    }
-
-    private var hostName: String {
-        model.profile?.authority ?? "未配对"
-    }
-
-    private var hostState: String {
-        model.hub == nil ? "离线" : "在线"
-    }
-
-    /// Derived personal facts this device proposes; mirrors the demo's memory
-    /// count chip without touching the memory data layer.
-    private var memoryCount: Int {
-        PersonalMemory.derive(from: journal.events).facts.count
-    }
-
     // MARK: - Actions
 
     private func load() async {
@@ -495,6 +427,74 @@ struct AccountView: View {
         auth.clear()
         localUser = nil
         await load()
+    }
+}
+
+extension AccountView {
+    /// Whether this phone holds a session of its own or inherits the Host's.
+    private var isSignedIn: Bool {
+        auth.isSignedIn || session?.isSignedIn == true
+    }
+
+    /// Display name from whichever account the phone can see.
+    private var displayName: String? {
+        localUser?.displayName ?? session?.user?.displayName
+    }
+
+    /// Email from whichever account the phone can see.
+    private var email: String? {
+        localUser?.email ?? session?.user?.email
+    }
+
+    private var profileTitle: String {
+        if let displayName {
+            return displayName
+        }
+        return isSignedIn ? "已登录" : "未登录"
+    }
+
+    private var profileSubtitle: String {
+        email ?? subtitle
+    }
+
+    private var subtitle: String {
+        if auth.isSignedIn {
+            return "本机飞书登录"
+        }
+        if session?.isUnavailable == true {
+            return "Host 没有配置登录服务"
+        }
+        if session?.isShared == true {
+            return "来自这台 Mac 的登录"
+        }
+        return session?.user?.email ?? "Host 账号"
+    }
+
+    private var statusText: String {
+        if isLoading {
+            return "读取中"
+        }
+        if isSignedIn {
+            return "已登录"
+        }
+        if session?.isUnavailable == true {
+            return "未启用"
+        }
+        return "未登录"
+    }
+
+    private var hostName: String {
+        model.profile?.authority ?? "未配对"
+    }
+
+    private var hostState: String {
+        model.hub == nil ? "离线" : "在线"
+    }
+
+    /// Derived personal facts this device proposes; mirrors the demo's memory
+    /// count chip without touching the memory data layer.
+    private var memoryCount: Int {
+        PersonalMemory.derive(from: journal.events).facts.count
     }
 }
 
