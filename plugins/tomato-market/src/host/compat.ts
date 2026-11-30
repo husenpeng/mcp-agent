@@ -1,19 +1,20 @@
 /**
- * Tomato Harness → Tomato package adaptation.
+ * DeepSeek Harness → Tomato package adaptation.
  *
- * Tomato is a renamed fork: every `@tomato/<leaf>` package is `@tomato/<leaf>`, the vendored Cordis packages live under
- * `@tomato/cordis-*`, and Tomato Harness manifest metadata is Tomato metadata. The market converts a published
- * third-party plugin into that naming so Tomato's own installer and resolver can load it. Real third-party packages
- * under the old scope, such as `@deepseek-ai/libreoffice-kit`, are left alone.
+ * Tomato is a renamed fork of DeepSeek Harness: every `@deepseek-ai/dsh-<leaf>` package is `@tomato/<leaf>`, the
+ * vendored Cordis packages live under `@tomato/cordis-*`, and `dsh` manifest metadata is `tomato` metadata. The market
+ * converts a published DeepSeek Harness plugin into that naming so Tomato's own installer and resolver can load it.
+ * The rules mirror `scripts/rescope-to-tomato.ts`; real third-party packages under the old scope, such as
+ * `@deepseek-ai/libreoffice-kit`, are left alone.
  */
 
-/** Leaves whose Tomato name is not the plain `tomato-` prefix removed. */
+/** Leaves whose Tomato name is not the plain `dsh-` prefix removed. */
 const SPECIAL_LEAVES: Readonly<Record<string, string>> = {
-  'tomato': 'cli',
+  'dsh': 'cli',
   'dshx': 'x',
-  '@tomato/branded': 'branded',
-  '@tomato/harness': 'harness',
-  '@tomato/subagent-sdk': 'subagent-sdk',
+  'dsh-brand': 'branded',
+  'dsh-root': 'harness',
+  'dsh-subagent-dsh-sdk': 'subagent-sdk',
   'cordis': 'cordis',
   'schemastery': 'schemastery',
   'cosmokit': 'cosmokit',
@@ -26,10 +27,10 @@ const SPECIAL_LEAVES: Readonly<Record<string, string>> = {
 }
 
 /** Real third-party packages under the old scope that Tomato does not rename. */
-const EXTERNAL = /^@tomato\/libreoffice-kit(?:[-.][A-Za-z0-9._-]+)?$/
+const EXTERNAL = /^@deepseek-ai\/libreoffice-kit(?:[-.][A-Za-z0-9._-]+)?$/
 
 /** Package-name tokens that appear in source, patches, and JSON. */
-const TOKEN = /@(?:tomato|cordisjs)\/[A-Za-z0-9._*-]+(?:\/[A-Za-z0-9._*-]+)*/g
+const TOKEN = /@(?:deepseek-ai|cordisjs)\/[A-Za-z0-9._*-]+(?:\/[A-Za-z0-9._*-]+)*/g
 
 /** Whether a value is a plain object. */
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -45,17 +46,17 @@ function strings(value: unknown): string[] {
 }
 
 /**
- * Map one package name from Tomato Harness to Tomato.
+ * Map one package name from DeepSeek Harness to Tomato.
  * @param name - package name without a subpath.
  * @returns the Tomato name, or the input when it is not a renamed package.
  */
 export function mapPackageName(name: string): string {
   if (EXTERNAL.test(name)) return name
-  if (name.startsWith('@tomato/')) {
-    const leaf = name.slice('@tomato/'.length)
+  if (name.startsWith('@deepseek-ai/')) {
+    const leaf = name.slice('@deepseek-ai/'.length)
     const special = SPECIAL_LEAVES[leaf]
     if (special !== undefined) return `@tomato/${special}`
-    if (leaf.startsWith('tomato-')) return `@tomato/${leaf.slice('tomato-'.length)}`
+    if (leaf.startsWith('dsh-')) return `@tomato/${leaf.slice('dsh-'.length)}`
     return `@tomato/${leaf}`
   }
   if (name.startsWith('@cordisjs/plugin-')) {
@@ -68,7 +69,7 @@ export function mapPackageName(name: string): string {
 
 /**
  * Map a full specifier, keeping its subpath.
- * @param specifier - package specifier such as `@tomato/session/types`.
+ * @param specifier - package specifier such as `@deepseek-ai/dsh-session/types`.
  * @returns the Tomato specifier; unchanged when it names no renamed package.
  */
 export function mapSpecifier(specifier: string): string {
@@ -78,7 +79,7 @@ export function mapSpecifier(specifier: string): string {
 }
 
 /**
- * Rewrite every Tomato Harness package reference in one text.
+ * Rewrite every DeepSeek Harness package reference in one text.
  * @param text - source, patch, or JSON text.
  * @returns the text with Tomato package names.
  */
@@ -88,7 +89,7 @@ export function rewriteText(text: string): string {
 
 /**
  * Rename the package references of one harness metadata block.
- * @param source - `tomato` metadata.
+ * @param source - `dsh` metadata.
  * @returns the same declaration under Tomato names.
  */
 export function normalizeHarnessMetadata(source: Record<string, unknown>): Record<string, unknown> {
@@ -104,18 +105,18 @@ export function normalizeHarnessMetadata(source: Record<string, unknown>): Recor
 }
 
 /**
- * Build a Tomato package manifest from a Tomato Harness one.
+ * Build a Tomato package manifest from a DeepSeek Harness one.
  * @param input - the published `package.json`.
  * @returns the installable manifest.
  * @throws {Error} when the package declares no harness metadata or no bundle patch.
  */
 export function adaptManifest(input: unknown): { manifest: Record<string, unknown> } {
   if (!isRecord(input)) throw new Error('package.json is not a JSON object')
-  const source = isRecord(input.tomato) ? input.tomato : isRecord(input.tomato) ? input.tomato : undefined
-  if (source === undefined) throw new Error('package declares neither tomato nor tomato metadata')
+  const source = isRecord(input.dsh) ? input.dsh : isRecord(input.tomato) ? input.tomato : undefined
+  if (source === undefined) throw new Error('package declares neither dsh nor tomato metadata')
   const tomato = normalizeHarnessMetadata(source)
   const manifest: Record<string, unknown> = { ...input, tomato }
-  delete manifest['tomato']
+  delete manifest.dsh
   if (isRecord(manifest.peerDependencies)) {
     manifest.peerDependencies = Object.fromEntries(Object.entries(manifest.peerDependencies).map(([name, range]) => [mapPackageName(name), range]))
   }
@@ -136,10 +137,9 @@ export function adaptManifest(input: unknown): { manifest: Record<string, unknow
     manifest.dependencies = dependencies
   }
   const engines = isRecord(manifest.engines) ? manifest.engines : undefined
-  if (engines !== undefined && typeof engines.tomato === 'string') {
-    const tomato = typeof engines.tomato === 'string' ? engines.tomato : undefined
-    manifest.engines = { ...engines, tomato }
-    delete (manifest.engines as Record<string, unknown>)['tomato']
+  if (engines !== undefined && typeof engines.dsh === 'string') {
+    const { dsh, ...rest } = engines
+    manifest.engines = { ...rest, tomato: typeof engines.tomato === 'string' ? engines.tomato : dsh }
   }
   const bundle = isRecord(tomato.bundle) ? tomato.bundle : undefined
   if (typeof bundle?.patch !== 'string') {
