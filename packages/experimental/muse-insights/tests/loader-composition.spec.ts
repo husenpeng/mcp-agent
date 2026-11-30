@@ -52,9 +52,15 @@ interface Row { readonly id: string; readonly name: string; readonly config?: Re
  * Boot the fixture profile with the Muse insights row, its base services, and
  * the config the row's bundle patch declares.
  * @param rowConfig - config the fixture bundle puts on the Muse insights row.
+ * @param seed - writes storages into the temp home before the profile boots.
+ * @param options - `active: false` expects the row itself to stay inactive.
  * @returns the temp home, the workspace, and the booted context.
  */
-async function bootInsights(rowConfig: Record<string, unknown> = {}, seed?: (home: string) => Promise<void>) {
+async function bootInsights(
+  rowConfig: Record<string, unknown> = {},
+  seed?: (home: string) => Promise<void>,
+  options: { readonly active?: boolean } = {},
+) {
   const home = await mkdtemp(join(tmpdir(), 'tomato-muse-insights-'))
   let owner: Context | undefined
   onTestFinished(async () => { await owner?.fiber.dispose(); await rm(home, { recursive: true, force: true }) })
@@ -104,7 +110,8 @@ async function bootInsights(rowConfig: Record<string, unknown> = {}, seed?: (hom
       'muse-insights': MuseInsights,
     })
   })
-  expect(ctx.museInsights).toBeDefined()
+  if (options.active === false) expect(ctx.museInsights).toBeUndefined()
+  else expect(ctx.museInsights).toBeDefined()
   return { home, workspace, ctx }
 }
 
@@ -312,6 +319,43 @@ it('adopts a committed configuration change without remounting the service', asy
   const after = await ctx.museInsights.refresh(signal)
   expect(after.unfinished.tasks).toHaveLength(3)
 }, 30_000)
+
+it('fails the row when its config still names a pre-cadence key', async () => {
+  const { ctx } = await bootInsights({ recapIntervalMinutes: 240, taskIntervalMinutes: 120 }, undefined, { active: false })
+  const entry = [...ctx.loader.entries()].find(row => row.options.id === 'muse-insights')
+  if (entry?.fiber === undefined) throw new Error('the Muse insights row has no fiber')
+  await expect(entry.fiber.await()).rejects.toThrow(
+    'muse-insights: config key "recapIntervalMinutes" was renamed to "recapNoticeMinutes"',
+  )
+})
+
+it('fails the row on a configuration field it does not declare', async () => {
+  const { ctx } = await bootInsights({ summaryIntervalMnutes: 30 }, undefined, { active: false })
+  const entry = [...ctx.loader.entries()].find(row => row.options.id === 'muse-insights')
+  if (entry?.fiber === undefined) throw new Error('the Muse insights row has no fiber')
+  await expect(entry.fiber.await()).rejects.toThrow('muse-insights: unknown config key "summaryIntervalMnutes"')
+})
+
+it('accepts every field the row declares', async () => {
+  const { ctx } = await bootInsights({
+    recapNoticeMinutes: 30,
+    summaryIntervalMinutes: 45,
+    initialDelaySeconds: 2,
+    lookbackDays: 3,
+    maxSessions: 5,
+    maxMessageChars: 120,
+    maxMessagesPerSession: 4,
+    maxInputBytes: 2_048,
+    maxOutputTokens: 128,
+    timeoutMs: 2_000,
+    maxTasks: 4,
+    maxRecapDays: 2,
+    provider: 'test',
+    model: 'm',
+  })
+  const snapshot = await ctx.museInsights.snapshot(new AbortController().signal)
+  expect(snapshot.noticeIntervalMs).toBe(30 * 60_000)
+})
 
 it('opens a version-1 store and serves its legacy recap and analysis', async () => {
   const day = '2026-11-03'

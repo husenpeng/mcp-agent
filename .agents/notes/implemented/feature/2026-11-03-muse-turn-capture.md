@@ -39,3 +39,5 @@ Wiring is optional: the listener registers only when `@tomato/session-query` is 
 - The plugin record is an experimental persistence type, so the persistence catalog changes; readers that do not know the type retain and skip it.
 - The request is model-visible, so the package README's capture section, both README languages, the config catalog in both languages, and the tool catalog's write list change.
 - Coverage stays at 100%. The [bundle composition test](../../../../packages/experimental/muse-bundle/tests/bundle.spec.ts) boots the shipped rows with `capture` on and asserts the stored candidate, the logged record, and the candidate's absence from a later Session's snapshot; the [relations note](2026-11-03-muse-memory-relations-and-health.md) records the layers this one completes, and the [duplicate-hints note](2026-11-03-muse-memory-duplicate-hints.md) records the gate it reuses.
+
+A proposed [memory learning loop](../../proposed/feature/2026-11-26-memory-learning-loop.md) would widen capture to tool evidence, activate explicit workspace statements, and move the request to an idle window; this note stays current for the shipped rules until that lands.

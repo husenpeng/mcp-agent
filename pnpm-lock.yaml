@@ -11161,6 +11161,64 @@ importers:
         specifier: workspace:*
         version: link:../../settings/settings
 
+  packages/experimental/evolve-detector:
+    dependencies:
+      '@tomato/experimental-tool-memory':
+        specifier: workspace:*
+        version: link:../tool-memory
+      '@tomato/schemastery':
+        specifier: link:../../../vendor/schemastery
+        version: link:../../../vendor/schemastery
+      zod:
+        specifier: 4.6.6
+        version: 4.6.6
+    devDependencies:
+      '@tomato/agent':
+        specifier: workspace:*
+        version: link:../../core/agent
+      '@tomato/agent-loop':
+        specifier: workspace:*
+        version: link:../../core/agent-loop
+      '@tomato/agent-loop-testkit':
+        specifier: workspace:*
+        version: link:../../test-support/agent-loop-testkit
+      '@tomato/commands':
+        specifier: workspace:*
+        version: link:../../interaction/commands
+      '@tomato/cordis':
+        specifier: workspace:~
+        version: link:../../../vendor/cordis
+      '@tomato/cordis-plugin-loader':
+        specifier: workspace:~
+        version: link:../../../vendor/loader
+      '@tomato/llm':
+        specifier: workspace:*
+        version: link:../../llm/llm
+      '@tomato/session':
+        specifier: workspace:*
+        version: link:../../core/session
+      '@tomato/storage':
+        specifier: workspace:*
+        version: link:../../storage/storage
+      '@tomato/storage-domain':
+        specifier: workspace:*
+        version: link:../../storage/storage-domain
+      '@tomato/storage-json':
+        specifier: workspace:*
+        version: link:../../storage/storage-json
+      '@tomato/system-prompt':
+        specifier: workspace:*
+        version: link:../../core/system-prompt
+      '@tomato/tool-executor-native':
+        specifier: workspace:*
+        version: link:../../core/tool-executor-native
+      '@tomato/tool-testkit':
+        specifier: workspace:*
+        version: link:../../test-support/tool-testkit
+      '@tomato/tools':
+        specifier: workspace:*
+        version: link:../../core/tools
+
   packages/experimental/experimental-robot-crew:
     devDependencies:
       '@tomato/branded':
@@ -12153,6 +12211,9 @@ importers:
 
   packages/experimental/muse-bundle:
     dependencies:
+      '@tomato/evolve-detector':
+        specifier: workspace:*
+        version: link:../evolve-detector
       '@tomato/experimental-embeddings-http':
         specifier: workspace:*
         version: link:../embeddings-http

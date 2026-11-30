@@ -1,0 +1,16 @@
+# Bilingual-pair consistency record for guide.md (docs/i18n/README.md): per heading
+# section, a hash of its English and Chinese blocks outside code blocks and generated regions.
+# After editing either side, bring the other along and re-record with:
+#   pnpm run verify-translation-pairing --write docs/upgrade-guide/v0.2.2-rc.6/muse-bundle-default-cadence/guide.md
+/:
+  en: f6eddd71522f5b89
+  zh: c49d6ff94f08389f
+/muse-bundle-ships-a-four-hour-recap-rhythm:
+  en: 1ced9e9a9974b439
+  zh: 5b4313951e3da0e1
+/muse-bundle-ships-a-four-hour-recap-rhythm/change:
+  en: a6066122fb4f9195
+  zh: 08b6eb52ee6d670a
+/muse-bundle-ships-a-four-hour-recap-rhythm/migration:
+  en: 44a151482c755a4c
+  zh: 7f856b62b8de185b

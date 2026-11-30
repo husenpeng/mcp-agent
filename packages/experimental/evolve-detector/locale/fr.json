@@ -1,0 +1,6 @@
+{
+  "meta": {
+    "title": "Détecteur d'évolution",
+    "description": "Consigne les échecs d'outil répétés sans correctif, les chargements de skills et les résultats de chaque skill par tour pour la curation ultérieure."
+  }
+}

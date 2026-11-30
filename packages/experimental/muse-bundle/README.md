@@ -60,6 +60,8 @@ To ask before costly tools, override the focus row in the profile's `cordis.patc
 
 All five rows accept configuration, and each has a **Configure** page on the Plugins page: insights, memory, memory tools, and goal focus. The pages come from the browser half of [`@tomato/experimental-muse-insights`](../muse-insights/README.md#configuration), which this bundle loads, so bounds, switches, and approval patterns change without editing `cordis.patch.yml`; the Host refuses a value outside the plugin's Config range.
 
+The insights row ships with `recapNoticeMinutes: 240` and `summaryIntervalMinutes: 240`, so a fresh profile folds new evidence into the recap and repeats its notice every four hours; the package defaults (`240` and `120`) apply only to a profile that omits them.
+
 -----
 
 <a id="understand-the-implementation"></a>

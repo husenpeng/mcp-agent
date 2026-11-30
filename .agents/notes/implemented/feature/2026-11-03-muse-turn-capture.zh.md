@@ -39,3 +39,5 @@ Status: implemented
 - 该插件记录是实验性持久化类型，因此持久化目录会变化；不认识该类型的读取器会保留并跳过它。
 - 请求是模型可见的，因此包 README 的捕捉小节、两种语言的 README、两种语言的配置目录，以及工具目录的写入列表都会变化。
 - 覆盖率保持 100%。[组合包真实组合测试](../../../../packages/experimental/muse-bundle/tests/bundle.spec.ts) 在打开 `capture` 的情况下启动随包发布的行，断言候选被存储、记录被写入，以及该候选不出现在后续会话的快照中。本层补完的层次记录在[关系与健康笔记](2026-11-03-muse-memory-relations-and-health.zh.md)，它复用的门禁记录在[重复提示笔记](2026-11-03-muse-memory-duplicate-hints.zh.md)。
+
+一份提议中的[记忆学习闭环](../../proposed/feature/2026-11-26-memory-learning-loop.zh.md)将把捕获扩展到工具证据、直接激活显式工作区陈述，并把请求移到空闲窗口；在它落地之前，本笔记描述的是已发布的规则。

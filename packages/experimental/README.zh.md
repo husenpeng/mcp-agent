@@ -51,6 +51,7 @@ kind: "package-group"
 | [`tool-memory`](tool-memory/README.zh.md) | 带查询扩展的记忆模型工具、`/memory` 与画像和置顶记忆注入 | — |
 | [`tool-robot`](tool-robot/README.zh.md) | 面向模型的 `robot_create` 工具：用四项基础字段发布并实例化机器人 | — |
 | [`focus`](focus/README.zh.md) | 目标轮次的失败记录、重复失败提醒与按工具审批 | — |
+| [`evolve-detector`](evolve-detector/README.zh.md) | 确定性自演化信号：未解决的重复工具失败、skill 加载与每轮 skill 效果 | — |
 | [`muse-insights`](muse-insights/README.zh.md) | 跨会话生成每日工作回顾，并主动分析未完成任务 | `ctx.museInsights` |
 | [`muse-bundle`](muse-bundle/README.zh.md) | 默认关闭的画像与工作区记忆、目标专注及每日洞察组合包 | — |
 | [`ralph-bundle`](ralph-bundle/README.zh.md) | 带隔离 workflow 引擎的可选重复委派 | — |

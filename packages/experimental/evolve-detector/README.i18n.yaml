@@ -1,0 +1,37 @@
+# Bilingual-pair consistency record for README.md (docs/i18n/README.md): per heading
+# section, a hash of its English and Chinese blocks outside code blocks and generated regions.
+# After editing either side, bring the other along and re-record with:
+#   pnpm run verify-translation-pairing --write packages/experimental/evolve-detector/README.md
+/:
+  en: 14075685ca85a250
+  zh: 4e6ef4db9dbc26ab
+/tomato-evolve-detector:
+  en: ca904aeeb6eb98ea
+  zh: e0e169a4f0ffeec0
+/tomato-evolve-detector/summary:
+  en: a788d50693f90fe9
+  zh: bc608d2d2c87a8e0
+/tomato-evolve-detector/table-of-contents:
+  en: 76368b6b1da79c80
+  zh: ff1aad10e0ebcbce
+/tomato-evolve-detector/use-this-package:
+  en: 4534ccfa0091a477
+  zh: 245798d3da997da4
+/tomato-evolve-detector/use-this-package/commands:
+  en: f54e05ce6bb29143
+  zh: 3aeb21157eaa8317
+/tomato-evolve-detector/understand-the-implementation:
+  en: f4b3072b4e26fb35
+  zh: c6a380d57bec4b39
+/tomato-evolve-detector/model-experience:
+  en: c34e6539eddd1f79
+  zh: 8333655a2dabe894
+/tomato-evolve-detector/model-experience/kv-cache-effect:
+  en: f4e6f32e378a00d4
+  zh: 180ac6f8b50a5536
+/tomato-evolve-detector/known-limitations-and-deferred-work:
+  en: 79b6f229243dc235
+  zh: 88405af915e0e1cb
+/tomato-evolve-detector/known-limitations-and-deferred-work/dev-note:
+  en: 20a1d67586ba686d
+  zh: ba7a3b37d03b5950

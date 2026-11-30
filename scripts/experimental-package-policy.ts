@@ -9,6 +9,7 @@ export const EXPERIMENTAL_PACKAGE_NAME_EXCEPTIONS: Readonly<Record<string, strin
   'packages/experimental/cua': '@tomato/cua',
   'packages/experimental/cua-bundle': '@tomato/cua-bundle',
   'packages/experimental/cua-windows': '@tomato/cua-windows',
+  'packages/experimental/evolve-detector': '@tomato/evolve-detector',
   'packages/experimental/tool-session-query': '@tomato/tool-session-query',
   'packages/experimental/session-title-all-prompts-llm': '@tomato/session-title-all-prompts-llm',
   'packages/experimental/tool-terminal': '@tomato/tool-terminal',

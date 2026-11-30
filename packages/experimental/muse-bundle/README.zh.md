@@ -60,6 +60,8 @@ kind: "package-bundle"
 
 五个行都接受自己的配置，且每一行在**插件**页中都有**配置**页：每日洞察、记忆、记忆工具和目标专注。页面来自 [`@tomato/experimental-muse-insights`](../muse-insights/README.zh.md#configuration) 的浏览器侧，随本配置包一起加载，因此无需编辑 `cordis.patch.yml` 即可修改上限、开关和审批模式；超出插件 Config 范围的值会被 Host 拒绝。
 
+每日洞察行随包带上 `recapNoticeMinutes: 240` 与 `summaryIntervalMinutes: 240`，因此新 profile 每四小时把新证据合并进回顾并重复一次提示；只有省略这两个字段的 profile 才使用包默认值（`240` 与 `120`）。
+
 -----
 
 <a id="understand-the-implementation"></a>

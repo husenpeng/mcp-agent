@@ -57,6 +57,7 @@ const SENTENCE_MODEL_EXPERIENCE: Readonly<Record<string, SentenceContract>> = {
   'packages/client/ui-deepseek-model-label-1017': { kind: 'none', reason: 'The plugin decorates browser model labels and contributes no prompt text, tool schema, or Session event.' },
   'packages/experimental/client-ui-cot-translation': { kind: 'indirect', reason: 'The translator owns optional paid queries; normal Session activation delegates startup context to the preset.' },
   'packages/experimental/cot-translation-bundle': { kind: 'indirect', reason: 'The GUI consumer delegates paid query prompts to the translator and normal activation context to the Session preset.' },
+  'packages/experimental/evolve-detector': { kind: 'none', reason: 'Records log-only plugin records and storage rows from finished tool calls; it injects no prompt section, registers no tool, and `/evolve` writes to the composer, not the model.' },
   'packages/client/product-analytics': { kind: 'none', reason: 'Desktop analytics observes selected interactions without contributing model context or Session events.' },
   'packages/api/robot-controller': { kind: 'none', reason: 'Transports registry snapshots and browser control calls; the runtime package assembles the model context of a robot run.' },
   'packages/api/system-monitor-controller': { kind: 'none', reason: 'Samples Host hardware on demand over Remote and registers nothing model-facing.' },

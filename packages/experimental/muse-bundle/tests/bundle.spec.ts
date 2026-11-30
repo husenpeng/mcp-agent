@@ -34,6 +34,7 @@ import * as EmbeddingsHttp from '@tomato/experimental-embeddings-http'
 import * as MemoryDream from '@tomato/memory-dream'
 import * as Focus from '@tomato/experimental-focus'
 import MuseInsights from '@tomato/experimental-muse-insights'
+import * as EvolveDetector from '@tomato/evolve-detector'
 import SessionQuerySqlite from '@tomato/session-query-sqlite'
 
 interface Row {
@@ -62,6 +63,7 @@ const MODULES: Readonly<Record<string, object>> = {
   '@tomato/memory-dream': MemoryDream,
   '@tomato/experimental-focus': Focus,
   '@tomato/experimental-muse-insights': MuseInsights,
+  '@tomato/evolve-detector': EvolveDetector,
 }
 
 /** Scripted model: each request consumes the next response. */
@@ -194,10 +196,16 @@ it('publishes one default-off layer whose rows are its only runtime dependencies
     { id: 'optional-tool-memory', name: '@tomato/experimental-tool-memory', config: { capture: true } },
     { id: 'optional-memory-dream', name: '@tomato/memory-dream', config: { enabled: true, applyMode: 'candidates' } },
     { id: 'optional-focus', name: '@tomato/experimental-focus' },
-    { id: 'optional-muse-insights', name: '@tomato/experimental-muse-insights' },
+    { id: 'optional-evolve-detector', name: '@tomato/evolve-detector' },
+    {
+      id: 'optional-muse-insights',
+      name: '@tomato/experimental-muse-insights',
+      config: { recapNoticeMinutes: 240, summaryIntervalMinutes: 240 },
+    },
   ])
   expect(Object.keys(manifest.dependencies).sort())
     .toEqual([
+      '@tomato/evolve-detector',
       '@tomato/experimental-embeddings-http',
       '@tomato/experimental-focus',
       '@tomato/experimental-memory',

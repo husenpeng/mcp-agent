@@ -32,5 +32,15 @@
     - id: optional-focus
       name: '@tomato/experimental-focus'
 
+    # Phase one of memory-driven self-evolution: record what each turn proved
+    # without a model. `/evolve scan` reads it; the second phase curates from it.
+    - id: optional-evolve-detector
+      name: '@tomato/evolve-detector'
+
     - id: optional-muse-insights
       name: '@tomato/experimental-muse-insights'
+      config:
+        # A four-hour rhythm keeps the recap to a few refreshes per working day;
+        # the same interval paces the recap popup.
+        recapNoticeMinutes: 240
+        summaryIntervalMinutes: 240

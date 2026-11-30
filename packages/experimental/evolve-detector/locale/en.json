@@ -1,0 +1,6 @@
+{
+  "meta": {
+    "title": "Evolution detector",
+    "description": "Record repeated tool failures that never found a fix, skill loads, and per-turn skill outcomes for later curation."
+  }
+}

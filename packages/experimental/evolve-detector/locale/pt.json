@@ -1,0 +1,6 @@
+{
+  "meta": {
+    "title": "Detector de evolução",
+    "description": "Registra falhas de ferramenta repetidas que nunca encontraram correção, carregamentos de skills e os resultados de cada skill por turno para curadoria posterior."
+  }
+}

@@ -51,6 +51,7 @@ Promotion requires a named product role, documented public behavior and limitati
 | [`tool-memory`](tool-memory/README.md) | Memory model tools with query expansion, `/memory`, and profile and pinned-memory injection | — |
 | [`tool-robot`](tool-robot/README.md) | Model-facing `robot_create` tool that publishes and instantiates a robot from the four basic fields | — |
 | [`focus`](focus/README.md) | Goal-round failure ledger, repeated-failure reminders, and per-tool approval | — |
+| [`evolve-detector`](evolve-detector/README.md) | Deterministic self-evolution signals: unresolved repeated tool failures, skill loads, and per-turn skill outcomes | — |
 | [`muse-insights`](muse-insights/README.md) | Daily work recaps and proactive unfinished-task analysis across Sessions | `ctx.museInsights` |
 | [`muse-bundle`](muse-bundle/README.md) | Default-disabled bundle of profile and workspace memory, goal focus, and daily insights | — |
 | [`ralph-bundle`](ralph-bundle/README.md) | Optional repeated delegation with an isolated workflow engine | — |

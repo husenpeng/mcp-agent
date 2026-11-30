@@ -120,6 +120,39 @@ export const DEFAULT_RECAP_PROVIDER = 'blueai'
 /** Model id the shipped deployment serves for auxiliary recaps. */
 export const DEFAULT_RECAP_MODEL = 'DeepSeek-V4.1-Flash-1017'
 
+/**
+ * Fields the row declares. Loader normalization merges undeclared fields into
+ * the resolved config instead of rejecting them, so a row that still names a
+ * renamed cadence key would otherwise run on defaults while its config shows
+ * values the service never read.
+ */
+const CONFIG_KEYS = new Set([
+  'recapNoticeMinutes', 'summaryIntervalMinutes', 'initialDelaySeconds', 'lookbackDays', 'maxSessions',
+  'maxMessageChars', 'maxMessagesPerSession', 'maxInputBytes', 'maxOutputTokens', 'timeoutMs', 'maxTasks',
+  'maxRecapDays', 'provider', 'model',
+])
+
+/** Cadence keys an earlier release declared, mapped to the successor that replaced them. */
+const RENAMED_CONFIG_KEYS: Readonly<Record<string, string>> = {
+  recapIntervalMinutes: 'recapNoticeMinutes',
+  taskIntervalMinutes: 'summaryIntervalMinutes',
+}
+
+/**
+ * Reject configuration fields the row does not declare.
+ * @param config - configuration as the Loader resolved it.
+ * @throws when a field is absent from the row's schema, naming its successor when the field was renamed.
+ */
+function rejectUnknownConfigKeys(config: Config): void {
+  for (const key of Object.keys(config)) {
+    if (CONFIG_KEYS.has(key)) continue
+    const successor = RENAMED_CONFIG_KEYS[key]
+    throw new Error(successor === undefined
+      ? `muse-insights: unknown config key "${key}"`
+      : `muse-insights: config key "${key}" was renamed to "${successor}"`)
+  }
+}
+
 /** Loader schema; the generated configuration catalog is the exhaustive field source. */
 export const Config: z<ConfigInput, Config> = z.object({
   recapNoticeMinutes: z.number().step(1).min(1).max(1_440).default(240).volatile(),
@@ -244,6 +277,7 @@ export default class MuseInsights extends TypertRemoteService {
   }
 
   protected async [Service.init](): Promise<void> {
+    rejectUnknownConfigKeys(this.config)
     const domain = await this.ctx.storageDomain.open(museInsightsDomain)
     try {
       this.load(domain)
