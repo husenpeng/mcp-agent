@@ -87,7 +87,7 @@ kind: "package-reference"
 
 #### 模型看到的内容
 
-每个会话 Agent 都会收到一段额外系统提示分区，每条入站消息以一条用户角色的 `notice` 进入 Session，来源类型为 `wechat`。
+每个会话 Agent 都会收到一段额外系统提示分区，每条入站消息以一条用户角色的 `notice` 进入 Session，来源类型为 `wechat`。该类型只标明消息归属，带 `@persistenceAttribution` 标记，因此读取器无需本包即可保留这条记录及其来源字段。
 
 ##### 微信通道指引
 

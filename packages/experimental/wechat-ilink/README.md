@@ -87,7 +87,7 @@ Every field is optional; the defaults suit a single-operator machine.
 
 #### What the model sees
 
-Every conversation Agent receives one extra system-prompt section, and each inbound message enters the Session as one user-role `notice` with source kind `wechat`.
+Every conversation Agent receives one extra system-prompt section, and each inbound message enters the Session as one user-role `notice` with source kind `wechat`. The kind only attributes the message; it is qualified with `@persistenceAttribution`, so a reader keeps the record and its source fields without this package.
 
 ##### WeChat channel guidance
 

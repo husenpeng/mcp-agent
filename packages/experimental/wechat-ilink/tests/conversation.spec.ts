@@ -2,9 +2,10 @@ import type {} from '@tomato/agent-default-model'
 import { Context } from '@tomato/cordis'
 import AgentDefaultModel from '@tomato/agent-default-model'
 import { mountAgentLoopTestDependencies, mountAgentLoopTestHarness } from '@tomato/agent-loop-testkit'
+import { createUserMessage } from '@tomato/llm'
 import * as LlmDeepSeek from '@tomato/llm-deepseek-api-key'
 import { startMockLlmServer } from '@tomato/llm-mock-server'
-import { SessionId, SessionLogOffset } from '@tomato/session'
+import { adoptSessionEvent, Session, SessionId, SessionLogOffset, SessionSeq, type SessionEvent } from '@tomato/session'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { ConversationBridge, summarizeTurn, wechatSource } from '../src/conversation.ts'
 import { conversationSessionId, projectUpdates, type ProjectedMessage } from '../src/protocol.ts'
@@ -85,6 +86,15 @@ describe('session projection helpers', () => {
     expect(wechatSource('bot@im.bot', inbound('hi', 9))).toMatchObject({
       kind: 'wechat', botId: 'bot@im.bot', userId: 'u1@im.wechat', messageId: '9', form: 'notice',
     })
+  })
+
+  it('keeps a wechat-sourced message readable by a Session that mounts no producer', () => {
+    // The source kind only attributes the message, so a reader without this
+    // package admits the record and keeps every source field as written.
+    const message = createUserMessage({ content: [{ type: 'text', text: 'hi' }], source: wechatSource('bot@im.bot', inbound('hi', 9)) })
+    const event: SessionEvent<'user/message'> = { type: 'user/message', seq: SessionSeq(0), time: 1, surfaceOp: 'append', data: message }
+    expect(Session.create(SessionId('reader-without-producer'), [event]).eventAt(SessionSeq(0))).toEqual(event)
+    expect(adoptSessionEvent(structuredClone(event))).toEqual(event)
   })
 
   it('reads the last assistant text and end kind of the newest turn only', () => {

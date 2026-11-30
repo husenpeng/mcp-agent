@@ -21,7 +21,12 @@ import { conversationSessionId, messageText, type ProjectedMessage } from './pro
 
 declare module '@tomato/llm' {
   interface MessageSourceMap {
-    /** Inbound text admitted from one bound WeChat conversation. */
+    /**
+     * Inbound text admitted from one bound WeChat conversation; the kind only
+     * attributes the message and its identity, so a reader keeps the record
+     * without this package.
+     * @persistenceAttribution
+     */
     wechat: {
       readonly kind: 'wechat'
       readonly botId: string
