@@ -1,6 +1,6 @@
 /** Bounded RFC 5545 recurrence over UTC or explicit local wall time. */
 import { Temporal } from '@js-temporal/polyfill'
-import rrulePackage from 'rrule'
+import * as rruleModule from 'rrule'
 import { MAX_FOUR_DIGIT_YEAR_MS, canonicalizeTimeZone, isFourDigitYearInstant, resolveLocalInstant } from './instant.ts'
 import { RecurrenceInputError, parseRecurrence, recurrenceDecision } from './recurrence.ts'
 import type { RecurrenceOccurrence, RecurrenceResult } from './recurrence.ts'
@@ -12,7 +12,18 @@ function validatedZone(value: string): string {
   return result.timeZone
 }
 
-const { Weekday, rrulestr } = rrulePackage
+type RruleExports = typeof rruleModule
+
+/**
+ * The rrule exports every loader agrees on. Node resolves the CommonJS build, which exposes them under
+ * `default`; bundlers resolve the ESM build, which exposes them as named exports.
+ */
+function rruleExports(module: object): RruleExports {
+  const interop = (module as { default?: object }).default
+  return (interop === undefined ? module : interop) as RruleExports
+}
+
+const { Weekday, rrulestr } = rruleExports(rruleModule)
 
 /** Largest accepted COUNT; a longer finite recurrence uses UNTIL. */
 const MAX_RRULE_COUNT = 1_000
