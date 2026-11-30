@@ -1,0 +1,6 @@
+{
+  "meta": {
+    "title": "Runtime Superagent",
+    "description": "Exécute une équipe de superagents dans un Host : reçoit les requêtes des bots ou des applications, ouvre des tickets, exécute et révise le travail, et laisse une personne annuler ou continuer."
+  }
+}

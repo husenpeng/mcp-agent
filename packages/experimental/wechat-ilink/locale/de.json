@@ -1,0 +1,6 @@
+{
+  "meta": {
+    "title": "WeChat-iLink-Bot",
+    "description": "Bindet ein persönliches WeChat-Konto per QR-Scan, macht eingehende Nachrichten zu Agent-Turns und antwortet in derselben Unterhaltung."
+  }
+}

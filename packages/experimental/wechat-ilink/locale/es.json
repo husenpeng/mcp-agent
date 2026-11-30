@@ -1,0 +1,6 @@
+{
+  "meta": {
+    "title": "Bot de WeChat iLink",
+    "description": "Vincula una cuenta personal de WeChat mediante un código QR, convierte sus mensajes en turnos del agente y responde en la misma conversación."
+  }
+}

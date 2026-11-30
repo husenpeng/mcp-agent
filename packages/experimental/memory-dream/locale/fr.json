@@ -1,0 +1,6 @@
+{
+  "meta": {
+    "title": "Consolidation de la mémoire",
+    "description": "Consolide la mémoire hors ligne : collecte une fenêtre de sessions, complète les résumés manquants, intègre entre les sessions et trie la couche d'injection."
+  }
+}

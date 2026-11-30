@@ -1,0 +1,6 @@
+{
+  "meta": {
+    "title": "Consolidação de memória",
+    "description": "Consolida a memória offline: coleta uma janela de sessões, preenche os resumos que faltam, integra entre sessões e cura a camada de injeção."
+  }
+}

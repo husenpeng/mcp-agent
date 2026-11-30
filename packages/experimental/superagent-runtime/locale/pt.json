@@ -1,0 +1,6 @@
+{
+  "meta": {
+    "title": "Runtime de superagente",
+    "description": "Executa uma equipe de superagentes em um Host: recebe solicitações de bots ou aplicativos, abre tickets, executa e revisa o trabalho, e deixa uma pessoa cancelar ou continuar."
+  }
+}

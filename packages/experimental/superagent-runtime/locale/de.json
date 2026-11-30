@@ -1,0 +1,6 @@
+{
+  "meta": {
+    "title": "Superagent-Laufzeit",
+    "description": "Betreibt ein Superagent-Team in einem Host: nimmt Bot- oder App-Anfragen an, öffnet Tickets, führt die Arbeit aus, prüft sie und lässt eine Person abbrechen oder fortfahren."
+  }
+}

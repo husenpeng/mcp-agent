@@ -1,0 +1,6 @@
+{
+  "meta": {
+    "title": "WeChat iLink bot",
+    "description": "Bind a personal WeChat account by QR scan, turn its incoming messages into agent turns, and reply in the same conversation."
+  }
+}

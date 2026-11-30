@@ -1,0 +1,6 @@
+{
+  "meta": {
+    "title": "Phone-Nutzung",
+    "description": "Beobachtet den Bildschirm eines verbundenen iPhones und führt pro Aufruf eine Aktion aus einer Host-Sitzung aus."
+  }
+}

@@ -1,0 +1,6 @@
+{
+  "meta": {
+    "title": "手机操作",
+    "description": "在 Host 会话里读取已连接 iPhone 的屏幕，并每次执行一个动作。"
+  }
+}

@@ -1,0 +1,6 @@
+{
+  "meta": {
+    "title": "Entorno de superagente",
+    "description": "Ejecuta un equipo de superagentes en un Host: recibe solicitudes de bots o aplicaciones, abre tickets, ejecuta y revisa el trabajo, y permite cancelar o continuar."
+  }
+}
