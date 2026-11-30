@@ -337,7 +337,7 @@ describe('composer focus handoff', () => {
     // the origin and only the reset is observable here.
     vi.spyOn(heroCard, 'getBoundingClientRect').mockReturnValue({
       width: 200, height: 100, top: 0, left: 0, right: 200, bottom: 100, x: 0, y: 0, toJSON: () => ({}),
-    } as DOMRect)
+    })
     fireEvent.pointerMove(heroCard, { clientX: 100, clientY: 0 })
     return new Promise<void>((resolve) => {
       requestAnimationFrame(() => {

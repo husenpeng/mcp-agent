@@ -653,9 +653,8 @@ describe('work_team_agent_list', () => {
       summary: '已找到 3 个已发布智能体。请按团队目标、职责和能力匹配；合适者在 work_team_create 中设置 reuse=true，不合适或缺失者再创建。',
     })
     expect(result.content).toHaveLength(1)
-    expect(result.content[0]).toMatchObject({
-      type: 'text',
-      text: expect.stringContaining('已找到 3 个已发布智能体。'),
-    })
+    const [block] = result.content
+    expect(block).toMatchObject({ type: 'text' })
+    expect(block?.type === 'text' ? block.text : '').toContain('已找到 3 个已发布智能体。')
   })
 })

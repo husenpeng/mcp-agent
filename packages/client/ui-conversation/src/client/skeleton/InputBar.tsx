@@ -206,7 +206,7 @@ export const InputBar = memo(function InputBar({
     const pointer = glowPointer.current
     if (card === null || pointer === undefined) return
     card.style.setProperty('--tomato-composer-hover-angle', `${cursorAngleOf(card.getBoundingClientRect(), pointer.x, pointer.y).toFixed(3)}deg`)
-    card.style.setProperty('--tomato-composer-edge-proximity', `${(edgeProximityOf(card.getBoundingClientRect(), pointer.x, pointer.y) * 100).toFixed(3)}`)
+    card.style.setProperty('--tomato-composer-edge-proximity', (edgeProximityOf(card.getBoundingClientRect(), pointer.x, pointer.y) * 100).toFixed(3))
   }, [])
   const onGlowPointerMove = useCallback((event: PointerEvent<HTMLDivElement>): void => {
     const card = cardRef.current
@@ -235,8 +235,8 @@ export const InputBar = memo(function InputBar({
   useEffect(() => {
     if (!hero) return
     setGlowIntro(true)
-    const timer = setTimeout(() => setGlowIntro(false), GLOW_INTRO_MS)
-    return () => clearTimeout(timer)
+    const timer = setTimeout(() => { setGlowIntro(false) }, GLOW_INTRO_MS)
+    return () => { clearTimeout(timer) }
   }, [hero, sessionId])
 
   const continuable = subagent?.address.mode === 'continuable'

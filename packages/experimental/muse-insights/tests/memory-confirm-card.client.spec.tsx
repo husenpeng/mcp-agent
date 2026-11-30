@@ -96,6 +96,7 @@ describe('memory confirm card', () => {
   })
 
   it('reports a non-Error rejection through its text', async () => {
+    // oxlint-disable-next-line typescript/prefer-promise-reject-errors -- the card must report a rejection that carries no Error
     const run = vi.fn(() => Promise.reject('plain failure'))
     render(<MemoryConfirmCard {...props([candidatesRow(3)], run)} />)
     fireEvent.click(screen.getByRole('button', { name: en['confirm.save'] }))
