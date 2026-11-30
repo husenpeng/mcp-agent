@@ -4,7 +4,7 @@
 export const zh = {
   nav: '手机',
   title: '远程访问',
-  description: '从手机上的 Tomato Remote 连到这台电脑。隧道由桌面应用托管，关闭应用即停止。',
+  description: '从手机上的 Tomato Remote 连到这台电脑。隧道由桌面应用托管并在后台常驻：退出应用不会断开，下次启动仍用同一地址，只有在这里点“关闭隧道”才结束它。',
   desktopOnly: '只有桌面应用可以托管手机连接；当前页面运行在浏览器里。',
   status: '隧道状态',
   'phase.off': '未开启',
@@ -26,7 +26,7 @@ export const zh = {
 export const en: Record<keyof typeof zh, string> = {
   nav: 'Phone',
   title: 'Remote access',
-  description: 'Connect Tomato Remote on your phone to this Mac. The Desktop app supervises the tunnel; quitting it stops the link.',
+  description: 'Connect Tomato Remote on your phone to this Mac. The shell keeps the tunnel running in the background: quitting the app does not cut the link, and the next launch reuses the same address until you stop it here.',
   desktopOnly: 'Only the Desktop app can host a phone connection; this page is running in a browser.',
   status: 'Tunnel',
   'phase.off': 'Off',
@@ -48,7 +48,7 @@ export const en: Record<keyof typeof zh, string> = {
 export const ja: Record<keyof typeof zh, string> = {
   nav: 'スマートフォン',
   title: 'リモートアクセス',
-  description: 'スマートフォンの Tomato Remote からこの Mac に接続します。トンネルはデスクトップアプリが管理し、終了すると切断されます。',
+  description: 'スマートフォンの Tomato Remote からこの Mac に接続します。トンネルはバックグラウンドで動き続けるため、アプリを終了しても切断されず、次回起動も同じアドレスを使います。ここで停止すると終了します。',
   desktopOnly: 'スマートフォン接続を提供できるのはデスクトップアプリだけです。このページはブラウザで動作しています。',
   status: 'トンネル状態',
   'phase.off': '停止中',
@@ -70,7 +70,7 @@ export const ja: Record<keyof typeof zh, string> = {
 export const es: Record<keyof typeof zh, string> = {
   nav: 'Teléfono',
   title: 'Acceso remoto',
-  description: 'Conecta Tomato Remote del teléfono a este Mac. La app de escritorio gestiona el túnel; al cerrarla se corta el enlace.',
+  description: 'Conecta Tomato Remote del teléfono a este Mac. La app de escritorio mantiene el túnel en segundo plano: cerrarla no corta el enlace y el siguiente inicio reutiliza la misma dirección hasta que lo detengas aquí.',
   desktopOnly: 'Solo la app de escritorio puede alojar la conexión del teléfono; esta página se ejecuta en el navegador.',
   status: 'Túnel',
   'phase.off': 'Apagado',
@@ -92,7 +92,7 @@ export const es: Record<keyof typeof zh, string> = {
 export const fr: Record<keyof typeof zh, string> = {
   nav: 'Téléphone',
   title: 'Accès distant',
-  description: 'Connectez Tomato Remote à ce Mac. L\'application de bureau gère le tunnel ; la fermer coupe le lien.',
+  description: 'Connectez Tomato Remote à ce Mac. L\'application de bureau maintient le tunnel en arrière-plan : la fermer ne coupe pas le lien et le lancement suivant réutilise la même adresse jusqu\'à ce que vous l\'arrêtiez ici.',
   desktopOnly: 'Seule l\'application de bureau peut héberger la connexion du téléphone ; cette page s\'exécute dans un navigateur.',
   status: 'Tunnel',
   'phase.off': 'Arrêté',
@@ -114,7 +114,7 @@ export const fr: Record<keyof typeof zh, string> = {
 export const de: Record<keyof typeof zh, string> = {
   nav: 'Telefon',
   title: 'Fernzugriff',
-  description: 'Verbinde Tomato Remote auf dem Telefon mit diesem Mac. Die Desktop-App betreut den Tunnel; beim Beenden endet die Verbindung.',
+  description: 'Verbinde Tomato Remote auf dem Telefon mit diesem Mac. Die Desktop-App hält den Tunnel im Hintergrund: Beim Beenden bleibt die Verbindung bestehen, und der nächste Start nutzt dieselbe Adresse, bis du den Tunnel hier beendest.',
   desktopOnly: 'Nur die Desktop-App kann die Telefonverbindung bereitstellen; diese Seite läuft im Browser.',
   status: 'Tunnel',
   'phase.off': 'Aus',
@@ -136,7 +136,7 @@ export const de: Record<keyof typeof zh, string> = {
 export const ru: Record<keyof typeof zh, string> = {
   nav: 'Телефон',
   title: 'Удалённый доступ',
-  description: 'Подключите Tomato Remote на телефоне к этому Mac. Туннелем управляет настольное приложение; при выходе связь обрывается.',
+  description: 'Подключите Tomato Remote на телефоне к этому Mac. Настольное приложение держит туннель в фоне: при выходе связь не обрывается, а следующий запуск использует тот же адрес, пока вы не остановите туннель здесь.',
   desktopOnly: 'Подключение телефона может обеспечивать только настольное приложение; эта страница открыта в браузере.',
   status: 'Туннель',
   'phase.off': 'Выключен',
@@ -158,7 +158,7 @@ export const ru: Record<keyof typeof zh, string> = {
 export const pt: Record<keyof typeof zh, string> = {
   nav: 'Telefone',
   title: 'Acesso remoto',
-  description: 'Conecte o Tomato Remote do telefone a este Mac. O app de desktop gerencia o túnel; ao fechá-lo, o link cai.',
+  description: 'Conecte o Tomato Remote do telefone a este Mac. O app de desktop mantém o túnel em segundo plano: fechá-lo não derruba o link e a próxima inicialização reutiliza o mesmo endereço até você pará-lo aqui.',
   desktopOnly: 'Apenas o app de desktop pode hospedar a conexão do telefone; esta página está no navegador.',
   status: 'Túnel',
   'phase.off': 'Desligado',

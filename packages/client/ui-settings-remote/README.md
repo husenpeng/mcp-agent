@@ -25,7 +25,7 @@ Open **Settings → Phone** in the Desktop app to start or stop the shell-manage
 <a id="use-this-package"></a>
 ## Use this package
 
-The page registers in every composition as the `remote` settings section. In the Desktop app, **Start tunnel** asks the shell to launch `cloudflared`, and the page follows the shell's state: `off`, `starting`, `online`, or `failed`. While online it shows the pairing link together with its QR code; the phone scans the code or receives the pasted link, and both carry the Host's current launch token. **Stop tunnel** ends the process. The shell restarts a tunnel that stops on its own, and quitting the app always stops it.
+The page registers in every composition as the `remote` settings section. In the Desktop app, **Start tunnel** asks the shell to launch `cloudflared`, and the page follows the shell's state: `off`, `starting`, `online`, or `failed`. While online it shows the pairing link together with its QR code; the phone scans the code or receives the pasted link, and both carry the Host's current launch token. **Stop tunnel** ends the process. The shell restarts a tunnel that stops on its own, and it keeps the process running detached: quitting the app leaves the phone's address serving, and the next launch reports and reuses that same tunnel instead of starting a second one.
 
 -----
 
@@ -64,8 +64,8 @@ None; this package neither assembles nor sends a provider request.
 <a id="known-limitations-and-deferred-work"></a>
 
 - **Desktop-only hosting** — a browser build cannot start the tunnel or mint a pairing link; the page explains this instead of degrading.
-- **The link belongs to one process** — restarting the Host or the tunnel changes the hostname and the token, so an already-paired phone must read the new link unless its stored cookie still matches the new authority.
-- **The setting is not editable from the page** — `remote.tunnel` decides whether the tunnel starts with the app; the page's buttons control only the running process.
+- **The hostname belongs to the cloudflared process** — a Desktop restart adopts the process an earlier launch left running and keeps the same hostname; only that process stopping gives the phone a new one. The launch token still changes with every Host process, so a paired phone relies on the cookie it already holds.
+- **The setting is not editable from the page** — `remote.tunnel` decides whether a launch starts a tunnel when none is running; the page's buttons control the tunnel that is running, including one an earlier launch left behind.
 
 <a id="dev-note"></a>
 ### Dev Note

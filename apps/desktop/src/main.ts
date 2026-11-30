@@ -55,6 +55,7 @@ import { webBaseUrl } from './tomato-auth.ts'
 import { registerRemoteIpc } from './remote-ipc.ts'
 import { createPairingSnapshots } from './remote-link.ts'
 import { RemoteTunnel } from './remote-tunnel.ts'
+import { createTunnelLeaseStore } from './remote-tunnel-lease.ts'
 import { resolveLoginEnvironment, withLoginEnvironment, type DesktopLoginEnvironment } from './login-environment.ts'
 import { DesktopUpdateJournal } from './update-journal.ts'
 import { DesktopUpdatePreparationError } from './update-error.ts'
@@ -564,6 +565,15 @@ async function main(): Promise<void> {
     hostUrl: () => hostUrl,
     send: (snapshot) => { mainWindow?.webContents.send(DESKTOP_IPC.remoteChanged, snapshot) },
   })
+  /**
+   * The detached tunnel outlives this application on purpose: its public address
+   * is what a paired phone keeps opening, so quitting must not stop it. The state
+   * file and the log it announced into are what the next launch reuses.
+   */
+  const tunnelLeases = createTunnelLeaseStore({
+    stateFile: join(app.getPath('userData'), 'remote-tunnel.json'),
+    logDirectory: join(app.getPath('logs'), 'tunnel'),
+  })
   const remoteTunnel = new RemoteTunnel({
     binaries: ['cloudflared', '/opt/homebrew/bin/cloudflared', '/usr/local/bin/cloudflared'],
     target: () => {
@@ -571,9 +581,13 @@ async function main(): Promise<void> {
       const url = new URL(hostUrl)
       return { host: url.hostname, port: url.port === '' ? 80 : Number(url.port) }
     },
-    onChange: (state) => { pairingSnapshots.publish(state) },
+    leases: tunnelLeases,
+    onChange: (state) => {
+      const detail = `${state.host === undefined ? '' : ` ${state.host}`}${state.message === undefined ? '' : ` (${state.message})`}`
+      diagnostics.write('info', `tunnel ${state.phase}${detail}`)
+      pairingSnapshots.publish(state)
+    },
   })
-  app.on('will-quit', () => { remoteTunnel.stop() })
 
   let navigation: { window: BrowserWindow; url: string; promise: Promise<void> } | undefined
   const navigateMain = (url: string): Promise<void> => {
@@ -627,7 +641,10 @@ async function main(): Promise<void> {
         // The replacement Host mints a new launch token, so a page that stayed
         // mounted on the previous process must show the link of this one.
         pairingSnapshots.publish(remoteTunnel.state())
+        // A tunnel an earlier launch left running keeps the phone's address, so
+        // the setting only decides whether to start one when nothing is running.
         if (desktopSettings.remote.tunnel || resumeTunnel) remoteTunnel.start()
+        else remoteTunnel.resume()
         if (ready.injections === undefined) throw new Error('Desktop Host did not provide boot injections')
         injections = ready.injections
         welcomeBackend = await connectDesktopWelcome(ready.url, (input, init) => net.fetch(input, init), hostCookie)

@@ -186,6 +186,9 @@ const harness = await vi.hoisted(async () => {
     }
 
     stop(): void { this.child = false; this.move({ phase: 'off' }) }
+    /** Adopt the tunnel an earlier launch left running; this fake has none to adopt. */
+    resume(): void { this.resumes += 1 }
+    resumes = 0
     private move(state: RemoteTunnelState): void { this.current = state; this.options.onChange(state) }
   }
   const app = Object.assign(new EventEmitter(), {
@@ -2216,6 +2219,15 @@ describe('desktop main startup', () => {
       expect(pushed().at(-1)?.pairingUrl).toBe('https://phone.trycloudflare.com/?token=replacement')
     })
     expect(harness.tunnels).toHaveLength(1)
+  })
+
+  it('asks the tunnel to adopt a run left by an earlier launch when auto-start is off', async () => {
+    // The detached cloudflared keeps the phone's address after the app quits, so
+    // the next launch must report it instead of showing the tunnel as off.
+    await readyForUpdate()
+    await vi.waitFor(() => { expect(harness.tunnels).toHaveLength(1) })
+    expect(harness.tunnels[0]!.resumes).toBe(1)
+    expect(harness.tunnels[0]!.state()).toEqual({ phase: 'off' })
   })
 
   it.each([false, true])('restores a confirmed non-graceful exit without approving installation, mandatory: %s', async (mandatory) => {

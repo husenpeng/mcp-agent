@@ -336,11 +336,11 @@ Electron 主进程在启动时读取一次 `app.getPath('userData')/desktop/sett
 | `keepAwake` | `false` | 持有 `prevent-app-suspension` 电源断言：系统保持活跃，显示器仍可关闭。 |
 | `launchAtLogin` | `false` | 把应用注册为登录项；未打包的开发壳只在该值为 `true` 时才注册。 |
 | `trustedHosts` | `[]` | 除回环地址和绑定地址外，`/api` 浏览器信任栅栏额外接受的权威，每项对应一个 `--trusted-host`。转发主机若以自己的主机名访问，就必须把该名字写在这里。 |
-| `tunnel` | `false` | 由壳托管一条 Cloudflare quick tunnel，让设置页能把可从其他网络访问的链接交给已配对的手机。隧道指向回环监听，主机名每次启动都会变；`cloudflared` 从 `PATH` 或 Homebrew 目录查找。 |
+| `tunnel` | `false` | 由壳托管一条 Cloudflare quick tunnel，让设置页能把可从其他网络访问的链接交给已配对的手机。隧道指向回环监听，`cloudflared` 以脱离应用（detached）的方式启动，进程 id 与转发的回环权威记录在应用数据目录的 `remote-tunnel.json`，每条隧道把自身日志写到日志目录 `tunnel/cloudflared-<id>.log`（保留最近 5 条）；因此退出应用不会改变主机名，下次启动会接管并复用同一地址。主机名只在 `cloudflared` 自身退出（例如换网络）后重启、或用户关闭隧道时才换新。`cloudflared` 从 `PATH` 或 Homebrew 目录查找。 |
 
 任一字段非法都会否决整份文件：壳层按文件路径告警，然后整体使用默认值，因此不会运行"只生效一部分"的访问配置。这些字段不改变回环绑定；外部链路、证书和路径前缀都归转发主机所有。
 
-设置 → 手机 可以启停当前进程的隧道，并显示配对链接及其二维码供手机扫描。链接跟随 Host：替换后的 Host 进程会签发新的启动令牌，壳会重新推送归属该进程的链接，因此长期开着的页面不会显示已退出进程的令牌。开启隧道时会询问是否让这台 Mac 在隧道运行期间保持唤醒，默认勾选；若答案与已保存的 `remote.keepAwake` 不同，会写入该字段并重启应用，重启后会再开启一次隧道，让手机连接恢复。`remote.tunnel` 仍是后续启动的长期开关。Watchdog（`scripts/watchdog.mjs`，同目录 `launchd/` 下有 agent 模板）在 Host 之外以自己的本地回环端口运行，因此即使 Host 挂死，已配对的设备仍能读取 Desktop 的状态并重启它。`GET /health` 不需要凭据；`POST /restart` 与 `POST /stop` 需要 `~/.tomato-watchdog/token` 中的 bearer 令牌，这两个端点通过 `launchctl` 操作应用自己的 job。打包后的应用不包含这个脚本，因此在安装 agent 之前，请先把脚本和同目录的 agent 模板复制到一个稳定位置。
+设置 → 手机 可以启停隧道，并显示配对链接及其二维码供手机扫描。隧道进程常驻：退出应用后它继续把旧地址转发到回环端口，端口上没有 Host 时请求失败；下次启动在 Host 起来后接管这条隧道并沿用同一主机名，已配对的手机不需要重新配对。点 **关闭隧道** 会结束进程并清除记录。`remote.tunnel` 只在没有存活隧道时决定启动时是否新建一条。新隧道一律拿到新的随机主机名，手机需要重新扫码；改变 `remote.listenPort` 会让记录的回环权威对不上，同样会换新地址。链接跟随 Host：替换后的 Host 进程会签发新的启动令牌，壳会重新推送归属该进程的链接，因此长期开着的页面不会显示已退出进程的令牌。开启隧道时会询问是否让这台 Mac 在隧道运行期间保持唤醒，默认勾选；若答案与已保存的 `remote.keepAwake` 不同，会写入该字段并重启应用，重启后会再开启一次隧道，让手机连接恢复。`remote.tunnel` 仍是后续启动的长期开关。Watchdog（`scripts/watchdog.mjs`，同目录 `launchd/` 下有 agent 模板）在 Host 之外以自己的本地回环端口运行，因此即使 Host 挂死，已配对的设备仍能读取 Desktop 的状态并重启它。`GET /health` 不需要凭据；`POST /restart` 与 `POST /stop` 需要 `~/.tomato-watchdog/token` 中的 bearer 令牌，这两个端点通过 `launchctl` 操作应用自己的 job。打包后的应用不包含这个脚本，因此在安装 agent 之前，请先把脚本和同目录的 agent 模板复制到一个稳定位置。
 
 <a id="mandatory-update-policy"></a>
 
