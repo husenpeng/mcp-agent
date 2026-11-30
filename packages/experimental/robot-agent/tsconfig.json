@@ -21,7 +21,22 @@
       "path": "../../core/tools"
     },
     {
-      "path": "../../skill/skill"
+      "path": "../../fs/tool-fs"
+    },
+    {
+      "path": "../../shell/tool-bash"
+    },
+    {
+      "path": "../../shell/tool-pwsh"
+    },
+    {
+      "path": "../../skill/tool-skill"
+    },
+    {
+      "path": "../../web/tool-web"
+    },
+    {
+      "path": "../robot"
     }
   ]
 }

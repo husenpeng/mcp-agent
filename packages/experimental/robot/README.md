@@ -29,6 +29,8 @@ This package is a Service Definition, not a provider. Load a package whose plugi
 
 - Consumers inject `robots` and call `publish`, `revision`, `specs`, `instantiate`, `rebind`, `install`, `remove`, `robot`, `robots`, `start`, `cancel`, `advance`, `finish`, `attachSession`, `run`, and `runs`.
 - A specification declares its resolvable dependencies in `capability`: skills, plugins (by deployment module name), and MCP servers. `install` records that a deployment verified them for one exact revision; `remove` deletes the robot instance only.
+- Every robot composes a capability baseline regardless of deployment: `read`, `write`, and `edit`, the platform shell (`bash`, or `pwsh` on Windows), the deployment skill catalog with the `skill` loader, and — unless `capability.network` is `none` — `web_search` and `web_fetch`. The runtime mounts those tools in the robot preset itself, and `capability.tools.allow`/`deny` filter only the surrounding catalog; `withoutBaselineTools` is the filter every composition applies.
+- `capability.skills` is a priority: the mission text names those skills first, and the catalog still lists every deployment skill so the robot can fall back to another capability.
 - A specification may name the model every run uses in `goal.model` as a provider and model id; omitting it keeps the executing deployment's default model. The executing provider owns resolving and verifying that route, because only it knows which providers and models the deployment advertises.
 - The service has no configuration fields.
 - `isTerminalRunState` is a pure predicate that any process can call without the service.
@@ -89,6 +91,7 @@ Installing the definition changes no model request; providers own their prompt s
 - **No validation implementation** — `publish` requires validation by contract, but the schema and diagnostics belong to the provider.
 - **No agent-to-agent transport** — envelope, mailbox, delivery, and retry fields arrive with the A2A package.
 - **No conversation executor here** — the seam states the contract; the runtime that registers the hidden preset and creates the Session owns it.
+- **The baseline is composed, not stored** — no specification field selects those tools or their configuration, so a deployment's own `tool-fs` or `tool-web` tuning does not reach a robot, and only `capability.network` changes the baseline composition.
 - **No client surface** — Floor, robot detail, task board, run trace, and inbox are absent until a client package lands.
 
 <a id="dev-note"></a>

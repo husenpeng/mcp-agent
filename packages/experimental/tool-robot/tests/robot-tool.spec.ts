@@ -233,7 +233,7 @@ describe('robot_create registration and defaults', () => {
         tools: { allow: [], deny: [] },
         sandbox: 'workspace',
         permissionPreset: 'workspace-write',
-        network: 'none',
+        network: 'any',
       },
     })
   })
@@ -333,7 +333,7 @@ describe('robot_update', () => {
         credentials: [],
         sandbox: 'workspace',
         permissionPreset: 'workspace-write',
-        network: 'none',
+        network: 'any',
       },
       io: {
         input: { schema: 'robot.request', version: 1 },

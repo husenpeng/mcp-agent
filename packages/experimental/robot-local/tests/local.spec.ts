@@ -31,7 +31,7 @@ const BASE = {
     maxConcurrentRuns: 1,
   },
   capability: {
-    tools: { allow: ['read'], deny: ['bash'] },
+    tools: { allow: ['grep'], deny: ['todo_write'] },
     mcpServers: ['github'],
     plugins: [],
     skills: ['review'],
@@ -172,7 +172,7 @@ describe('robot-local specification registry', () => {
       await expect(robots.publish(duplicate)).rejects.toMatchObject({ issues: [{ path: 'position.callers' }] })
 
       const overlap = copy()
-      overlap.capability.tools.deny = ['read']
+      overlap.capability.tools.deny = ['grep']
       await expect(robots.publish(overlap)).rejects.toMatchObject({ issues: [{ path: 'capability.tools' }] })
 
       const triggerless = copy()

@@ -1,5 +1,5 @@
 ---
-description: "Agent preset 子插件：为挂载该机器人隐藏 preset 的每个 Agent 组装 mission prompt 以及工具与技能限制。"
+description: "Agent preset 子插件：为挂载该机器人隐藏 preset 的每个 Agent 组装 mission、能力基线、技能目录、工具过滤与网络策略。"
 kind: "package-reference"
 ---
 
@@ -9,7 +9,7 @@ kind: "package-reference"
 
 ## 概述
 
-把一台机器人组装进每个挂载其隐藏 `robot:<id>` preset 的 Agent。该子行注册 `robot:mission` prompt section，并按机器人解析出的能力清单收窄全局工具与技能目录。机器人 runtime 为每台机器人注册一个隐藏 preset；同一份组合随后同时到达运行 Agent 与客户端恢复机器人会话时创建的 Agent。插件本身不新增工具、存储或传输。
+把一台机器人组装进每个挂载其隐藏 `robot:<id>` preset 的 Agent。该子行加入 `robot:mission` 与 `robot:capability-ladder` 两个 section，挂载能力基线——文件 `read`/`write`/`edit`、本平台 shell、网络策略允许时的 web 工具，以及带 `skill` 加载器的部署技能目录——并收窄周边工具目录。同一份组合同时到达运行 Agent 与客户端恢复机器人会话时创建的 Agent。插件本身不新增存储或传输。
 
 ## 目录
 
@@ -29,17 +29,19 @@ kind: "package-reference"
   name: '@tomato/experimental-robot-runtime'
 ```
 
-runtime 使用机器人绑定的 spec 与当前部署构造该行配置：mission section 文本、解析后的全局工具 allow 清单（仅当需要按 MCP 工具或显式 allow 清单收窄目录时非空）、deny 清单（spec 禁止的工具，加上未启用记忆时被移除的记忆工具）、技能 allow 清单。插件需要 `systemPrompt` 与 `tools`；技能 registry 可选，只在 `skills` 非空时读取。
+runtime 使用机器人绑定的 spec 与当前部署构造该行配置：mission section 文本、解析后的工具 allow 清单（仅当需要按 MCP 工具或显式 allow 清单收窄目录时非空）、deny 清单（spec 禁止的工具，加上未启用记忆时被移除的记忆工具）、出网策略。runtime 会把基线能力名从这两份清单中剔除，因为该行总是挂载它们；只列出基线能力的 allow 清单因此不再收窄周边目录，基线本身保持不变。插件需要 `systemPrompt` 与 `tools`。
 
 | 字段 | 含义 |
 |---|---|
 | `robotId` | 该 preset 所属机器人，仅用于诊断 |
 | `promptText` | 由绑定的 spec revision 渲染出的 `robot:mission` section 文本 |
-| `allow` | Agent 保留的全局工具名；省略或为空表示不收窄目录 |
-| `deny` | Agent 不得使用的全局工具名 |
-| `skills` | Agent 可加载的技能名；空表示不收窄目录 |
+| `allow` | Agent 在基线之外保留的工具名；省略或为空表示不收窄目录 |
+| `deny` | Agent 不得使用的工具名；基线名称无效 |
+| `network` | `none` 不挂载 web 工具；`allowlist` 与 `any` 挂载。默认 `any` |
 
-每个注册都是 preset scope 的 Cordis effect，移除该 preset generation 时 section 与两项限制一并解除。preset scope 是挂载该 generation 的 Agent 的父作用域，因此三项贡献会被每个 Agent 继承，也会被它们派生的 Agent 继承。
+该行通过 `@tomato/tool-fs`、`@tomato/tool-bash`（Windows 上为 `@tomato/tool-pwsh`）、`@tomato/tool-web` 与 `@tomato/tool-skill` 挂载基线能力，各包保留自己的默认配置；因此在把 agent 工具按 preset 组合的部署里，每台机器人依然拥有相同的文件、shell、web 与技能能力。没有挂载 `fs`、`shell`、`web` 或 `skills` provider 的部署无法激活这些行，preset registry 会把该机器人组合报告为不可用，而不是悄悄丢失基线能力后继续运行。spec 的 `capability.skills` 是优先级而不是过滤：runtime 在 mission 文本中列出这些技能，技能目录仍列出部署提供的全部技能，能力阶梯才能找到替代方案。
+
+每个注册都是 preset scope 的 Cordis effect，移除该 preset generation 时两个 section、基线行与工具限制一并解除。preset scope 是挂载该 generation 的 Agent 的父作用域，因此每项贡献都会被每个 Agent 继承，也会被它们派生的 Agent 继承。
 
 <a id="model-experience"></a>
 ## 模型体验
@@ -48,11 +50,11 @@ runtime 使用机器人绑定的 spec 与当前部署构造该行配置：missio
 
 #### 模型看到什么
 
-每个已挂载的 preset generation 对应一个 `robot:mission` system-prompt section，以及过滤后存活的工具 schema 与技能目录。
+每个已挂载的 preset generation 对应 `robot:mission` 与 `robot:capability-ladder` 两个 section、基线工具 schema 及其 prompt 指引、会话技能目录，以及过滤后存活的周边工具 schema。
 
 #### Token 影响
 
-section 大小由 spec 的 mission、成功标准、停止条件与输出验收决定。工具与技能过滤只会减少 schema 与描述，不会新增。
+section 大小由 spec 的 mission、配置技能、成功标准、停止条件与输出验收决定。基线会为每台机器人加上文件、shell、web 与技能的 schema，技能目录列出本地技能。工具过滤只会减少周边 schema 与描述。
 
 #### KV Cache 影响
 
@@ -65,8 +67,13 @@ section 大小由 spec 的 mission、成功标准、停止条件与输出验收�
 
 - 插件按机器人而非按 revision 组装 generation：rebind 会替换已注册的组合，已 live 的 Agent 在重建前保持旧 generation。
 - memory 授权只会移除记忆工具；现有的 tool-memory 快照注入不会被该授权关闭。
+- 基线行保留各包默认配置；部署在自己组合里对 `tool-fs` 或 `tool-web` 的调优不会传递给机器人副本，spec 也无法更改它们。
+- `network: allowlist` 会挂载 web 工具但不执行任何主机名单，因为目前没有按机器人配置的主机白名单；要移除网页访问请用 `none`。
+- `network: none` 只移除 `web_search` 与 `web_fetch`，不会限制 shell 命令自行发起的网络请求，后者由已挂载的沙箱与权限策略决定。
+- `capability.skills` 不再收窄目录：机器人可以加载部署目录中的任何技能，能力阶梯正是依赖这一点找到替代方案。
+- 机器人读取的是部署级技能目录，不会自行扫描项目内的技能目录；只存在于工作区的技能不是机器人可加载的替代方案。
 
 <a id="dev-note"></a>
 ### 开发备注
 
-`tools.restrict` 与 `skills.restrict` 需要 scoped context，并且只能命名注册时已存在的工具或技能。runtime 在首次使用时注册 preset——客户端或触发器第一次访问该机器人之后——因此部署的全局目录在限制清单校验前已经生效。
+`tools.restrict` 需要 scoped context，并且只能命名本 preset 挂载行之外已存在的工具。runtime 在首次使用时注册 preset——客户端或触发器第一次访问该机器人之后——因此部署的全局目录在限制清单校验前已经生效。同一 scope 的限制无法命名本 preset 自己挂载的行，因此 runtime 直接从过滤清单中移除基线名称，而不是原样传入。

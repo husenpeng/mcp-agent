@@ -1,5 +1,5 @@
 ---
-description: "Agent-preset child plugin that composes one robot's mission prompt and tool and skill restrictions for every Agent that mounts its hidden preset."
+description: "Agent-preset child plugin that composes one robot's mission, capability baseline, skill catalog, tool filter, and network policy for every Agent that mounts its hidden preset."
 kind: "package-reference"
 ---
 
@@ -9,7 +9,7 @@ English | [中文](README.zh.md)
 
 ## Summary
 
-Composes one robot into every Agent that mounts the robot's hidden `robot:<id>` preset. The child row registers the `robot:mission` prompt section and narrows the global tool and skill catalogs to the robot's resolved capability lists. A robot runtime registers the row with a hidden preset for each robot; the same composition then reaches a run Agent and any Agent a client resumes for a robot conversation. The plugin adds no tool, storage, or transport of its own.
+Composes one robot into every Agent mounting the robot's hidden `robot:<id>` preset. The child row adds the `robot:mission` and `robot:capability-ladder` sections, mounts the capability baseline — file `read`/`write`/`edit`, the platform shell, the web tools when the network policy allows, and the deployment skill catalog with the `skill` loader — and narrows the surrounding tool catalog. The same composition reaches run Agents and Agents a client resumes for a robot conversation. It adds no storage or transport.
 
 ## Table of Contents
 
@@ -29,17 +29,19 @@ The `@tomato/experimental-robot-runtime` row registers this plugin inside a hidd
   name: '@tomato/experimental-robot-runtime'
 ```
 
-The runtime builds the row configuration from the robot's bound specification and the live deployment: the mission section text, the resolved global tool allow list (empty unless MCP tools or an explicit allow list must narrow the catalog), the deny list (the specification's forbidden tools plus the memory tools a disabled memory grant removes), and the skill allow list. The plugin requires `systemPrompt` and `tools`; the skill registry is optional and only read when `skills` is non-empty.
+The runtime builds the row configuration from the robot's bound specification and the live deployment: the mission section text, the resolved tool allow list (empty unless MCP tools or an explicit allow list must narrow the catalog), the deny list (the specification's forbidden tools plus the memory tools a disabled memory grant removes), and the outbound network policy. The runtime drops the baseline capability names from both lists, because the row always mounts them; an allow list that names only baseline capabilities therefore leaves the surrounding catalog unfiltered, and the baseline itself stays the same. The plugin requires `systemPrompt` and `tools`.
 
 | Field | Meaning |
 |---|---|
 | `robotId` | Robot the preset belongs to; carried for diagnostics |
 | `promptText` | `robot:mission` section text rendered from the bound specification revision |
-| `allow` | Global tool names the Agent keeps; omitted or empty leaves the catalog unfiltered |
-| `deny` | Global tool names the Agent must not use |
-| `skills` | Skill names the Agent may load; empty leaves the catalog unfiltered |
+| `allow` | Tool names the Agent keeps besides the baseline; omitted or empty leaves the catalog unfiltered |
+| `deny` | Tool names the Agent must not use; a baseline name has no effect |
+| `network` | `none` leaves the web tools out; `allowlist` and `any` mount them. Defaults to `any` |
 
-Every registration is a Cordis effect of the preset scope, so removing the preset generation lifts the section and both restrictions. The preset scope is the parent of the Agents that mount the generation, so all three contributions are inherited by each of them and by Agents they delegate to.
+The row mounts its baseline capabilities through `@tomato/tool-fs`, `@tomato/tool-bash` (or `@tomato/tool-pwsh` on Windows), `@tomato/tool-web`, and `@tomato/tool-skill`, each with its own package defaults, so a deployment that composes agent tools per preset still gives every robot the same file, shell, web, and skill capabilities. A deployment that mounts no `fs`, `shell`, `web`, or `skills` provider cannot activate those rows; the preset registry then reports the robot composition as unusable instead of running a robot that quietly lost a baseline capability. A specification's `capability.skills` is a priority, not a filter: the runtime names those skills in the mission text, and the skill catalog still lists every deployment skill so the capability ladder can find a fallback.
+
+Every registration is a Cordis effect of the preset scope, so removing the preset generation lifts both sections, the baseline rows, and the tool restriction. The preset scope is the parent of the Agents that mount the generation, so every contribution is inherited by each of them and by Agents they delegate to.
 
 <a id="model-experience"></a>
 ## Model Experience
@@ -48,11 +50,11 @@ Every registration is a Cordis effect of the preset scope, so removing the prese
 
 #### What the model sees
 
-One `robot:mission` system-prompt section per mounted preset generation, and only the tool schemas and skill catalog that survive the two filters.
+One `robot:mission` section and one `robot:capability-ladder` section per mounted preset generation, the baseline tool schemas and their prompt guidance, the session skill catalog, and only the surrounding tool schemas that survive the filter.
 
 #### Token effect
 
-The section is sized by the specification's mission, success criteria, stop conditions, and output acceptance. The tool and skill filters can only remove schemas and descriptions, never add them.
+The sections are sized by the specification's mission, configured skills, success criteria, stop conditions, and output acceptance. The baseline adds the file, shell, web, and skill schemas on every robot, and the skill catalog lists the local skills. The tool filter can only remove surrounding schemas and descriptions.
 
 #### KV Cache effect
 
@@ -64,8 +66,13 @@ The composition is stable for one registered generation. Rebinding or editing th
 
 - The plugin composes one generation per robot, not one per revision: a rebind replaces the registered composition, and a live Agent keeps the previous generation until it is recreated.
 - Memory grants only remove the memory tools; the existing tool-memory snapshot injection is not suppressed by them.
+- The baseline rows keep their package defaults; a deployment that tunes `tool-fs` or `tool-web` in its own composition does not tune the robot copy, and a specification cannot change them.
+- `network: allowlist` mounts the web tools but enforces no host list, because no per-robot host allowlist exists yet; use `none` to remove web access.
+- `network: none` removes the `web_search` and `web_fetch` tools; it does not confine network calls a shell command makes, which follow the mounted sandbox and permission policy.
+- `capability.skills` no longer restricts the catalog: a robot can load any skill the deployment catalog lists, which is what the capability ladder needs to find a fallback.
+- The robot reads the deployment-level skill catalog; it does not scan project-local skill directories itself, so a skill that only exists in the workspace is not a fallback the robot can load.
 
 <a id="dev-note"></a>
 ### Dev Note
 
-`tools.restrict` and `skills.restrict` require a scoped context and name only tools or skills that exist when the preset registers. The runtime registers the preset on first use, after the client or a trigger reaches the robot, so the deployment's global catalogs are active before the restriction list is validated.
+`tools.restrict` requires a scoped context and names only tools that exist outside the rows the same preset mounts. The runtime registers the preset on first use, after the client or a trigger reaches the robot, so the deployment's global catalogs are active before the restriction list is validated. A restriction in this scope cannot name the rows the same preset mounts, which is why the runtime removes the baseline names from the filter instead of passing them through.

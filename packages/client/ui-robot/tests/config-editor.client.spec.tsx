@@ -163,7 +163,7 @@ describe('robot configuration scope', () => {
         strategy: 'plan',
         budget: { tokens: 100_000, millis: 600_000, cost: 0, toolCalls: 100 },
       },
-      capability: { permissionPreset: 'workspace-write', sandbox: 'workspace', network: 'none' },
+      capability: { permissionPreset: 'workspace-write', sandbox: 'workspace', network: 'any' },
     })
     expect(onSubmit.mock.calls[0]![0].description).toBeUndefined()
   })

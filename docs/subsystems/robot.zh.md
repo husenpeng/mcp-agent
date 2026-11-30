@@ -6,11 +6,11 @@
 
 ## 规格与 revision
 
-`RobotSpec` 包含五个区块：地位与权限、目标与执行、能力与边界、输入与输出、记忆与 A2A。发布时校验规格并返回一个 `RobotSpecRevision`。revision 只追加，已发布的 revision 不可修改。实例化把一个 `Robot` 绑定到一个精确的 `RobotSpecRef`，因此后续 revision 不会移动已有机器人。
+`RobotSpec` 包含五个区块：地位与权限、目标与执行、能力与边界、输入与输出、记忆与 A2A。每台机器人还组合同一份不由 spec 过滤的能力基线：文件 `read`、`write`、`edit`，本平台 shell，带加载器的部署技能目录，以及 `capability.network` 不为 `none` 时的 `web_search` 与 `web_fetch`；`capability.tools` 只收窄周边目录，`capability.skills` 只把技能写进 mission 文本作为优先加载项，不隐藏其余目录。发布时校验规格并返回一个 `RobotSpecRevision`。revision 只追加，已发布的 revision 不可修改。实例化把一个 `Robot` 绑定到一个精确的 `RobotSpecRef`，因此后续 revision 不会移动已有机器人。
 
 ## 创建机器人
 
-[机器人页](../../packages/client/ui-robot/README.zh.md)提供三步创建向导与会话创建，两者共用四项基础字段：名称、描述、任务目标、成功标准。向导先问每次运行要做什么，再问名称与描述，然后是可选的成功标准，最后用预览确认并显示工作目录；它要求真实的名称与任务目标，在保存前检查重名，并就地发布规格、实例化修订。向导不会发布 [`emptyRobotSpec()`](../../packages/experimental/robot/src/spec.ts) 里的占位名称或占位任务。其余高级区块——手动触发器、plan 策略、workspace 沙箱与权限预设、100k token/600 秒/100 次工具调用预算、无网络、无记忆、无 A2A intent——都使用该通用默认值，创建后可在规格编辑器的「高级配置」中修改。模型字段写入 `goal.model`：选项是部署当前可路由的 provider 与模型（`session/modelCatalog`），包括在设置中配置的第三方 API provider；不选择时沿用部署默认模型。技能、插件、工具、MCP 服务器与工作区根字段是选择器，选项来自部署的实时值（`robot.capabilities`）；本地没有来源的值仍可自由输入，来源缺失时显示弹出层的空状态并保留输入框。插件选项是插件清单报告为启用且活跃的模块名。技能、插件、MCP 服务器与工作区根改用弹出层而不是菜单：技能行显示来源文件夹，插件行列出活跃的部署插件，MCP 行列出部署已配置的服务器，工作区根还提供基于 directory-picker seam 的应用内文件夹浏览器（部署提供 native 能力时改用宿主自己的选择器）。
+[机器人页](../../packages/client/ui-robot/README.zh.md)提供三步创建向导与会话创建，两者共用四项基础字段：名称、描述、任务目标、成功标准。向导先问每次运行要做什么，再问名称与描述，然后是可选的成功标准，最后用预览确认并显示工作目录；它要求真实的名称与任务目标，在保存前检查重名，并就地发布规格、实例化修订。向导不会发布 [`emptyRobotSpec()`](../../packages/experimental/robot/src/spec.ts) 里的占位名称或占位任务。其余高级区块——手动触发器、plan 策略、workspace 沙箱与权限预设、100k token/600 秒/100 次工具调用预算、不限制网络、无记忆、无 A2A intent——都使用该通用默认值，创建后可在规格编辑器的「高级配置」中修改。模型字段写入 `goal.model`：选项是部署当前可路由的 provider 与模型（`session/modelCatalog`），包括在设置中配置的第三方 API provider；不选择时沿用部署默认模型。技能、插件、工具、MCP 服务器与工作区根字段是选择器，选项来自部署的实时值（`robot.capabilities`）；本地没有来源的值仍可自由输入，来源缺失时显示弹出层的空状态并保留输入框。插件选项是插件清单报告为启用且活跃的模块名。技能、插件、MCP 服务器与工作区根改用弹出层而不是菜单：技能行显示来源文件夹，插件行列出活跃的部署插件，MCP 行列出部署已配置的服务器，工作区根还提供基于 directory-picker seam 的应用内文件夹浏览器（部署提供 native 能力时改用宿主自己的选择器）。
 
 会话创建会在当前工作区新开一个会话，并用用户的口吻发送一句简短的创建请求。随包提供的 `robot-creation` 技能一次只问一个问题，并按内置的 `grilling` 方法推进访谈，自己起草一句话描述，展示四项草稿并等待确认，然后调用 [`@tomato/experimental-tool-robot`](../../packages/experimental/tool-robot/README.zh.md) 提供的 `robot_create`。用户点名技能、插件或 MCP 服务器时，技能把它们写入工具参数；之后修改这些列表时调用同一包的 `robot_update`，它会重新发布最新修订并重绑定机器人。部署挂载 `ask_user_question` 时，每个问题会渲染成表单卡；没有该工具时改用纯文本提问。该工具在一次调用中发布规格并实例化修订，拒绝空白或占位的名称与任务目标，并把创建的机器人记录为展示元数据，让对话中的工具行提供「打开机器人」。只有调用方是存活的顶层 Agent、且当前回合包含人类消息时才执行。未选择 `@tomato/experimental-robot-app` 的 profile 既没有该工具，也没有该技能。
 
@@ -28,7 +28,7 @@
 
 ## 会话
 
-机器人会话是一条绑定到隐藏 agent preset `robot:<id>` 的普通 Session。`@tomato/experimental-robot-runtime` 在首次使用时注册该 preset：`@tomato/robot-agent` 子行添加 `robot:mission` prompt section 以及解析后的工具与技能过滤，runtime 在创建会话或 run Session 时应用规格的权限 preset。之后标准 session prompt 会通过 agent preset registry 恢复同一份组合，因此会话在跨回合与 Host 重启后仍保持其 mission、工具与技能。Remote 控制器的 `prepareConversation` 注册并校验该组合，`openConversation` 创建一条 Session、写入 `plugin:robot/conversation`，并应用规格选择的模型。
+机器人会话是一条绑定到隐藏 agent preset `robot:<id>` 的普通 Session。`@tomato/experimental-robot-runtime` 在首次使用时注册该 preset：`@tomato/robot-agent` 子行添加 `robot:mission` 与 `robot:capability-ladder` 两个 prompt section，通过 `@tomato/tool-fs`、`@tomato/tool-bash` 或 `@tomato/tool-pwsh`、网络策略允许时的 `@tomato/tool-web` 与 `@tomato/tool-skill` 挂载能力基线，并应用解析后的工具过滤；runtime 在创建会话或 run Session 时应用规格的权限 preset。之后标准 session prompt 会通过 agent preset registry 恢复同一份组合，因此会话在跨回合与 Host 重启后仍保持其 mission、工具与技能目录。能力阶梯要求模型先加载配置的技能，再从技能目录、现有工具与工作区中寻找其他本地能力，然后在允许联网时搜索现成的工具或方法，最后如实报告找不到的能力，而不是声称完成了未完成的工作。Remote 控制器的 `prepareConversation` 注册并校验该组合，`openConversation` 创建一条 Session、写入 `plugin:robot/conversation`，并应用规格选择的模型。
 
 `ctx.robotConversations` 是会话 seam：`prepare` 解析并注册隐藏 preset，`open` 创建绑定它的 Session。[机器人页](../../packages/client/ui-robot/README.zh.md)从 `robotConversation` summary projection 列出机器人的会话 Session（projection 缓存较冷时回退到 preset id），复用 blank 会话而不是堆积空行，并用标准 Chat 正文与输入器渲染每个会话，因此模型切换、附件、队列、steer、命令与停止的行为与工作区对话完全一致。只带 `robotRun` projection 的旧 run Session 没有 agent preset；它保持可读，但输入器被禁用。记忆授权跟随规格：当 `memory.read`、`memory.write` 与可召回的 `memory.recall` 同时存在时，机器人 Session 使用自己的 `robot:<id>` 记忆命名空间，profile records 留在该命名空间之外。
 

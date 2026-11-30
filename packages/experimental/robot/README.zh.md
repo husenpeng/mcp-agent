@@ -29,6 +29,8 @@ kind: "package-reference"
 
 - 消费者注入 `robots`，调用 `publish`、`revision`、`specs`、`instantiate`、`rebind`、`install`、`remove`、`robot`、`robots`、`start`、`cancel`、`advance`、`finish`、`attachSession`、`run` 和 `runs`。
 - 规格在 `capability` 中声明可解析依赖：技能、插件（按部署加载的模块名）和 MCP 服务器。`install` 记录某次部署已在精确 revision 上校验通过；`remove` 只删除机器人实例。
+- 无论部署如何安排，每台机器人都组合同一份能力基线：`read`、`write`、`edit`、本平台 shell（`bash`，Windows 上为 `pwsh`）、带 `skill` 加载器的部署技能目录，以及 `capability.network` 不为 `none` 时的 `web_search` 与 `web_fetch`。runtime 在机器人 preset 自身中挂载这些工具，`capability.tools.allow`/`deny` 只过滤周边目录；`withoutBaselineTools` 是所有组合都执行的过滤。
+- `capability.skills` 是优先级：mission 文本先列出这些技能，技能目录仍列出部署提供的全部技能，机器人才能回退到其他能力。
 - 规格可在 `goal.model` 中以 provider 与模型 id 指定每个 run 使用的模型；省略时沿用执行该规格的部署默认模型。解析并校验该路由由执行 provider 负责，因为只有它知道当前部署提供哪些 provider 与模型。
 - 服务没有配置字段。
 - `isTerminalRunState` 是纯谓词，任何进程无需该服务即可调用。
@@ -89,6 +91,7 @@ kind: "package-reference"
 - **没有校验实现** —— 契约要求 `publish` 做校验，但 schema 与诊断属于提供者。
 - **没有 agent-to-agent 传输** —— 信封、邮箱、投递与重试字段随 A2A 包提供。
 - **这里没有会话执行者** —— seam 只声明契约；注册隐藏 preset 并创建 Session 的 runtime 拥有实现。
+- **基线是组合出来的，不落库** —— 没有任何规格字段选择这些工具或它们的配置，因此部署对 `tool-fs` 或 `tool-web` 的调优不会传递到机器人；只有 `capability.network` 会改变基线组合。
 - **没有客户端界面** —— 机队视图、机器人详情、任务看板、run 追踪与收件箱在客户端包落地前不存在。
 
 <a id="dev-note"></a>

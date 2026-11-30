@@ -115,7 +115,12 @@ export interface GoalSpec {
 
 /** Tools, folders, credentials, and confinement available to one robot. */
 export interface CapabilitySpec {
-  /** Tool admission lists; a tool in both lists is a specification error. */
+  /**
+   * Tool admission lists; a tool in both lists is a specification error. Every
+   * robot always has the file, shell, and web capabilities, so a baseline name
+   * here has no effect: an allow list that names only them leaves the
+   * surrounding catalog unfiltered.
+   */
   readonly tools: { readonly allow: readonly string[]; readonly deny: readonly string[] }
   /** MCP servers mounted for the robot. */
   readonly mcpServers: readonly string[]
@@ -133,7 +138,11 @@ export interface CapabilitySpec {
   readonly sandbox: SandboxLevel
   /** Permission preset applied to every run. */
   readonly permissionPreset: string
-  /** Outbound network policy. */
+  /**
+   * Outbound network policy: `none` leaves the baseline web tools out, while
+   * `allowlist` and `any` mount them. It does not confine a shell command's own
+   * network calls.
+   */
   readonly network: NetworkPolicy
 }
 

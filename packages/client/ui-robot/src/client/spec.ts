@@ -84,7 +84,7 @@ export function emptyRobotSpec(basic: {
       credentials: [],
       sandbox: 'workspace',
       permissionPreset: 'workspace-write',
-      network: 'none',
+      network: 'any',
     },
     io: {
       input: { schema: 'robot.request', version: 1 },

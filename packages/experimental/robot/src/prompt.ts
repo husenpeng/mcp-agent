@@ -8,13 +8,22 @@
 import type { RobotSpec } from './types.ts'
 
 /**
- * Render the mission, success criteria, stop conditions, and output acceptance
- * of one specification as the `robot:mission` prompt section text.
+ * Render the mission, configured skills, success criteria, stop conditions, and
+ * output acceptance of one specification as the `robot:mission` prompt section
+ * text.
  * @param spec - specification the Agent executes.
  * @returns the prompt section text.
  */
 export function robotMissionText(spec: RobotSpec): string {
   const lines = ['## Robot mission', spec.goal.mission]
+  if (spec.capability.skills.length > 0) {
+    lines.push(
+      '',
+      '## Configured skills',
+      'Load these first with the `skill` tool; the capability ladder covers anything they do not handle.',
+      ...spec.capability.skills.map(name => `- ${name}`),
+    )
+  }
   if (spec.goal.successCriteria.length > 0) {
     lines.push('', '## Success criteria', ...spec.goal.successCriteria.map(item => `- ${item}`))
   }

@@ -41,7 +41,7 @@ const BASE = {
     maxConcurrentRuns: 1,
   },
   capability: {
-    tools: { allow: ['read'], deny: ['bash'] },
+    tools: { allow: ['grep'], deny: ['todo_write'] },
     mcpServers: [] as string[],
     plugins: [] as string[],
     skills: [] as string[],
@@ -353,7 +353,7 @@ describe('robot runtime', () => {
       expect(test.presetRegistrations).toHaveLength(1)
       expect(test.presetRegistrations[0]?.id).toMatch(/^robot:/)
       expect(test.presetRegistrations[0]?.hidden).toBe(true)
-      expect(test.presetRegistrations[0]?.config).toMatchObject({ allow: ['read', 'mcp__github__create_issue'], deny: ['bash'] })
+      expect(test.presetRegistrations[0]?.config).toMatchObject({ allow: ['grep', 'mcp__github__create_issue'], deny: ['todo_write'] })
     } finally {
       await test.ctx.fiber.dispose()
     }
@@ -367,7 +367,7 @@ describe('robot runtime', () => {
     try {
       const run = await startRun(test.ctx.robots)
       await expect(waitForRun(test.ctx.robots, run.id)).resolves.toMatchObject({ state: 'succeeded' })
-      expect(presetConfigOf(test)).toMatchObject({ allow: ['read'], deny: ['bash'] })
+      expect(presetConfigOf(test)).toMatchObject({ allow: ['grep'], deny: ['todo_write'] })
     } finally {
       await test.ctx.fiber.dispose()
     }
@@ -460,7 +460,7 @@ describe('robot runtime', () => {
     try {
       const run = await startRun(test.ctx.robots, spec)
       await expect(waitForRun(test.ctx.robots, run.id)).resolves.toMatchObject({ state: 'succeeded' })
-      expect(presetConfigOf(test)).toMatchObject({ allow: ['read', 'bash', 'mcp__github__create_issue'], deny: ['bash'] })
+      expect(presetConfigOf(test)).toMatchObject({ allow: ['read', 'bash', 'mcp__github__create_issue'], deny: ['todo_write'] })
     } finally {
       await test.ctx.fiber.dispose()
     }
@@ -473,14 +473,31 @@ describe('robot runtime', () => {
     try {
       const run = await startRun(test.ctx.robots, spec)
       await expect(waitForRun(test.ctx.robots, run.id)).resolves.toMatchObject({ state: 'succeeded' })
-      expect(presetConfigOf(test)).toMatchObject({ deny: ['bash'] })
+      expect(presetConfigOf(test)).toMatchObject({ deny: ['todo_write'] })
       expect(presetConfigOf(test).allow).toBeUndefined()
     } finally {
       await test.ctx.fiber.dispose()
     }
   })
 
-  it('restricts the run to the selected skills', async () => {
+  it('keeps the baseline capabilities out of a tool filter that names them', async () => {
+    const spec = copy()
+    spec.capability.tools = { allow: ['read', 'grep'], deny: ['bash', 'web_fetch', 'todo_write'] }
+    const test = await bench(completedText('reviewed'), {
+      tools: [{ name: 'grep' }, { name: 'read' }, { name: 'bash' }],
+    })
+    try {
+      const run = await startRun(test.ctx.robots, spec)
+      await expect(waitForRun(test.ctx.robots, run.id)).resolves.toMatchObject({ state: 'succeeded' })
+      // The preset mounts the baseline itself, so only the rest of the catalog
+      // stays filterable.
+      expect(presetConfigOf(test)).toMatchObject({ allow: ['grep'], deny: ['todo_write'] })
+    } finally {
+      await test.ctx.fiber.dispose()
+    }
+  })
+
+  it('names the configured skills first without hiding the rest of the catalog', async () => {
     const spec = copy()
     spec.capability.skills = ['office-docx']
     const test = await bench(completedText('reviewed'), { skills: [{ name: 'office-docx' }] })
@@ -488,7 +505,11 @@ describe('robot runtime', () => {
       const run = await startRun(test.ctx.robots, spec)
       await expect(waitForRun(test.ctx.robots, run.id)).resolves.toMatchObject({ state: 'succeeded' })
       expect(test.skillQueries).toEqual([{ cwd: '/tmp/workspace' }])
-      expect(presetConfigOf(test)).toMatchObject({ skills: ['office-docx'] })
+      // The catalog stays whole so the capability ladder can find a local
+      // fallback; the configured skill is a priority, not a filter.
+      expect(presetConfigOf(test)).not.toHaveProperty('skills')
+      expect(presetConfigOf(test).promptText).toContain('## Configured skills')
+      expect(presetConfigOf(test).promptText).toContain('- office-docx')
     } finally {
       await test.ctx.fiber.dispose()
     }
@@ -522,13 +543,25 @@ describe('robot runtime', () => {
     }
   })
 
+  it('passes the network policy into the preset', async () => {
+    const spec: RobotSpec = { ...copy(), capability: { ...copy().capability, network: 'none' } }
+    const test = await bench(completedText('reviewed'))
+    try {
+      const run = await startRun(test.ctx.robots, spec)
+      await expect(waitForRun(test.ctx.robots, run.id)).resolves.toMatchObject({ state: 'succeeded' })
+      expect(presetConfigOf(test)).toMatchObject({ network: 'none' })
+    } finally {
+      await test.ctx.fiber.dispose()
+    }
+  })
+
   it('executes a queued run and records the assistant text', async () => {
     const test = await bench(completedText('reviewed'))
     try {
       const run = await startRun(test.ctx.robots)
       await expect(waitForRun(test.ctx.robots, run.id)).resolves.toMatchObject({ state: 'succeeded', output: 'reviewed' })
       await waitUntil(() => test.disposed() === 1)
-      expect(presetConfigOf(test)).toMatchObject({ allow: ['read'], deny: ['bash'] })
+      expect(presetConfigOf(test)).toMatchObject({ allow: ['grep'], deny: ['todo_write'] })
       expect(presetConfigOf(test).promptText).toContain('## Robot mission\nReview changes')
       expect(test.presets).toEqual([])
       expect(test.created[0]?.meta).toEqual({ cwd: '/tmp/workspace', agentPreset: expect.stringMatching(/^robot:/) as string })
@@ -710,12 +743,12 @@ describe('robot runtime', () => {
 
   it('applies a deny-only tool filter and the permission preset', async () => {
     const spec = copy()
-    spec.capability.tools = { allow: [], deny: ['bash'] }
+    spec.capability.tools = { allow: [], deny: ['todo_write'] }
     const test = await bench(completedText('reviewed'), { withPresets: true })
     try {
       const run = await startRun(test.ctx.robots, spec)
       await expect(waitForRun(test.ctx.robots, run.id)).resolves.toMatchObject({ state: 'succeeded' })
-      expect(presetConfigOf(test)).toMatchObject({ deny: ['bash'] })
+      expect(presetConfigOf(test)).toMatchObject({ deny: ['todo_write'] })
       expect(presetConfigOf(test).allow).toBeUndefined()
       expect(test.presets).toEqual([[test.created[0]?.sessionId, 'workspace-write']])
     } finally {

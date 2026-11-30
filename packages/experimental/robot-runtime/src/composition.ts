@@ -13,7 +13,7 @@ import { installModelSelection } from '@tomato/agent'
 import type { Config as RobotAgentConfig } from '@tomato/robot-agent'
 import type { Context } from '@tomato/cordis'
 import { brandString } from '@tomato/branded'
-import { robotMissionText } from '@tomato/experimental-robot'
+import { robotMissionText, withoutBaselineTools } from '@tomato/experimental-robot'
 import type { RobotId, RobotSpec } from '@tomato/experimental-robot'
 import type { PluginInventorySnapshot } from '@tomato/host-plugin-inventory'
 import type { LlmModelInfo } from '@tomato/llm'
@@ -115,8 +115,6 @@ interface RobotCapabilities {
   readonly allow?: readonly string[]
   /** Tool names the specification forbids, merged with the memory grants' denials. */
   readonly deny: readonly string[]
-  /** Skills the robot may load; empty leaves the deployment catalog unfiltered. */
-  readonly skills: readonly string[]
 }
 
 /** Tool names the existing memory plugin registers. */
@@ -180,11 +178,17 @@ async function resolveCapabilities(ctx: Context, spec: RobotSpec, cwd: string): 
   const registered = new Set(definitions.map(tool => tool.name))
   const memoryDeny = memoryEnabled(spec) ? [] : [...MEMORY_READ_TOOLS, ...MEMORY_WRITE_TOOLS]
     .filter(name => registered.has(name))
-  const deny = [...new Set([...spec.capability.tools.deny, ...memoryDeny])]
+  // The preset mounts the robot baseline itself, so a baseline name in a filter
+  // would name a tool this scope cannot restrict. The baseline therefore stays
+  // outside the filter: a specification that lists one of its capabilities keeps
+  // the capability and filters only the surrounding catalog.
+  const deny = withoutBaselineTools([...new Set([...spec.capability.tools.deny, ...memoryDeny])])
   const mcpTools = definitions.filter(tool => tool.name.startsWith(MCP_TOOL_PREFIX))
-  const declared = spec.capability.tools.allow
+  // A filter that named only baseline capabilities leaves the surrounding
+  // catalog unfiltered, because an empty allow list means "no filter".
+  const declared = withoutBaselineTools(spec.capability.tools.allow)
   if (mcpTools.length === 0) {
-    return { ...declared.length > 0 ? { allow: declared } : {}, deny, skills }
+    return { ...declared.length > 0 ? { allow: declared } : {}, deny }
   }
 
   // A robot sees MCP tools only from servers it names; the selection is an
@@ -198,7 +202,6 @@ async function resolveCapabilities(ctx: Context, spec: RobotSpec, cwd: string): 
   return {
     allow: [...declared.length > 0 ? declared : native, ...kept],
     deny,
-    skills,
   }
 }
 
@@ -350,7 +353,7 @@ export class RobotComposition {
       promptText: robotMissionText(spec),
       ...capabilities.allow === undefined ? {} : { allow: [...capabilities.allow] },
       deny: [...capabilities.deny],
-      skills: [...capabilities.skills],
+      network: spec.capability.network,
     }
     const fingerprint = JSON.stringify(config)
     const presetId = robotPresetId(robot)

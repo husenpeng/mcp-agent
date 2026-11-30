@@ -1,8 +1,9 @@
 /**
  * REAL-composition coverage: the registry loads this package through its
- * Loader-backed preset mount, and the real tool registry sees the restriction
- * the child contributes. The phase unit tests cover the apply logic in
- * isolation; this test proves the shipping entry path mounts it.
+ * Loader-backed preset mount, and the real tool registry sees both the
+ * capability baseline the child mounts and the restriction it contributes. The
+ * phase unit tests cover the apply logic in isolation; this test proves the
+ * shipping entry path mounts it.
  */
 import { Context } from '@tomato/cordis'
 import Loader from '@tomato/cordis-plugin-loader'
@@ -27,8 +28,11 @@ function tool(name: string) {
   })
 }
 
+/** The shell tool this platform's baseline row registers. */
+const SHELL = process.platform === 'win32' ? 'pwsh' : 'bash'
+
 describe('robot agent preset composition', () => {
-  it('mounts through the registry and narrows the real tool catalog', async () => {
+  it('mounts through the registry and composes the baseline beside the narrowed catalog', async () => {
     const ctx = new Context()
     ctx.baseUrl = new URL('./fixtures/', import.meta.url).href
     try {
@@ -41,15 +45,22 @@ describe('robot agent preset composition', () => {
       await ctx.plugin(ToolRuntime)
       await ctx.plugin(SkillRegistry)
       await ctx.plugin(AgentPresets, { default: 'standard' })
+      // The baseline rows read these providers at registration only; executing
+      // a baseline tool is outside this composition test.
+      ctx.provide('fs', { sandboxMode: undefined } as never)
+      ctx.provide('shell', { sandboxMode: undefined } as never)
+      ctx.provide('shellEnv', {} as never)
+      ctx.provide('workingDirectory', {} as never)
+      ctx.provide('web', { searchReady: () => false, fetchReady: () => false } as never)
       ctx.tools.register(tool('read'))
-      ctx.tools.register(tool('bash'))
+      ctx.tools.register(tool('grep'))
 
       await ctx.agentPresets.register({
         id: 'robot:test',
         hidden: true,
         plugins: [{
           name: './robot-agent.js',
-          config: { robotId: 'test', promptText: '## Robot mission\nReview changes', deny: ['bash'], skills: [] },
+          config: { robotId: 'test', promptText: '## Robot mission\nReview changes', deny: ['grep'], network: 'any' },
         }],
       })
       expect((await ctx.agentPresets.resolve('robot:test')).broken).toBeUndefined()
@@ -58,7 +69,10 @@ describe('robot agent preset composition', () => {
 
       const scope = createScope(ctx, {})
       await ctx.agentPresets.mount(scope.ctx, 'robot:test')
-      expect(ctx.tools.definitions(scopeOf(scope.ctx)).map(definition => definition.name)).toEqual(['read'])
+      // The baseline rows activate asynchronously; resolving the preset awaits
+      // the mounted tree before the catalog is read.
+      expect(ctx.tools.definitions(scopeOf(scope.ctx)).map(definition => definition.name).sort())
+        .toEqual(['edit', SHELL, 'read', 'skill', 'web_fetch', 'web_search', 'write'].sort())
       await scope.dispose()
     } finally {
       await ctx.fiber.dispose()

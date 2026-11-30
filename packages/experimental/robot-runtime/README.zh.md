@@ -41,11 +41,11 @@ kind: "package-reference"
 <details>
 <summary>实现内部——点击展开</summary>
 
-**组合。** 每次 `prepare` 都按当前部署解析机器人绑定的规格：第一个工作区根、技能目录、插件清单、已配置的 MCP 服务器、已注册工具、所选模型路由与权限目录。它把规格的工具 deny 清单与未启用记忆时移除的记忆工具合并，渲染 mission 文本，并在组合指纹与上次注册一致时复用隐藏 preset，指纹或绑定 revision 变化时替换 generation。注册失败会通过 preset registry 的诊断保持可读，页面因此能报告机器人为何无法组合，而不是静默回退默认组合。
+**组合。** 每次 `prepare` 都按当前部署解析机器人绑定的规格：第一个工作区根、技能目录、插件清单、已配置的 MCP 服务器、已注册工具、所选模型路由与权限目录。它把规格的工具 deny 清单与未启用记忆时移除的记忆工具合并，剔除由 preset 自己挂载的基线能力（`read`、`write`、`edit`、本平台 shell、`web_search`、`web_fetch`），渲染包含 spec 配置技能的 mission 文本，并把 spec 的网络策略交给 preset，然后注册一个隐藏 preset：组合指纹与上次注册一致时复用它，指纹或绑定 revision 变化时替换 generation。注册失败会通过 preset registry 的诊断保持可读，页面因此能报告机器人为何无法组合，而不是静默回退默认组合。
 
 **会话。** `open` 用解析出的工作目录与隐藏 preset id 调用 Session controller 的 `create`，向新 Session 追加 `plugin:robot/conversation` 并 flush，规格指定模型时选择该模型，并应用权限 preset。隐藏 preset 在首次使用时注册，因此冷会话的下一条消息会通过 agent preset registry 解析它；页面在渲染会话前调用 `prepare`。没有 agent preset 的旧 run Session 保持可读并拒绝输入。
 
-**Run。** provider 未持有 Session 时，每次 run 以 `robot-run-<uuid>` 创建自己的 Session；否则恢复 run 已记录的 Session。Agent 挂载同一隐藏 preset，因此同一机器人的 run 与会话共享 mission、工具、技能与权限 preset。规格的 allow/deny 清单合并为一条限制；被选中的 MCP 服务器只贡献它的 `mcp__<server>__*` 工具，空清单不贡献任何 MCP 工具。部署无法解析的技能、插件或 MCP 服务器、未公布的模型路由、权限目录未注册的 preset，都会在 Agent 创建前失败。
+**Run。** provider 未持有 Session 时，每次 run 以 `robot-run-<uuid>` 创建自己的 Session；否则恢复 run 已记录的 Session。Agent 挂载同一隐藏 preset，因此同一机器人的 run 与会话共享 mission、挂载的基线能力、工具与技能过滤以及权限 preset。规格的 allow/deny 清单合并为一条限制；被选中的 MCP 服务器只贡献它的 `mcp__<server>__*` 工具，空清单不贡献任何 MCP 工具。部署无法解析的技能、插件或 MCP 服务器、未公布的模型路由、权限目录未注册的 preset，都会在 Agent 创建前失败。
 
 **回合。** runtime 只监听该 Agent 的已提交 `session/event`。最后一条 assistant 文本成为 run 输出；最后一个 `turn/end` 的 reason 决定结果：`completed` 成功，`error` 以 provider 错误码与消息失败，`aborted` 结算为 `cancelled`，其他 reason 以它的 kind 失败。每个空闲回合后 runtime 读取 run 记录：`waiting` 的 run 保留 Agent 等待下一次写入，终态 run 释放 Agent 且不重复结算，其他非终态用回合结果结算 run。超过 `pauseTimeoutMs` 的暂停结算为 `cancelled`。失败不会逃逸为未处理 rejection。
 
@@ -129,6 +129,9 @@ section 在同一 preset generation 内稳定。发布 revision、rebind 或改�
 - **记忆依赖 Muse bundle** — 记忆服务与工具由 `@tomato/experimental-muse-bundle` 挂载；没有它们时规格的记忆字段不生效，`memory.retentionDays` 也不执行。
 - **记忆授权不会抑制快照** — 关闭机器人授权只停止新写入，不会清除之前写入的记录；已有的 tool-memory 快照仍可能注入它们。
 - **没有 agent-to-agent 传输** — A2A 规格字段只保存。
+- **基线能力来自 preset** — 机器人 preset 通过各自的包挂载 `read`、`write`、`edit`、本平台 shell、`web_search`、`web_fetch` 与部署技能目录；没有挂载 `fs`、`shell`、`web` 或 `skills` provider 的部署会把该组合报告为不可用，而不是在没有这些能力的情况下运行。
+- **配置技能是优先级而非过滤** — runtime 校验它们并写进 mission 文本，但会话技能目录仍列出部署提供的全部技能，机器人才能回退到其他技能。
+- **只有 web 工具遵循网络策略** — `capability.network` 决定是否挂载 `web_search` 与 `web_fetch`，但不会限制 shell 命令自行发起的网络请求。`capability.sandbox` 仍然只保存，真正生效的隔离来自权限 preset。
 - **挂载属于部署工作** — runtime 从不启动 MCP 服务器或安装技能；它只收窄部署已提供的工具。
 - **没有触发器或调度器** — run 只通过 provider 的 `start` 到达；cron、事件、webhook 与依赖触发器属于 `@tomato/experimental-robot-triggers`。
 
