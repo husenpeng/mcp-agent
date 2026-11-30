@@ -81,7 +81,7 @@
   "dependencies": {
     "@tomato/experimental-embeddings-http": "workspace:*",
     "@tomato/schemastery": "workspace:~",
-    "zod": "4.4.3",
+    "zod": "4.6.6",
     "@tomato/typert-protocol": "workspace:*"
   },
   "devDependencies": {

@@ -34,7 +34,7 @@
   "dependencies": {
     "@tomato/experimental-tool-memory": "workspace:*",
     "@tomato/schemastery": "workspace:~",
-    "zod": "4.4.3"
+    "zod": "4.6.6"
   },
   "peerDependencies": {
     "@tomato/cordis": "workspace:~",

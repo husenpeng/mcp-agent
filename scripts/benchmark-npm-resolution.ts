@@ -18,7 +18,14 @@ const WORKSPACE_MANIFEST_GLOBS = [
   'vendor/*/package.json',
   'native/system/package.json',
   'native/system/packages/*/package.json',
+  'plugins/*/package.json',
 ]
+/** Workspace roots `pnpm-workspace.yaml` lists, as the directory part of a package manifest path. */
+const WORKSPACE_MANIFEST_ROOTS = [
+  'apps/[^/]+', 'packages/[^/]+/[^/]+', 'vendor/[^/]+', 'native/system(?:/packages/[^/]+)?', 'plugins/[^/]+',
+]
+const WORKSPACE_MANIFEST_PATH = new RegExp(`^(?:${WORKSPACE_MANIFEST_ROOTS.join('|')})/package\\.json$`)
+
 const INSTALLED_MANIFEST_GLOBS = [
   'node_modules/.pnpm/*/node_modules/*/package.json',
   'node_modules/.pnpm/*/node_modules/@*/*/package.json',
@@ -131,12 +138,12 @@ export function parseBenchmarkOptions(args: readonly string[]): BenchmarkOptions
 }
 
 function workspaceManifestPath(path: string): boolean {
-  return /^(?:apps\/[^/]+|packages\/[^/]+\/[^/]+|vendor\/[^/]+|native\/system(?:\/packages\/[^/]+)?)\/package\.json$/.test(path)
+  return WORKSPACE_MANIFEST_PATH.test(path)
 }
 
 function workspaceManifestPaths(root: string, ref: string | undefined): string[] {
   if (ref === undefined) return globSync(WORKSPACE_MANIFEST_GLOBS, { cwd: root }).sort()
-  return execFileSync('git', ['ls-tree', '-r', '--name-only', ref, '--', 'apps', 'packages', 'vendor', 'native'], {
+  return execFileSync('git', ['ls-tree', '-r', '--name-only', ref, '--', 'apps', 'packages', 'vendor', 'native', 'plugins'], {
     cwd: root,
     encoding: 'utf8',
   }).split('\n').filter(workspaceManifestPath).sort()

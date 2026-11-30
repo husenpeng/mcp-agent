@@ -60,7 +60,7 @@
   "dependencies": {
     "@tomato/schemastery": "workspace:~",
     "sqlite-vec": "0.1.9",
-    "zod": "4.4.3"
+    "zod": "4.6.6"
   },
   "devDependencies": {
     "@tomato/branded": "workspace:*",

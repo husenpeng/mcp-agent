@@ -9,6 +9,7 @@ import {
   type NpmPackageLock,
   type RegistryIndex,
 } from './benchmark-npm-resolution.ts'
+import { INDEPENDENT_RELEASE_PACKAGE } from './package-dependency-policy.ts'
 
 const TOMATO_PACKAGE = '@tomato/cli'
 const CORDIS_PACKAGE = '@tomato/cordis'
@@ -23,15 +24,14 @@ const DEPENDENCY_FIELDS = ['dependencies', 'optionalDependencies', 'peerDependen
  * npm's hoisted placement re-checks every internal edge against the incoming
  * edges of its peer target (`canPlacePeers` calls `checkCanPlaceNoCurrent`,
  * which walks `depValid` over that target's edges), so resolution time grows
- * with this product and not with the package count alone. Measured on an idle
- * M5 Pro with Node 24.17.0 and npm 11.13.0: 320 package(s) x 2836 internal
- * edge(s) = 907,520 unit(s) cost 71.03–97.73 s of npm time; the 315-package,
- * 2782-edge graph took 75.27 s on the same host. The budget adds 25% headroom
+ * with this product and not with the package count alone. Measured on an
+ * Apple M2 Pro with Node v24.22.1 and npm 11.19.1: 381 package(s) x 3376 internal
+ * edge(s) = 1286256 unit(s) cost about 230 s of npm time. The budget adds 25% headroom
  * for ordinary product growth, so a graph that grows here fails with its own
  * measured counts instead of failing on whichever runner happens to be slow.
  * Raising it requires re-measuring the resolution and recording the new counts.
  */
-export const MAX_RESOLUTION_WORK_UNITS = 1_134_400
+export const MAX_RESOLUTION_WORK_UNITS = 1_607_820
 
 /**
  * Measured npm seconds per resolution work unit on the reference host: 180.66 s
@@ -40,13 +40,6 @@ export const MAX_RESOLUTION_WORK_UNITS = 1_134_400
  */
 const SECONDS_PER_WORK_UNIT = 2.6e-4
 
-/**
- * Wall-clock guard for the npm child process. This is a hang guard, not the
- * gate's growth criterion: {@link MAX_RESOLUTION_WORK_UNITS} decides whether the
- * graph is too large to verify, and a runner up to four times slower than the
- * measured host cannot decide this gate's outcome. Derived from the budget so a
- * raised budget cannot silently shrink the guard's headroom.
- */
 const NPM_HANG_GUARD_MS = Math.round(
   4 * MAX_RESOLUTION_WORK_UNITS * SECONDS_PER_WORK_UNIT * 1000,
 )
@@ -69,8 +62,12 @@ export interface TomatoInstallLayoutSummary {
   readonly checkedTomatoEdges: number
 }
 
+/**
+ * Whether a package belongs to the TOMATO release family. Every `@tomato/` package does, except the
+ * vendored ones: they publish on their own version line and stay shared between both releases.
+ */
 function isTomatoPackage(name: string): boolean {
-  return name === TOMATO_PACKAGE || name.startsWith(`${TOMATO_PACKAGE}-`)
+  return name.startsWith('@tomato/') && !INDEPENDENT_RELEASE_PACKAGE.test(name)
 }
 
 function cloneForVersion(manifest: object, version: string): MutableRegistryManifest {

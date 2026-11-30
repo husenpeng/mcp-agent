@@ -129,7 +129,7 @@ describe('resolution work budget', () => {
   })
 
   it('accepts a graph exactly at the budget and rejects one internal edge above it', () => {
-    const packages = 320
+    const packages = 381
     const edgesAtBudget = Math.floor(MAX_RESOLUTION_WORK_UNITS / packages)
 
     expect(packages * edgesAtBudget).toBe(MAX_RESOLUTION_WORK_UNITS)
@@ -142,9 +142,9 @@ describe('resolution work budget', () => {
   })
 
   it('accepts the headroom and rejects a runaway graph with its own measured counts', () => {
-    expect(assertResolutionWorkBudget({ tomatoPackagesPerVersion: 350, checkedTomatoEdges: 3200 }))
-      .toBe(1_120_000)
-    expect(() => assertResolutionWorkBudget({ tomatoPackagesPerVersion: 400, checkedTomatoEdges: 3000 }))
-      .toThrow(`400 package(s) per release x 3000 internal edge(s) = 1200000 unit(s), budget ${String(MAX_RESOLUTION_WORK_UNITS)} unit(s)`)
+    expect(assertResolutionWorkBudget({ tomatoPackagesPerVersion: 381, checkedTomatoEdges: 3376 }))
+      .toBe(1_286_256)
+    expect(() => assertResolutionWorkBudget({ tomatoPackagesPerVersion: 420, checkedTomatoEdges: 4000 }))
+      .toThrow(`420 package(s) per release x 4000 internal edge(s) = 1680000 unit(s), budget ${String(MAX_RESOLUTION_WORK_UNITS)} unit(s)`)
   })
 })
