@@ -24,7 +24,10 @@ it('retains one shared resource consumer in the Desktop Web profile', () => {
     expect(rows.filter(row => row.name === '@tomato/mcp-resources')).toEqual([
       { id: 'mcp-resources', name: '@tomato/mcp-resources' },
     ])
-    expect(rows.filter(row => row.name === '@tomato/mcp-client')).toEqual([])
+    // hiCreator is the one remote MCP row; it stays disabled until its key is present.
+    expect(rows.filter(row => row.name === '@tomato/mcp-client')).toMatchObject([
+      { id: 'mcp-hicreator', disabled: { __jsExpr: '!process.env.HICREATOR_API_KEY' } },
+    ])
     expect(rows.find(row => row.id === 'webserver')).toMatchObject({ name: '@tomato/host-webserver' })
     expect(rows.find(row => row.id === 'webserver')?.disabled).not.toBe(true)
     expect(warnings).toEqual([])

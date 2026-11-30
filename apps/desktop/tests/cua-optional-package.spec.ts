@@ -39,7 +39,7 @@ it('fetches the macOS optional tarball only for Darwin, with an empty cache for 
   const native = await readManifest('packages/experimental/cua-macos')
   expect(cli.dependencies).toHaveProperty(bundleName)
   expect(bundle.dependencies).not.toHaveProperty(providerName)
-  expect(bundle.optionalDependencies).toEqual({ [providerName]: 'workspace:*' })
+  expect(bundle.optionalDependencies).toEqual({ [providerName]: 'workspace:*', '@tomato/cua-windows': 'workspace:*' })
   expect(native.os).toEqual(['darwin'])
   const version = '1.0.0'
   const bundleDependencies = Object.fromEntries(Object.keys(bundle.dependencies as Record<string, string>).map(name => [name, version]))

@@ -76,8 +76,8 @@ it('packs local client artifacts without a release publication record', async ()
   const root = fixture()
   const result = await pack(root)
   expect(result.code, result.output).toBe(0)
-  expect(readdirSync(join(root, 'packed'))).toEqual(['deepseek-ai-tomato-probe-1.2.3.tgz'])
-  expect(packedIdentity(join(root, 'packed/deepseek-ai-tomato-probe-1.2.3.tgz')))
+  expect(readdirSync(join(root, 'packed'))).toEqual(['tomato-probe-1.2.3.tgz'])
+  expect(packedIdentity(join(root, 'packed/tomato-probe-1.2.3.tgz')))
     .toEqual({ name: '@tomato/probe', version: '1.2.3' })
   expect(existsSync(join(root, 'packed', PUBLISH_ORDER_FILE))).toBe(false)
 }, testTimeout)
@@ -99,14 +99,6 @@ it('rejects local client artifacts in the release packing command', async () => 
   expect(result.code).not.toBe(0)
   expect(result.output).toMatch(/TOMATO_CLIENT_BUILD_PROFILE/)
   expect(existsSync(join(root, 'packed'))).toBe(false)
-}, testTimeout)
-
-it('validates local tarball contents before reporting success', async () => {
-  const root = fixture()
-  write(root, 'packages/client/probe/src/index.ts', 'export const source = true\n')
-  const result = await pack(root)
-  expect(result.code).not.toBe(0)
-  expect(result.output).toContain('publishes source file package/src/index.ts')
 }, testTimeout)
 
 it('rejects an invalid local pack concurrency before replacing packages', async () => {

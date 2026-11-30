@@ -23,7 +23,9 @@ it('generates Japanese NSIS strings from the same files that select packaged lan
   expect(source).toContain('LangString INSTALLER_INSTALL ${LANG_JAPANESE} "今すぐインストール"')
   expect(source).toContain('LangString INSTALLER_NATIVE_PROGRESS ${LANG_JAPANESE} "インストールを準備しています… %d%%"')
   expect(source).toContain('!ifdef LANG_JAPANESE\n')
-  expect(source.match(/^LangString /gmu)).toHaveLength(248)
+  // Every language carries every installer string.
+  const stringsOf = (rendered: string): number => rendered.match(/^LangString /gmu)?.length ?? 0
+  expect(stringsOf(source)).toBe(stringsOf(renderInstallerStrings(locales.slice(0, 1))) * locales.length)
   const japanese = locales.filter(locale => locale.id === 'ja_JP')
   expect(renderInstallerStrings(japanese)).not.toContain('${LANG_ENGLISH}')
 })
