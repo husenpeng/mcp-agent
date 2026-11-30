@@ -4,6 +4,7 @@ import tsconfigPaths from 'vite-tsconfig-paths'
 import { defineConfig } from 'vitest/config'
 import { standardDecoratorPlugin, vitestExecArgv } from './vitest.shared.ts'
 import { subpathAliases, workspaceAliases } from './vitest.aliases.ts'
+import { applyE2eModel } from './scripts/e2e-model.ts'
 
 const DEFAULT_SNAPSHOT_MAX_CONCURRENCY = 5
 
@@ -39,7 +40,7 @@ const snapshotMaxWorkers = process.env.TOMATO_SNAPSHOT_MAX_WORKERS
 // assembled requests, normalized protocol or transcript output, and persisted-log expected outputs.
 // `record` calls the real API and updates fixtures and expected outputs; `refresh` replays committed scripts
 // and updates current expected outputs. Replay/refresh never load `.env`; only record reads a key from the
-// environment or root `.env`.
+// environment or root `.env`, and takes its model route from there (`scripts/e2e-model.ts`).
 if (process.env.TOMATO_SNAPSHOT === 'record') {
   try {
     process.loadEnvFile(new URL('.env', import.meta.url).pathname)
@@ -48,6 +49,7 @@ if (process.env.TOMATO_SNAPSHOT === 'record') {
     // Surface any other failure rather than silently recording with wrong env.
     if ((error as NodeJS.ErrnoException | null)?.code !== 'ENOENT') throw error
   }
+  applyE2eModel()
 }
 
 export default defineConfig({

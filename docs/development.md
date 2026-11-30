@@ -132,7 +132,9 @@ DEEPSEEK_API_KEY=sk-...
 DEEPSEEK_BASE_URL=https://... # optional
 ```
 
-`DEEPSEEK_BASE_URL` is optional and defaults to the public API. Never commit real credentials. The real-API e2e suites self-skip when `DEEPSEEK_API_KEY` is not set.
+`DEEPSEEK_BASE_URL` is optional and defaults to the public API. Never commit real credentials.
+
+The real-API e2e suites take their model route from root `.env` through [`scripts/e2e-model.ts`](../scripts/e2e-model.ts): when `.env` names a relay (`BLUE_BASE_URL` with `BLUE_API_KEY`), every live test calls that relay with its `DeepSeek-V4-Flash` and `DeepSeek-V4-Pro` ids; otherwise the route falls back to `DEEPSEEK_API_KEY` and `DEEPSEEK_BASE_URL`. A `TOMATO_E2E_*` variable overrides the source or one field (`TOMATO_E2E_MODEL_SOURCE`, `TOMATO_E2E_API_KEY_ENV`, `TOMATO_E2E_BASE_URL`, `TOMATO_E2E_MODEL`, `TOMATO_E2E_MODEL_PRO`). The suites self-skip when no route names a credential, and cases that need the public DeepSeek behaviors skip on a relay route.
 
 ### Git integrations
 

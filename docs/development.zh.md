@@ -137,7 +137,9 @@ DEEPSEEK_API_KEY=sk-...
 DEEPSEEK_BASE_URL=https://... # optional
 ```
 
-`DEEPSEEK_BASE_URL` 可选，默认为公开 API。请勿提交真实凭证。未设置 `DEEPSEEK_API_KEY` 时，真实 API 的 e2e 套件会自动跳过。
+`DEEPSEEK_BASE_URL` 可选，默认为公开 API。请勿提交真实凭证。
+
+真实 API 的 e2e 套件通过 [`scripts/e2e-model.ts`](../scripts/e2e-model.ts) 从根目录 `.env` 取模型路由：`.env` 配置了中转网关（`BLUE_BASE_URL` 加 `BLUE_API_KEY`）时，所有实时用例都调用该网关，模型 id 用它目录里的 `DeepSeek-V4-Flash` 和 `DeepSeek-V4-Pro`；否则回退到 `DEEPSEEK_API_KEY` 和 `DEEPSEEK_BASE_URL`。`TOMATO_E2E_*` 变量可以覆盖来源或单个字段（`TOMATO_E2E_MODEL_SOURCE`、`TOMATO_E2E_API_KEY_ENV`、`TOMATO_E2E_BASE_URL`、`TOMATO_E2E_MODEL`、`TOMATO_E2E_MODEL_PRO`）。没有任何来源提供凭证时套件自动跳过；依赖 DeepSeek 公开行为的用例在网关路由下跳过。
 
 ### Git 集成
 

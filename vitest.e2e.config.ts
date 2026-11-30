@@ -2,17 +2,20 @@ import tsconfigPaths from 'vite-tsconfig-paths'
 import { defineConfig } from 'vitest/config'
 import { standardDecoratorPlugin, vitestExecArgv } from './vitest.shared.ts'
 import { subpathAliases, workspaceAliases } from './vitest.aliases.ts'
+import { applyE2eModel } from './scripts/e2e-model.ts'
 
 // Real-API suite, separate because it spends tokens. Each test self-skips without
 // its provider credential for keyless CI; credentialed workflows preflight the
 // secrets they require. Values may come from the environment or gitignored root
-// `.env`, with provider-specific endpoint overrides where supported.
+// `.env`, with provider-specific endpoint overrides where supported. The model
+// route follows root `.env` first; `scripts/e2e-model.ts` names the variables.
 try {
   // Node >= 21.7 native; throws when the file does not exist.
   process.loadEnvFile(new URL('.env', import.meta.url).pathname)
 } catch {
   // No .env — fine, the environment may already carry the variables.
 }
+applyE2eModel()
 
 const DEFAULT_E2E_MAX_WORKERS = 4
 
