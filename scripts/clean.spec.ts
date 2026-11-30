@@ -102,7 +102,7 @@ describe('RepositoryCleaner', () => {
 
     await new RepositoryCleaner(root).clean()
 
-    expect(readdirSync(join(hoisted, '@tomato'))).toEqual(['tomato-live'])
+    expect(readdirSync(join(hoisted, '@tomato'))).toEqual(['live'])
     expect(readdirSync(hoisted)).toEqual(['@tomato'])
     expect(readdirSync(join(root, 'node_modules/@tomato'))).toEqual([])
     expect(existsSync(join(hoisted, '@tomato/live/package.json'))).toBe(true)

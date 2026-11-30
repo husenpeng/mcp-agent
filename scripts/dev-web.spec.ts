@@ -133,6 +133,7 @@ it('samples one local environment at startup without validating watcher outputs'
       PATH: '/bin',
       TOMATO_CLIENT_COMMIT_HASH: 'abc1234',
       TOMATO_CLIENT_EXTRA: 'launch-value',
+      TOMATO_CLIENT_TITLE: 'Tomato AI',
       TOMATO_CLIENT_VERSION: '1.2.3',
     })
   } finally {

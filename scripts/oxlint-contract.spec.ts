@@ -23,7 +23,7 @@ beforeAll(async () => {
   const files = [
     ...globSync('tsconfig*.json', { cwd: sourceRepositoryRoot }),
     '.oxlintrc.json', '.oxlintrc.staged.json', 'package.json', 'lefthook.yml',
-    'apps', 'native', 'packages', 'python', 'scripts', 'vendor', 'website',
+    'apps', 'native', 'packages', 'plugins', 'python', 'scripts', 'vendor', 'website',
   ]
   for (const path of files) {
     await cp(join(sourceRepositoryRoot, path), join(repositoryRoot, path), {

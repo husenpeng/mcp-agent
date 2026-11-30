@@ -41,6 +41,8 @@ const PENDING_TRANSLATION_PACKAGES = [
   'packages/client/ui-settings-marketing/',
   'packages/experimental/muse-insights/',
   'packages/tomato/account-access/',
+  'packages/client/ui-tomato-market/',
+  'packages/experimental/client-ui-superagent/',
 ] as const
 
 /** Whether one parity problem names an exempt fork-only surface. */
