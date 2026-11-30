@@ -12,7 +12,7 @@ Record each externally perceptible breaking change immediately in an [upgrade gu
 
 **Application launch.** Only `tomato` profiles launch supported Node apps; package bins, demos, and public SDK argv escapes are forbidden ([rule](docs/architecture.md#application-launch)).
 
-## Upstream DeepSeek Harness syncs
+## Upstream syncs
 
 Syncs never change Tomato visuals: keep Tomato's client CSS, theme tokens, and visual components like `DotField`; only add rules for new upstream class names.
 

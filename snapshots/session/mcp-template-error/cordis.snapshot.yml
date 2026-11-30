@@ -28,7 +28,7 @@
         serverName: protected
         url: !!js process.env.TOMATO_MCP_DEMO_URL
         headers:
-          Authorization: 'Bearer ${credential:DSH_MCP_TEMPLATE_TOKEN}'
+          Authorization: 'Bearer ${credential:TOMATO_MCP_TEMPLATE_TOKEN}'
         expandTemplates: true
         failOnStartupError: true
         reconnect:

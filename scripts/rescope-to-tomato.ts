@@ -69,6 +69,10 @@ const EXCLUDED_FILES = new Set([
   'docs/rescope.md', // documents the vendor mapping, rewritten by hand
   'docs/rescope.zh.md',
   'docs/tomato/decisions.md', // live decision log, rewritten by hand
+  // The market adapter maps upstream package names to this installation's, so it and its spec spell the upstream names.
+  'plugins/tomato-market/src/host/compat.ts',
+  'plugins/tomato-market/tests/compat.spec.ts',
+  'plugins/tomato-market/src/host/marketing-catalog.json', // third-party repository and package identifiers
   // Persistence protocol constants: recorded digests and historical release
   // tags embed these exact seeds and prefixes.
   'scripts/persistence-schema-model.ts',
@@ -79,10 +83,28 @@ const EXCLUDED_FILES = new Set([
   'scripts/verify-concrete-terms.ts', // excludes historical release snapshots by their dsh tag
   'scripts/doc-standard.spec.ts', // matches historical and current release document names
   'scripts/doc-typecheck.ts', // owns historical package aliases for frozen docs
+  // Asserts the shipped installer text carries no legacy identifier; `/dsh/i` is
+  // that assertion's pattern, not residue.
+  'apps/desktop/tests/installer-nsis-consistency.spec.ts',
+  // Guards `@deepseek-ai/*` typos of the external office kit beside `@tomato/*`.
+  'scripts/verify-default-product-isolation.ts',
+  // Its fallback session title cuts the `dsh-doc` skill name to `dsh-do` at the
+  // 40-character limit; the fragment is live output, not a renameable name.
+  'snapshots/session/dsh-doc-load/session.v4.jsonl',
 ])
 
-/** Real third-party packages under the old scope; the guard below never renames them. */
-const EXTERNAL_SCOPE_PATTERN = /@deepseek-ai\/libreoffice-kit[A-Za-z0-9._*-]*/g
+/**
+ * Real third-party packages under the old scope; the guard below never renames them.
+ * Matches the contiguous form, the form escaped inside a regular-expression literal,
+ * and the `path.join` form split into separate string segments.
+ */
+const EXTERNAL_SCOPE_PATTERN = /@deepseek-ai(?:\\?\/|['"`]\s*,\s*['"`])libreoffice-kit[A-Za-z0-9._*-]*/g
+
+/**
+ * Third-party names the fork still consumes or attributes: the upstream plugin
+ * catalog served from jsDelivr and the MIT-licensed QR encoder.
+ */
+const EXTERNAL_NAME_PATTERN = /\bdsh-(?:plugin-catalog|wx-msg-tool)\b/g
 
 /** Package leaves whose new name is not a plain `dsh-` strip. */
 const LEAF_SPECIAL: Readonly<Record<string, string>> = {
@@ -166,7 +188,7 @@ export const RESCOPE_LAYERS: readonly RescopeLayer[] = ['env', 'ident', 'pkg', '
 const SKILL_NAMES = [
   'archive-agent-notes', 'ci-test-reliability', 'client-ui-ux', 'code-review',
   'create-upgrade-guide', 'doc', 'error-handling', 'find-simplifications',
-  'merging-stacked-prs', 'official-plugin-artwork', 'pr-description',
+  'merging-stacked-prs', 'official-plugin-artwork', 'post-task-review', 'pr-description',
   'pre-push-checks', 'prose-standard', 'responsive-ui', 'session-projection',
   'speed-up-perf', 'translate-docs', 'trim-cot-leakage',
 ] as const
@@ -188,6 +210,10 @@ export function rescopeLine(line: string, only: ReadonlySet<RescopeLayer> = new 
     return `@@TOMATO_EXTERNAL_${guards.length - 1}@@`
   })
   out = out.replace(SKILL_NAME_PATTERN, (match) => {
+    guards.push(match)
+    return `@@TOMATO_EXTERNAL_${guards.length - 1}@@`
+  })
+  out = out.replace(EXTERNAL_NAME_PATTERN, (match) => {
     guards.push(match)
     return `@@TOMATO_EXTERNAL_${guards.length - 1}@@`
   })

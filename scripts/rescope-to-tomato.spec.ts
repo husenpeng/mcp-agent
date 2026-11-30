@@ -39,6 +39,25 @@ describe('third-party packages under the old scope', () => {
   ])('leaves %s untouched', (input) => {
     expect(rescopeLine(input)).toBe(input)
   })
+
+  it.each([
+    ["join(root, 'node_modules', '@deepseek-ai', 'libreoffice-kit-')", "join(root, 'node_modules', '@deepseek-ai', 'libreoffice-kit-')"],
+    ["join(path, 'node_modules/@deepseek-ai', `libreoffice-kit-darwin-${arch}`)", "join(path, 'node_modules/@deepseek-ai', `libreoffice-kit-darwin-${arch}`)"],
+    ['/^@deepseek-ai\\/libreoffice-kit-(?:darwin|win32|linux)-/u.test(specifier)', '/^@deepseek-ai\\/libreoffice-kit-(?:darwin|win32|linux)-/u.test(specifier)'],
+    ['DSH_HOME node_modules/@deepseek-ai/libreoffice-kit-wasm', 'TOMATO_HOME node_modules/@deepseek-ai/libreoffice-kit-wasm'],
+  ])('leaves the %s spelling untouched', (input, expected) => {
+    expect(rescopeLine(input)).toBe(expected)
+  })
+
+  it.each(['dsh-plugin-catalog', 'cdn.jsdelivr.net/npm/dsh-plugin-catalog/index.json', 'dsh-wx-msg-tool', '`dsh-wx-msg-tool` encoder'])('leaves the third-party name %s untouched', (input) => {
+    expect(rescopeLine(input)).toBe(input)
+  })
+})
+
+describe('skill directory names', () => {
+  it.each(['.agents/skills/dsh-post-task-review/SKILL.md', 'tomato-post-task-review](.agents/skills/dsh-post-task-review/SKILL.md)'])('keeps links into %s', (input) => {
+    expect(rescopeLine(input)).toBe(input)
+  })
 })
 
 describe('runtime identifiers', () => {
@@ -115,6 +134,9 @@ describe('file selection', () => {
     'docs/rescope.md',
     'docs/tomato/decisions.md',
     'pnpm-lock.yaml',
+    'apps/desktop/tests/installer-nsis-consistency.spec.ts',
+    'scripts/verify-default-product-isolation.ts',
+    'snapshots/session/dsh-doc-load/session.v4.jsonl',
     'vendor/cordis/README.md',
     'packages/core/agent/README.i18n.yaml',
   ])('excludes %s', (file) => {

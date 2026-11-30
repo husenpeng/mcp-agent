@@ -109,6 +109,17 @@ const GENERIC_SKIPS: readonly GenericSkip[] = [
   { file: 'apps/cli/tests/optional-bundle-transitions.e2e.ts', upstream: ['cordis'] },
   { file: 'apps/web/tests/agent-preset-selection.e2e.ts', upstream: ['cordis'] },
   { file: 'apps/web/tests/developer-tools-settings.e2e.ts', upstream: ['cordis'] },
+  // The same preset id in the creator e2e, the CUA scope spec, the response-contract spec,
+  // the decision records, and the v0.2.2-rc.1 interrupt guide.
+  { file: 'apps/web/tests/creator-persona.e2e.ts', upstream: ['cordis'] },
+  { file: 'packages/experimental/cua/tests/agent-scopes.spec.ts', upstream: ['cordis'] },
+  { file: 'packages/preset/agent-preset/tests/response-contract.spec.ts', upstream: ['cordis'] },
+  { file: 'docs/tomato/decisions.md', upstream: ['cordis'] },
+  { file: 'docs/tomato/adr/0015-response-contract-in-presets.md', upstream: ['cordis'] },
+  { file: 'docs/upgrade-guide/v0.2.2-rc.1/subagent-interrupt-default/guide.md', upstream: ['cordis'] },
+  { file: 'docs/upgrade-guide/v0.2.2-rc.1/subagent-interrupt-default/guide.zh.md', upstream: ['cordis'] },
+  // SPECIAL_LEAVES keys are leaf names the market maps to `@tomato/<name>`, not package tokens.
+  { file: 'plugins/tomato-market/src/host/compat.ts', upstream: ['cordis', 'schemastery', 'cosmokit'] },
   { file: 'docs/tool-catalog.md', upstream: ['cordis'] },
   { file: 'docs/tool-catalog.zh.md', upstream: ['cordis'] },
   { file: 'docs/upgrade-guide/v0.2.2-alpha.2/fs-observation-policy-default-off/guide.md', upstream: ['cordis'] },
@@ -193,7 +204,9 @@ const POSTCONDITIONS: readonly PostCondition[] = [
   { file: 'packages/typert/generator/src/analyzer.ts', text: '!== \'@tomato/cordis\'', count: 2 },
   { file: 'scripts/check-workspace-constraints.ts', text: '?.[\'@tomato/cordis\']', count: 2 },
   { file: 'packages/boot/app-boot/tsdown.config.ts', text: '[\'@tomato/cordis-plugin-include\']', count: 1 },
-  { file: 'tsconfig.base.json', text: '"@tomato/cordis-plugin-loader": ["./vendor/loader/src"]', count: 1 },
+  // The path mapping is written across lines; assert its key and target separately.
+  { file: 'tsconfig.base.json', text: '"@tomato/cordis-plugin-loader": [', count: 1 },
+  { file: 'tsconfig.base.json', text: '"./vendor/loader/src"', count: 1 },
   // The vendored README owns this required entry; reject its deletion or duplication.
   { file: 'vendor/README.md', text: '`@tomato` rescope**', count: 1 },
   { file: 'pnpm-workspace.yaml', text: 'cordis@4.0.0-rc.7', count: 0 },
