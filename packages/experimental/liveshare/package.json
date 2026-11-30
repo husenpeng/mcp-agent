@@ -36,25 +36,7 @@
     "./src/*": "./src/*",
     "./package.json": "./package.json"
   },
-  "files": [
-    "icon.svg",
-    "locale/*.json",
-    "lib/index.js",
-    "lib/client.js",
-    "cordis.patch.yml",
-    "lib/owner-gateway/cli.js",
-    "lib/retry-backoff-*.js",
-    "lib/types/**/*.d.ts",
-    "lib/types/**/*.d.ts.map",
-    "lib/**/*.js.map",
-    "lib/typert.host.js",
-    "lib/typert.host.d.ts",
-    "lib/typert.remote-client.js",
-    "lib/typert.remote-client.d.ts",
-    "lib/typert.remote-client.d.ts.map",
-    "src",
-    "lib/typert.host.d.ts.map"
-  ],
+  "files": ["icon.svg", "locale/*.json", "lib/index.js", "lib/client.js", "cordis.patch.yml", "lib/owner-gateway/cli.js", "lib/retry-backoff-*.js", "lib/types/**/*.d.ts", "lib/types/**/*.d.ts.map", "lib/**/*.js.map", "lib/typert.host.js", "lib/typert.host.d.ts", "lib/typert.remote-client.js", "lib/typert.remote-client.d.ts", "lib/typert.remote-client.d.ts.map", "src"],
   "scripts": {
     "bundle": "tsdown",
     "watch": "tsdown --watch"

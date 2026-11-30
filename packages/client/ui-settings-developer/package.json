@@ -62,15 +62,7 @@
     "@tomato/settings": "workspace:*",
     "react": "^18.2.0"
   },
-  "files": [
-    "locale/*.json",
-    "lib/index.js",
-    "lib/client.js",
-    "lib/types/**/*.d.ts",
-    "lib/**/*.js.map",
-    "lib/types/**/*.d.ts.map",
-    "src"
-  ],
+  "files": ["locale/*.json", "lib/index.js", "lib/client.js", "lib/types/**/*.d.ts", "lib/types/**/*.d.ts.map", "lib/**/*.js.map", "src"],
   "dependencies": {
     "@tomato/schemastery": "workspace:~"
   }

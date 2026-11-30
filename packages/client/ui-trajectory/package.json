@@ -83,21 +83,7 @@
     "@tomato/api-gateway": "workspace:*",
     "@tomato/tools": "workspace:*"
   },
-  "files": [
-    "locale/*.json",
-    "lib/index.js",
-    "lib/client.js",
-    "lib/types/**/*.d.ts",
-    "lib/types/**/*.d.ts.map",
-    "lib/**/*.js.map",
-    "lib/typert.host.js",
-    "lib/typert.host.d.ts",
-    "lib/typert.remote-client.js",
-    "lib/typert.remote-client.d.ts",
-    "lib/typert.remote-client.d.ts.map",
-    "src",
-    "lib/typert.host.d.ts.map"
-  ],
+  "files": ["locale/*.json", "lib/index.js", "lib/client.js", "lib/types/**/*.d.ts", "lib/types/**/*.d.ts.map", "lib/**/*.js.map", "lib/typert.host.js", "lib/typert.host.d.ts", "lib/typert.remote-client.js", "lib/typert.remote-client.d.ts", "lib/typert.remote-client.d.ts.map", "src"],
   "dependencies": {
     "@tomato/typert-protocol": "workspace:*",
     "zod": "4.6.6",

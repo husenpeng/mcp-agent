@@ -24,17 +24,7 @@
     "./src/*": "./src/*",
     "./package.json": "./package.json"
   },
-  "files": [
-    "icon.svg",
-    "locale/*.json",
-    "docs",
-    "lib/index.js",
-    "cordis.patch.yml",
-    "lib/types/**/*.d.ts",
-    "lib/**/*.js.map",
-    "lib/types/**/*.d.ts.map",
-    "src"
-  ],
+  "files": ["icon.svg", "locale/*.json", "docs", "lib/index.js", "cordis.patch.yml", "lib/types/**/*.d.ts", "lib/types/**/*.d.ts.map", "lib/**/*.js.map", "src"],
   "license": "MIT",
   "tomato": {
     "bundle": {

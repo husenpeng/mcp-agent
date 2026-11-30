@@ -33,20 +33,7 @@
       "default": "./lib/typert.remote-client.js"
     }
   },
-  "files": [
-    "lib/index.js",
-    "lib/types/**/*.js",
-    "lib/types/**/*.d.ts",
-    "lib/typert.host.js",
-    "lib/typert.host.d.ts",
-    "lib/typert.remote-client.js",
-    "lib/typert.remote-client.d.ts",
-    "lib/**/*.js.map",
-    "lib/types/**/*.d.ts.map",
-    "lib/typert.host.d.ts.map",
-    "lib/typert.remote-client.d.ts.map",
-    "src"
-  ],
+  "files": ["lib/index.js", "lib/types/**/*.js", "lib/types/**/*.d.ts", "lib/types/**/*.d.ts.map", "lib/**/*.js.map", "lib/typert.host.js", "lib/typert.host.d.ts", "lib/typert.remote-client.js", "lib/typert.remote-client.d.ts", "lib/typert.remote-client.d.ts.map", "src"],
   "license": "MIT",
   "peerDependencies": {
     "@tomato/cordis": "workspace:~",
