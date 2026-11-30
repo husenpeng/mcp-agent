@@ -15,29 +15,29 @@
   en: 35cab00f7a12f1b5
   zh: 3a5ab7f1b714c9fa
 /agent-note-figma-plugin-bridge-write-protocol/proposal/envelope:
-  en: fa2432e9fec04fc6
-  zh: 578d896cfb2fb022
-/agent-note-figma-plugin-bridge-write-protocol/proposal/write-operations:
-  en: b5cda8b1c9555bd0
-  zh: 4fad31e7de8cc32c
+  en: ef6e79b4bb70dcb9
+  zh: dfc30fea4a23bb5b
+/agent-note-figma-plugin-bridge-write-protocol/proposal/operations:
+  en: ac83baa74578fa35
+  zh: 9c42c5ff59ab62c9
 /agent-note-figma-plugin-bridge-write-protocol/proposal/instruction-bodies:
-  en: 323401f445a1628c
-  zh: e961aebd78adaf5b
+  en: f9ad6f27204f9cc2
+  zh: 69ba3dd83a3d6651
 /agent-note-figma-plugin-bridge-write-protocol/proposal/semantics:
-  en: 8acdce9cfb89736a
-  zh: 80b78bae73fdb71f
+  en: 3e11254d8b45372e
+  zh: cc7eada4bf5e890d
 /agent-note-figma-plugin-bridge-write-protocol/proposal/security:
-  en: 967585014d67bdaf
-  zh: 7b4ec57132dbb5de
+  en: 8674500084b2fa91
+  zh: d3e7166af04a5b8b
 /agent-note-figma-plugin-bridge-write-protocol/proposal/prior-art:
   en: 33be867c37f7e794
   zh: 0f8ecc41d18d8a42
 /agent-note-figma-plugin-bridge-write-protocol/alternatives-considered:
-  en: 2d1cc56ffcd8931c
-  zh: 2daa9a180fb26e67
+  en: f75819127dd8d4e0
+  zh: 52b81a69d2a94daa
 /agent-note-figma-plugin-bridge-write-protocol/acceptance-criteria:
-  en: b11d4867274fbe31
-  zh: d688ad5a97bc88dd
+  en: 12be8c06938e0e7e
+  zh: b740312128d126ad
 /agent-note-figma-plugin-bridge-write-protocol/risks:
-  en: a557eae82176c50f
-  zh: e3b5952b43baf51e
+  en: a28129ba51beb8b7
+  zh: 2d0c1701977c87ac

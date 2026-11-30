@@ -3,26 +3,26 @@
 # After editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write plugins/figma-bridge/README.md
 /figma-bridge-figma-bridge:
-  en: c37ea7e146c58fe9
-  zh: 4aa862aa1f43474f
+  en: f8057bd102f21758
+  zh: 603c1fe6913c4630
 /figma-bridge-figma-bridge/topology:
-  en: 39f5b5574d0e8b2e
-  zh: 13a27a4cc4adf1de
+  en: da3f5d62b4e5a0ab
+  zh: 32130afd6ecad18c
 /figma-bridge-figma-bridge/run-the-relay:
-  en: 937b19434e250c0f
-  zh: b38e7628702aa3da
+  en: 49f4abd9e7d06bf0
+  zh: d819cc6d24c8a8d8
 /figma-bridge-figma-bridge/install-the-figma-side:
-  en: ac9e14bd688962f7
-  zh: a38f0e5faa546a0a
+  en: b463f9702b131fb5
+  zh: bd6887e7e8f4d890
 /figma-bridge-figma-bridge/register-with-the-agent:
-  en: 5048d135194e3cb2
-  zh: 461aaf395779b939
+  en: 18e443d61d54a3ec
+  zh: 7322b94be62d011a
 /figma-bridge-figma-bridge/tools:
-  en: 31eb6344fe4fbea5
-  zh: e6d2569e25822e7b
+  en: 32f35f8808769c28
+  zh: 704c1387988351b5
 /figma-bridge-figma-bridge/limits:
-  en: 764d10235b416e76
-  zh: a6c3f233ebed40a8
+  en: e6888e1d7ea48f7d
+  zh: ae92432a69d160ff
 /figma-bridge-figma-bridge/verify-without-figma:
-  en: f4a48938a0823fb4
-  zh: 6ab075a9c2a55d24
+  en: 4a2bad32f15d1b31
+  zh: ad1028fceb63a266

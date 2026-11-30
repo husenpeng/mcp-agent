@@ -19,6 +19,7 @@ export const ERROR_CODES = Object.freeze([
   'VARIABLE_CONFLICT',
   'PLAN_LIMIT',
   'TIMEOUT',
+  'CANCELLED',
   'PLUGIN_DISCONNECTED',
   'INTERNAL',
 ])

@@ -39,7 +39,7 @@
 <script>
   const PORT = 3846
   const STORAGE_KEY = 'tomato-figma-bridge-token'
-  const VERSION = '0.1.0'
+  const VERSION = '0.2.0'
 
   const $ = (id) => document.getElementById(id)
   let socket = null
@@ -73,6 +73,8 @@
     if (retryTimer) { clearTimeout(retryTimer); retryTimer = null }
     rememberToken(token)
     parent.postMessage({ pluginMessage: { type: 'token-set', value: token } }, '*')
+    // Ops the previous connection sent can no longer be answered; the main thread rolls them back.
+    parent.postMessage({ pluginMessage: { type: 'reset' } }, '*')
     if (socket) { socket.onclose = null; socket.close() }
 
     socket = new WebSocket(`ws://localhost:${PORT}`)
@@ -83,6 +85,10 @@
     socket.onmessage = (event) => {
       let message
       try { message = JSON.parse(event.data) } catch { return }
+      if (message.op === 'cancel') {
+        parent.postMessage({ pluginMessage: { type: 'cancel', id: message.args && message.args.id } }, '*')
+        return
+      }
       if (message.op) {
         parent.postMessage({ pluginMessage: { type: 'op', envelope: message } }, '*')
         return

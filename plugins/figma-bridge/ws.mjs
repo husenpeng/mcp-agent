@@ -8,7 +8,8 @@ import { createServer } from 'node:http'
 import { createHash } from 'node:crypto'
 
 const GUID = '258EAFA5-E914-47DA-95CA-C5AB0DC85B11'
-const MAX_PAYLOAD = 2 * 1024 * 1024
+// One reply carries at most a 2x PNG export of a desktop frame as base64.
+const MAX_PAYLOAD = 16 * 1024 * 1024
 
 /**
  * Start a WebSocket listener.
@@ -82,7 +83,7 @@ export async function createWebSocketServer({ port, hosts = ['127.0.0.1', '::1']
 /**
  * Wrap one upgraded socket.
  * @param {import('node:net').Socket} socket - the upgraded TCP socket.
- * @returns {object} connection with `send`, `close`, `onmessage`, and `onclose`.
+ * @returns {object & {lastSeen: number, ping: () => void, terminate: () => void}} connection with `send`, `close`, `ping`, `terminate`, `onmessage`, `onclose`, and `lastSeen`.
  */
 function createConnection(socket) {
   let buffer = Buffer.alloc(0)
@@ -93,10 +94,22 @@ function createConnection(socket) {
   const conn = {
     onmessage: () => {},
     onclose: () => {},
+    /** Epoch milliseconds of the last frame received from the client; a heartbeat with no frame past its deadline is a dead socket. */
+    lastSeen: Date.now(),
     send(data) {
       if (closed) return
       const text = typeof data === 'string' ? data : JSON.stringify(data)
       socket.write(encodeFrame(0x1, Buffer.from(text, 'utf8')))
+    },
+    /** Send a protocol-level ping; browsers answer with a pong without involving page script. */
+    ping() {
+      if (closed) return
+      socket.write(encodeFrame(0x9, Buffer.from('ping', 'utf8')))
+    },
+    /** Drop the socket without a close handshake, for a peer that stopped answering. */
+    terminate() {
+      closed = true
+      socket.destroy()
     },
     close(code = 1000, reason = '') {
       if (closed) return
@@ -113,11 +126,13 @@ function createConnection(socket) {
   }
 
   socket.on('data', (chunk) => {
+    conn.lastSeen = Date.now()
     buffer = Buffer.concat([buffer, chunk])
     try {
       for (;;) {
         const frame = parseFrame(buffer)
         if (!frame) return
+        conn.lastSeen = Date.now()
         buffer = buffer.subarray(frame.consumed)
         if (frame.opcode === 0x8) {
           conn.close()

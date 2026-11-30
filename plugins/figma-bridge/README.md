@@ -2,7 +2,7 @@
 
 English | [中文](README.zh.md)
 
-Local write channel for Figma. The Dev Mode MCP server on `127.0.0.1:3845` reads design context, variables, and screenshots but exposes no write tools; this bridge drives the `figma.*` plugin API in the open file instead. The wire protocol, semantics, and rejected alternatives live in [the Agent Note](../../.agents/notes/proposed/architecture/2026-11-25-figma-plugin-bridge-write-protocol.md).
+Local read-and-write channel for Figma. The Dev Mode MCP server on `127.0.0.1:3845` reads design context, variables, and screenshots but exposes no write tools; this bridge reads the file's design system, renders nodes to PNG, and drives the `figma.*` plugin API in the open file. The wire protocol, semantics, and rejected alternatives live in [the Agent Note](../../.agents/notes/proposed/architecture/2026-11-25-figma-plugin-bridge-write-protocol.md).
 
 ## Topology
 
@@ -10,7 +10,7 @@ Local write channel for Figma. The Dev Mode MCP server on `127.0.0.1:3845` reads
 agent — MCP stdio → relay (ws://localhost:3846) → plugin UI iframe → plugin main → figma.*
 ```
 
-The relay owns the envelope, the run token, idempotency, and one serialized queue. The plugin owns every `figma.*` call; it never talks to the agent directly.
+The relay owns the envelope, the run token, idempotency, and one serialized queue. The plugin owns every `figma.*` call and runs one op at a time; it never talks to the agent directly. An op that outlives its deadline is cancelled: the plugin removes the nodes that op had created, the caller gets `TIMEOUT`, and the queue waits for the plugin's answer before the next op. A success that arrives after the deadline is kept under the op's `idempotencyKey`, so a retry reads it instead of writing the tree twice.
 
 ## Run the relay
 
@@ -18,7 +18,7 @@ The relay owns the envelope, the run token, idempotency, and one serialized queu
 node plugins/figma-bridge/relay.mjs
 ```
 
-The relay prints the run token (also stored at `~/.tomato/storages/figma-bridge/token`) and listens on both loopback addresses as `ws://localhost:3846`. `FIGMA_BRIDGE_PORT` and `FIGMA_BRIDGE_TOKEN_FILE` override the port and token location.
+The relay prints the run token (also stored at `~/.tomato/storages/figma-bridge/token`) and listens on both loopback addresses as `ws://localhost:3846`. `FIGMA_BRIDGE_PORT` and `FIGMA_BRIDGE_TOKEN_FILE` override the port and token location. `FIGMA_BRIDGE_OP_TIMEOUT_MS` (default 60000) sets the op deadline, `FIGMA_BRIDGE_CANCEL_GRACE_MS` (default 5000) how long the relay waits for the plugin's cancel acknowledgement before it resets the connection, and `FIGMA_BRIDGE_HEARTBEAT_MS` (default 10000) the ping interval; a plugin socket silent for three intervals is released, so a plugin that went away without a close frame is reported before the next op is sent.
 
 ## Install the Figma side
 
@@ -27,7 +27,7 @@ The relay prints the run token (also stored at `~/.tomato/storages/figma-bridge/
 3. Run the plugin in the file you want to edit.
 4. Paste the run token and press Connect. The manifest carries a development plugin id so `figma.clientStorage` can remember the token; later runs connect without asking again. Without that id Figma refuses client storage and the token must be pasted each run.
 
-The plugin UI holds one WebSocket to the relay. One plugin connection is bound at a time; a second hello is refused until the first closes.
+The plugin UI holds one WebSocket to the relay. One plugin connection is bound at a time; a second live plugin is refused with status 4409, and a slot whose socket stopped answering heartbeats is released for the next plugin that connects. Each new connection tells the plugin main thread to cancel every op the previous connection sent. After editing `figma-plugin/main.js` or `ui.html`, run the plugin again in Figma; the desktop app loads the files from disk on every run.
 
 ## Register with the agent
 
@@ -47,20 +47,25 @@ A Tomato profile configures the same server through its `cordis.patch.yml`; use 
         args: ['/absolute/path/to/plugins/figma-bridge/relay.mjs']
 ```
 
-Restart the app after editing the patch. The plugin UI retries the relay every three seconds, so it reconnects once the manager spawns the server.
+Keep the MCP row's `toolCallTimeoutMs` above `FIGMA_BRIDGE_OP_TIMEOUT_MS` plus `FIGMA_BRIDGE_CANCEL_GRACE_MS`, so the relay's `TIMEOUT` reaches the model before the client gives up. Restart the app after editing the patch. The plugin UI retries the relay every three seconds, so it reconnects once the manager spawns the server.
 
 ## Tools
 
 | Tool | Op | Result |
 |---|---|---|
 | `figma_file_bind` | `file.bind` | `fileKey`, `currentPageId`, `pages`, `capabilities` |
+| `figma_design_system` | `include`, `query` → `design.system` | variable collections with variables and per-mode values, text, paint, and effect styles, components and component sets; each list is capped at 400 entries with a `truncated` flag |
 | `figma_page_create` | `page.create` | `pageId` |
-| `figma_node_create` | `node.create` | `rootId`, `created[{path,nodeId}]` |
-| `figma_node_update` | `node.update` | `nodeId` |
-| `figma_node_delete` | `node.delete` | `deleted`, `missing` |
+| `figma_node_create` | `parentId`, `spec`, `dryRun` → `node.create` | `rootId`, `rootIds`, `created[{path,nodeId}]`, `warnings` |
+| `figma_node_update` | `nodeId` or `nodeIds`, `props` → `node.update` | `updated`, `warnings` |
+| `figma_node_delete` | `nodeIds` → `node.delete` | `deleted`, `missing` |
+| `figma_nodes_read` | `nodeIds`, `depth` → `node.read` | `roots[]` with id, name, type, box, text, fill, layout, and children |
+| `figma_export` | `nodeIds`, `scale` → `node.export` | PNG image blocks beside an `exports[]` summary |
 | `figma_variable_upsert` | `variable.upsert` | `tmpIdToId`, `created`, `updated` |
 
-`figma_node_create` takes one declarative tree. Spec keys: `type`, `name`, `box`, `layout`, `fill`, `stroke`, `strokeWidth`, `radius`, `text`, `style`, `font`, `children`. Sizes accept numbers or `FILL`/`HUG`; fills accept `#RRGGBB`, `#RRGGBBAA`, or `var:<collection>/<name>`. `dryRun: true` resolves fonts, styles, and variables without creating nodes.
+`figma_node_create` takes one declarative tree or an array of sibling trees. Spec keys: `type` (`FRAME`, `TEXT`, `RECTANGLE`, `ELLIPSE`, `LINE`, `COMPONENT`, `INSTANCE`), `name`, `box {x,y,w,h}` with numbers or `FILL`/`HUG`, `layout {mode, gap, padding, align, wrap}`, `fill` and `stroke` (`#RRGGBB`, `#RRGGBBAA`, `var:<name>`, `style:<paint style name>`, `none`, or `{gradient, angle}`), `strokeWidth`, `radius`, `opacity`, `clipsContent`, `effects`, `effectStyle`, `children`. Text nodes also take `text`, `size`, `font {family, style}`, `style` (a text style name), `textAlign`, `lineHeight`, `letterSpacing`, and `textCase`; an `INSTANCE` takes `componentId` or `component`. Layout applies before box, so a numeric size pins an auto-layout node and `FILL` stretches it inside an auto-layout parent. `dryRun: true` resolves fonts, styles, variables, and component references and returns the planned paths without creating nodes.
+
+A design run reads `figma_design_system` first, so fills name real variables, styles reuse the file's paint and effect styles, and `INSTANCE` nodes place the file's components and icons instead of redrawn glyphs. After writing a screen, `figma_export` returns the rendered PNG for review and `figma_nodes_read` confirms sizes, children, and text.
 
 ## Limits
 
@@ -68,8 +73,10 @@ Restart the app after editing the patch. The plugin UI retries the relay every t
 - **No new file.** A plugin cannot create a Figma file, and the REST API has no create-file endpoint. Locally, `page.create` in the open file is the ceiling; a genuinely new document needs a human duplicate of a template or the cloud MCP.
 - **Rollback cannot remove a page.** A failure after `page.create` leaves the empty page behind and reports it in `warnings`.
 - **One file at a time.** The bound plugin sees only the document it was launched in; switching files needs a fresh `file.bind` from the plugin in that file.
-- **Fonts must exist.** Text creation fails with `FONT_UNAVAILABLE` when a style or font is not licensed to the account.
-- **Plan gating.** Variables are absent on plans without them; `variable.upsert` then fails with `CAPABILITY_MISSING`.
+- **Local components only.** `INSTANCE` and `figma_design_system` resolve components in the open file; a published library component needs its node key from that library.
+- **Fonts must exist.** Text creation fails with `FONT_UNAVAILABLE` when a style or font is not licensed to the account; the plugin retries one failed load before reporting it.
+- **Plan gating.** Variables are absent on plans without them; `variable.upsert` and the variables section of `figma_design_system` then report `CAPABILITY_MISSING`.
+- **A reset cancels in-flight ops.** When the plugin does not acknowledge a cancel, the relay drops the connection; the plugin removes the cancelled op's nodes when its UI reconnects. If Figma never reopens the plugin UI, a build that was already running can finish on the canvas.
 
 ## Verify without Figma
 
@@ -77,4 +84,4 @@ Restart the app after editing the patch. The plugin UI retries the relay every t
 node plugins/figma-bridge/tests/smoke.mjs
 ```
 
-The smoke spawns the relay on an ephemeral port, connects a fake plugin, and drives the MCP tools over stdio: bad-token rejection, tool listing, `file.bind`, `page.create`, `node.create` replay, and `variable.upsert` temp-id mapping.
+The smoke spawns the relay on an ephemeral port, connects a fake plugin, and drives the MCP tools over stdio: bad-token and second-plugin refusal, tool listing, `file.bind`, `page.create`, `node.create` replay, sibling arrays, multi-node `node.update`, the design-system, read, and export pass-throughs, a timeout whose cancel is acknowledged, a late success replayed by its idempotency key, a cancel that is not acknowledged, and a plugin socket released by the heartbeat. `tests/live-check.mjs` runs the same tools against the open Figma file; `FIGMA_LIVE_WRITE=1` writes, reads back, exports, and removes one probe frame.
