@@ -4,7 +4,7 @@ import { existsSync } from 'node:fs'
 import { mkdir, mkdtemp, readFile, rename, rm, writeFile } from 'node:fs/promises'
 import { homedir } from 'node:os'
 import { registerHooks } from 'node:module'
-import { dirname, isAbsolute, join } from 'node:path'
+import { delimiter, dirname, isAbsolute, join } from 'node:path'
 import { isSea } from 'node:sea'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 
@@ -67,10 +67,7 @@ if (office !== undefined) {
       return nextResolve(specifier, kit ? { ...context, parentURL } : context)
     },
   })
-  process.env.TOMATO_BUNDLED_OFFICE_NODE = join(office, 'node', 'bin', process.platform === 'win32' ? 'node.exe' : 'node')
-  process.env.TOMATO_BUNDLED_OFFICE_CLI = join(office, 'node_modules', '@tomato', 'libreoffice-kit', 'lib', 'cli.js')
-} else if (isSea()) {
-  process.env.TOMATO_BUNDLED_OFFICE_CLI = ''
+  // The sidecar only redirects Kit resolution; no Office executable path reaches the CLI process.
 }
 if (downloads !== undefined) process.env.TOMATO_BUNDLED_OFFICE_SKILLS = join(resourceDirectory, 'office-skills')
 
@@ -93,11 +90,22 @@ if (resource !== undefined) {
   Reflect.deleteProperty(process.env, 'TOMATO_PTC_RUNTIME_NODE')
   await import('@tomato/ptc-runtime-node/process')
 } else if (selection === undefined) {
-  if (cache !== undefined && existsSync(join(cache, 'primary', 'complete'))) {
-    process.env.TOMATO_BUNDLED_PRIMARY_RUNTIME = join(cache, 'primary', 'primary-runtime')
+  // The primary runtime is the payload TOMATO_PRIMARY_RUNTIME names, else a completed download in the cache.
+  // Its Node and pnpm serve the CLI's package operations; an empty value disables it, and the host PATH is left alone.
+  const primary = process.env.TOMATO_PRIMARY_RUNTIME
+    ?? (cache !== undefined && existsSync(join(cache, 'primary', 'complete')) ? join(cache, 'primary', 'primary-runtime') : undefined)
+  const enabled = primary !== undefined && primary !== ''
+  if (enabled) process.env.TOMATO_PRIMARY_RUNTIME = primary
+  const { resolvePrimaryRuntime } = enabled ? await import('@tomato/tool-workspace-dependencies') : {}
+  const runtime = enabled ? await resolvePrimaryRuntime(primary) : undefined
+  const packageManager = runtime?.node === undefined || runtime.pnpm === undefined ? undefined : {
+    command: runtime.node,
+    args: [runtime.pnpm],
+    env: { PATH: `${dirname(runtime.node)}${delimiter}${process.env.PATH ?? ''}` },
   }
   const { runCli } = await import('@tomato/cli/lib/bin.js')
-  await runCli()
+  if (packageManager === undefined) await runCli()
+  else await runCli({ packageManager })
 } else {
   Reflect.deleteProperty(process.env, selectorName)
   const { runSelectedSubprocessRunner } = await import('@tomato/subprocess-local/runner')
