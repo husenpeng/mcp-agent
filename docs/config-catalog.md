@@ -936,6 +936,27 @@ export interface Config extends CuaConfig {
 ```
 <!-- END GENERATED config-catalog:@tomato/cua-windows -->
 
+<!-- BEGIN GENERATED config-catalog:@tomato/evolve-detector -->
+<a id="tomatoevolve-detector"></a>
+
+## `@tomato/evolve-detector`
+
+- `inject`: `tools` · `agents` · `storageDomain` · `commands`
+- `source`: [`packages/experimental/evolve-detector/src/index.ts:62`](../packages/experimental/evolve-detector/src/index.ts)
+
+```ts config-catalog
+/** Deployment-owned detector bounds. */
+export interface Config {
+  /** Failures one signature needs inside one Session before it counts as unresolved. Defaults to 2. */
+  unresolvedThreshold?: number
+  /** Most unresolved signatures one Session keeps; the rest are dropped oldest-first. Defaults to 20. */
+  maxUnresolvedPerSession?: number
+  /** Most tool calls one turn buffers; a longer turn stops recording further calls. Defaults to 2000. */
+  maxCallsPerTurn?: number
+}
+```
+<!-- END GENERATED config-catalog:@tomato/evolve-detector -->
+
 <!-- BEGIN GENERATED config-catalog:@tomato/experimental-api-speech-to-text -->
 <a id="tomatoexperimental-api-speech-to-text"></a>
 
@@ -1793,7 +1814,7 @@ export interface Config {
 
 - `inject`: `memory` · `tools` · `agents` · `commands` · `sessionProjections` · `llm`
 - `refs`: `Volatile` (`@tomato/cordis`)
-- `source`: [`packages/experimental/tool-memory/src/index.ts:172`](../packages/experimental/tool-memory/src/index.ts)
+- `source`: [`packages/experimental/tool-memory/src/index.ts:206`](../packages/experimental/tool-memory/src/index.ts)
 
 ```ts config-catalog
 /** Snapshot, write-justification, and query-expansion policy; each field is live-editable. */
@@ -1866,10 +1887,18 @@ export interface Config {
   lessonGlobMinPaths?: number | Volatile<number | undefined>
   /** Most lessons one Session records. */
   lessonMaxPerSession?: number | Volatile<number | undefined>
+  /** Distinct Sessions a failure signature needs before it becomes a pitfall. */
+  pitfallMinSessions?: number | Volatile<number | undefined>
+  /** Most active pitfalls one workspace keeps; `0` keeps none. */
+  pitfallMaxActive?: number | Volatile<number | undefined>
+  /** Whether a failure matching a stored pitfall is answered with its recovery. */
+  pitfallHints?: boolean | Volatile<boolean | undefined>
   /** Whether finished tool calls become deterministic observation cards without a model request. */
   observationCards?: boolean | Volatile<boolean | undefined>
   /** Tool names observation cards cover; memory tools are always skipped. */
   observationTools?: string[] | Volatile<string[] | undefined>
+  /** Whether a successful command whose only outcome is exit code zero still stores a card. */
+  observationKeepRoutineCommands?: boolean | Volatile<boolean | undefined>
   /** Most relevant episodes one memory index adds to the turn snapshot; 0 disables the index. */
   maxIndexCards?: number | Volatile<number | undefined>
   /** Maximum UTF-8 bytes of the memory index block. */
@@ -3672,7 +3701,8 @@ export interface Config {
 ## `@tomato/robot-agent`
 
 - `inject`: `systemPrompt` · `tools`
-- `source`: [`packages/experimental/robot-agent/src/index.ts:23`](../packages/experimental/robot-agent/src/index.ts)
+- `refs`: [`NetworkPolicy`](../packages/experimental/robot/src/index.ts)
+- `source`: [`packages/experimental/robot-agent/src/index.ts:34`](../packages/experimental/robot-agent/src/index.ts)
 
 ```ts config-catalog
 /** One robot's resolved composition. */
@@ -3681,12 +3711,12 @@ export interface Config {
   readonly robotId: string
   /** `robot:mission` section text rendered from the bound specification revision. */
   readonly promptText: string
-  /** Global tool names the Agent keeps; omitted or empty leaves every other tool visible. */
+  /** Tool names the Agent keeps besides the baseline capabilities; omitted or empty leaves the surrounding catalog unfiltered. */
   readonly allow?: readonly string[]
-  /** Global tool names the Agent must not use. */
+  /** Tool names the Agent must not use; a baseline capability name has no effect. */
   readonly deny: readonly string[]
-  /** Skill names the Agent may load; empty leaves the deployment catalog unfiltered. */
-  readonly skills: readonly string[]
+  /** Outbound network policy; `none` leaves the web tools out of the preset. */
+  readonly network: NetworkPolicy
 }
 ```
 <!-- END GENERATED config-catalog:@tomato/robot-agent -->

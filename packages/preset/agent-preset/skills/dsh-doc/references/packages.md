@@ -215,6 +215,7 @@ Every package below exports a Cordis plugin that a bundle patch can name in a Lo
 | `@tomato/creation-recommendations` | no | Create persistent removable interface plugins from explicit conversation needs |
 | `@tomato/cua` | no | Shared Computer Use application objects, authorization, and logged tool execution |
 | `@tomato/cua-windows` | yes | Windows C# computer use through shared application and window objects |
+| `@tomato/evolve-detector` | yes | Deterministic self-evolution signals: unresolved repeated tool failures, skill-load tracking, and per-turn skill outcome stats |
 | `@tomato/experimental-api-speech-to-text` | yes | Authenticated experimental speech transcription for browser clients |
 | `@tomato/experimental-auto-review` | no | Per-tool LLM authorization review for the Tomato Harness Auto permission preset |
 | `@tomato/experimental-browser-use-chrome-devtools-mcp` | yes | Experimental per-Session Chromium browser tools through chrome-devtools-mcp |
@@ -266,7 +267,7 @@ Every package below exports a Cordis plugin that a bundle patch can name in a Lo
 | `@tomato/hooks-codex` | yes | Bridge plugin: run a Codex hooks.json hook config on the Tomato Harness interception seams |
 | `@tomato/memory-dream` | yes | Offline memory consolidation (dreaming): collect a session window, backfill missing summaries, integrate across sessions, and curate the injection layer over ctx.memory |
 | `@tomato/plugin-recommendations` | no | Official plugin suggestions with explicit user activation and persistent conversation decisions |
-| `@tomato/robot-agent` | yes | Agent-preset child plugin that composes a robot's mission prompt and tool and skill restrictions |
+| `@tomato/robot-agent` | yes | Agent-preset child plugin that composes one robot's mission, capability baseline, tool filter, and network policy |
 | `@tomato/session-title-all-prompts-llm` | yes | All-user-messages LLM provider plugin for Tomato Harness session titles |
 | `@tomato/skill-badge` | no | Bundled tomato badge skill provider for Tomato Harness |
 | `@tomato/superagent-runtime` | yes | Runs a superagent team in one Host: takes bot or app requests, opens tickets, runs work, reviews it, and lets a person cancel or continue |
