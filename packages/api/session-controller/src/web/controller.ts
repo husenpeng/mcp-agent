@@ -25,7 +25,8 @@ export class WebController {
 
   /**
    * Open a history snapshot and follow uncovered history and assistant notifications.
-   * @param request - Session identity, page budget, assistant output and optional activation (default false).
+   * The request's view applies to the opening page and to every live event alike.
+   * @param request - Session identity, page budget, assistant output, optional activation (default false), and optional event view.
    * @param signal - cancellation for opening and streaming.
    * @returns an opening snapshot followed by uncovered queued increments.
    */
@@ -33,7 +34,7 @@ export class WebController {
     const sessionId = addressId(request.address)
     const spec = resolveHistoryRequest(request)
     using queue = new ListenerBuffer<SessionFollowFrame>(this.ctx, signal)
-    using listener = new EventListener(this.ctx, sessionId, signal, queue)
+    using listener = new EventListener(this.ctx, sessionId, signal, queue, request.view)
     const streams = this.historyController.streamsListener
     using assistantListener = request.assistantStream === true
       ? streams.bind(sessionId, signal, queue)

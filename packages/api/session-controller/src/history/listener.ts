@@ -5,8 +5,8 @@ import { Deque } from '@tomato/deque'
 import { SessionLogOffset } from '@tomato/session'
 import type { Session, SessionEvent, SessionId } from '@tomato/session'
 import { RemoteError } from '@tomato/typert-protocol'
-import { entryFor } from '../history.ts'
-import type { SessionProjectionChange, SessionEventEntry } from '../types.ts'
+import { viewEntry } from '../history.ts'
+import type { SessionHistoryView, SessionProjectionChange, SessionEventEntry } from '../types.ts'
 
 /** Raw history notifications buffered before an opening cut is known. */
 export type EventItem =
@@ -17,6 +17,7 @@ export type EventItem =
 export class EventListener implements Disposable {
   private readonly buffer: ListenerBuffer<SessionEventEntry> | undefined
   private readonly disposes: (() => void)[] = []
+  private readonly view: SessionHistoryView | undefined
   private firstReceivedSeq: number | undefined
   private nextExpectedSeq: number | undefined
 
@@ -25,10 +26,13 @@ export class EventListener implements Disposable {
    * @param sessionId - Session whose notifications are emitted.
    * @param signal - cancellation that wakes consumers.
    * @param queue - optional caller-owned buffer; only an internally created buffer is disposed here.
+   * @param view - reader's projection of each event; an omitted view delivers every event in full.
    */
   constructor(ctx: Context, sessionId: SessionId, signal: AbortSignal,
-    queue?: Pick<ListenerBuffer<SessionEventEntry>, 'createInput' | 'capture'>) {
+    queue?: Pick<ListenerBuffer<SessionEventEntry>, 'createInput' | 'capture'>,
+    view?: SessionHistoryView) {
     signal.throwIfAborted()
+    this.view = view
     const buffer = queue ?? new ListenerBuffer(ctx, signal)
     this.buffer = queue === undefined ? buffer as ListenerBuffer<SessionEventEntry> : undefined
     const input = buffer.createInput<EventItem>(item => this.transform(item))
@@ -71,10 +75,13 @@ export class EventListener implements Disposable {
     if (this.disposes.length === 0) return
     this.nextExpectedSeq ??= this.firstReceivedSeq
     const result = eventItem(item, this.nextExpectedSeq)
+    // The expected sequence advances over every committed event, so a view
+    // that drops one still proves the stream skipped nothing.
     this.nextExpectedSeq = result.next
     for (const event of result.events) {
       if (this.disposes.length === 0) return
-      yield entryFor(event)
+      const entry = viewEntry(event, this.view)
+      if (entry !== undefined) yield entry
     }
   }
 

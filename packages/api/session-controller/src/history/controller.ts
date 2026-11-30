@@ -223,7 +223,14 @@ export function history(observation: SessionObservation, request: Omit<SessionPa
     cursor,
     request.turnWindow,
   )
-  return { cursor, records: pageRecords(page.events), hasMore: page.hasMore }
+  return {
+    cursor,
+    records: pageRecords(page.events, request.view),
+    hasMore: page.hasMore,
+    // The echo lets a reader tell a Host that projected the page from an older
+    // one that ignored the request field.
+    ...(request.view === undefined ? {} : { view: request.view }),
+  }
 }
 
 /**

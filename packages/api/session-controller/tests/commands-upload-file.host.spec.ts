@@ -284,6 +284,19 @@ describe('Session file uploads', () => {
     expect(followup).not.toHaveBeenCalled()
   })
 
+  it('admits an uploaded image for a text-only model when the image-evidence bridge can read for it', async () => {
+    const { ctx, controller, uploads, followup, saveImages, resolveModelInfo } = await uploadHarness()
+    saveImages.mockResolvedValueOnce([STAGED_IMAGE])
+    const receipt = await uploads.uploadImageStream({ sessionId: SESSION, data: chunks([1]), mediaType: 'image/png' })
+    const textOnly = { provider: 'fixture', id: 'fixture-model', name: 'Fixture', inputModalities: ['text'] }
+    resolveModelInfo.mockResolvedValue(textOnly)
+    const canRead = vi.fn(() => true)
+    ctx.provide('imageEvidence', { canRead } as never)
+    await controller.prompt(promptRequest([{ type: 'file', receiptId: receipt.receiptId }]), USER_SOURCE)
+    expect(canRead).toHaveBeenCalledWith(textOnly)
+    expect((followup.mock.calls[0]?.[0] as UserMessage).content).toEqual([{ type: 'image', attachment: STAGED_IMAGE }])
+  })
+
   it('refuses image receipts whose uploads together exceed the message image-byte limit', async () => {
     const { controller, uploads, followup, saveImages } = await uploadHarness(undefined, {
       ...IMAGE_LIMITS, maxMessageImageBytes: 5,

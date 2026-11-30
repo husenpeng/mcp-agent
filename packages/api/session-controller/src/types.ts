@@ -541,10 +541,25 @@ export interface SessionPageRequest {
     /** Minimum Turn starts crossed, including the partial Turn at beforeSeq. */
     readonly minTurns: number
   }
+  /**
+   * Project every delivered event to what a conversation reader draws; an
+   * omitted view delivers each event in full. The view changes event content
+   * only: the page cut, sequence numbers, and `hasMore` are the same.
+   */
+  readonly view?: SessionHistoryView
 }
 
+/**
+ * Named projections of Session events for readers that do not replay the log.
+ * - `conversation`: the person's prompts, the text of Assistant messages, Turn
+ *   boundaries, tool names, and the Session's delivered files and settings.
+ *   Reasoning, tool arguments and results, injected context, request headers,
+ *   and retry machinery are dropped, as is an Assistant message without text.
+ */
+export type SessionHistoryView = 'conversation'
+
 /** One live event request for a durable Session address. */
-export interface SessionFollowRequest extends Pick<SessionPageRequest, 'maxMessages' | 'turnWindow'> {
+export interface SessionFollowRequest extends Pick<SessionPageRequest, 'maxMessages' | 'turnWindow' | 'view'> {
   readonly address: SessionAddress
   /** Request background activation; omission leaves the read passive. */
   readonly activate?: boolean
@@ -608,6 +623,12 @@ export type SessionAssistantStreamFrame =
 export interface SessionPage {
   readonly records: readonly SessionHistoryRecord[]
   readonly hasMore: boolean
+  /**
+   * The view applied to every record. A reader that asked for a view reads it
+   * to learn whether this Host projected the page; absent when the request
+   * named no view.
+   */
+  readonly view?: SessionHistoryView
 }
 
 /** Complete opening window followed by ordered durable events and opted-in assistant frames. */
@@ -618,6 +639,7 @@ export type SessionFollowFrame =
     readonly cursor: number
     readonly records: readonly SessionHistoryRecord[]
     readonly hasMore: boolean
+    readonly view?: SessionHistoryView
     readonly projections: SessionProjectionBaseline
     readonly assistantStream?: SessionAssistantStreamBaseline
   }

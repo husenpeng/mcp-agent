@@ -1,5 +1,6 @@
 /** Shared Session history pagination, address validation and wire conversion. */
 
+import type { TextBlock } from '@tomato/llm'
 import {
   isAppendSurfaceEvent,
   SessionLogOffset,
@@ -18,6 +19,7 @@ import type {
   SessionAddress,
   SessionEventEntry,
   SessionHistoryRecord,
+  SessionHistoryView,
   SessionPageRequest,
   SessionWireEvent,
 } from './types.ts'
@@ -182,8 +184,92 @@ export function entryFor(event: SessionEvent): SessionEventEntry {
 /**
  * Encode one bounded logical page without changing its pagination cut.
  * @param events - page events.
- * @returns the wire records.
+ * @param view - reader's projection of each event; an omitted view delivers every event in full.
+ * @returns the wire records, without the events the view drops.
  */
-export function pageRecords(events: readonly SessionEvent[]): SessionHistoryRecord[] {
-  return events.map(entryFor)
+export function pageRecords(
+  events: readonly SessionEvent[], view?: SessionHistoryView,
+): SessionHistoryRecord[] {
+  const records: SessionHistoryRecord[] = []
+  for (const event of events) {
+    const entry = viewEntry(event, view)
+    if (entry !== undefined) records.push(entry)
+  }
+  return records
+}
+
+/**
+ * Event types the conversation view delivers unchanged: the Turn structure,
+ * and the Session's own settings and deliveries a reader keeps in step.
+ */
+const CONVERSATION_FACT_TYPES: ReadonlySet<string> = new Set([
+  'turn/start', 'turn/end', 'permission/preset', 'model/selection', 'working-directory/change',
+  'deliverables/presented',
+])
+
+/**
+ * Convert a committed event to the wire entry one reader's view draws.
+ * @param event - committed Session event.
+ * @param view - the reader's projection; an omitted view delivers the event in full.
+ * @returns the wire entry, or undefined when the view has no use for the event.
+ */
+export function viewEntry(
+  event: SessionEvent, view: SessionHistoryView | undefined,
+): SessionEventEntry | undefined {
+  return view === undefined ? entryFor(event) : conversationEntry(event)
+}
+
+/**
+ * The conversation view of one event: the person's words, the visible text of
+ * an Assistant message, the name of a tool, or a conversation fact.
+ * @param event - committed Session event.
+ * @returns the wire entry, or undefined for context the model consumed and
+ *   machinery behind a step.
+ */
+function conversationEntry(event: SessionEvent): SessionEventEntry | undefined {
+  if (CONVERSATION_FACT_TYPES.has(event.type)) return entryFor(event)
+  switch (event.type) {
+    case 'user/message':
+      return event.data.source.kind === 'user' ? entryFor(event) : undefined
+    case 'assistant/message':
+      return assistantTextEntry(event)
+    case 'tool/call': {
+      // The call id only pairs a call with its result, which this view drops.
+      const { turn, step, name } = event.data
+      return { type: 'event', event: { ...entryFor(event).event, data: { turn, step, name } } }
+    }
+    default:
+      return undefined
+  }
+}
+
+/**
+ * The visible text of one Assistant message, without reasoning, tool calls, and
+ * the adapter state a replay needs.
+ * @param event - committed `assistant/message`.
+ * @returns the wire entry, or undefined when the message says nothing visible.
+ */
+function assistantTextEntry(event: SessionEvent<'assistant/message'>): SessionEventEntry | undefined {
+  const { turn, step, message, usage, interrupted } = event.data
+  const content = message.content.filter((block): block is TextBlock => block.type === 'text')
+  if (content.length === 0) return undefined
+  const { provider, model } = message.source
+  return {
+    type: 'event',
+    event: {
+      ...entryFor(event).event,
+      data: {
+        turn,
+        step,
+        message: {
+          id: message.id,
+          role: message.role,
+          content: content.map(block => ({ type: block.type, text: block.text })),
+          source: { kind: message.source.kind, provider, model },
+        },
+        ...(usage === undefined ? {} : { usage: { ...usage } }),
+        ...(interrupted === undefined ? {} : { interrupted }),
+      },
+    },
+  }
 }
