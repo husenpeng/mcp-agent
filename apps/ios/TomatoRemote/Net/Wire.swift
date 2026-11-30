@@ -298,9 +298,10 @@ extension HubError {
         }
         switch failure.code {
         case NSURLErrorCannotFindHost:
-            // A Cloudflare quick tunnel takes a new random name every start, so
-            // the paired address stops resolving rather than refusing.
-            return .transport("找不到这个 Host 域名：桌面端重启后隧道域名会变，请在桌面端复制新的配对链接。")
+            // A Cloudflare quick tunnel takes a new random name whenever its
+            // process restarts, so the paired address stops resolving rather
+            // than refusing. A Desktop app restart alone keeps the name.
+            return .transport("找不到这个 Host 域名：桌面端的隧道换了地址（cloudflared 重启或换网络时会这样），请在桌面端复制新的配对链接。")
         case NSURLErrorCannotConnectToHost:
             return .transport("Host 上没有服务监听这个地址：桌面端可能没在运行，或换了一个端口。请在桌面端复制新的配对链接。")
         case NSURLErrorNotConnectedToInternet:
@@ -359,15 +360,6 @@ enum SessionState: Hashable, Sendable {
         }
         return agentAttached ? .live : .ended
     }
-}
-
-/// Page sizes the phone asks the Host for. One opening page fills a phone
-/// screen; older pages load only when the reader reaches the top.
-enum SessionPageLimit {
-    /// Newest messages fetched before the reader has read anything.
-    static let opening = 20
-    /// One step further back through history.
-    static let earlier = 24
 }
 
 /// One Session list row. `sessionId`, `updatedAt` and the flags always exist;
@@ -464,6 +456,24 @@ struct SessionSummary: Codable, Identifiable, Hashable, Sendable {
         }
         guard let value = projections?.values?["robotRun"] else { return false }
         return !value.isNull
+    }
+
+    /// Robot that owns this standard conversation, from its durable projection
+    /// or the hidden preset recorded by older builds.
+    var robotConversationId: String? {
+        if let conversation = projections?.values?["robotConversation"], !conversation.isNull {
+            return conversation["robotId"]?.stringValue
+        }
+        guard let preset = projections?.values?["agentPreset"]?.stringValue,
+              preset.starts(with: "robot:") else { return nil }
+        return String(preset.dropFirst("robot:".count))
+    }
+
+    /// Robot whose automated run produced this Session, when this is a run rather
+    /// than an ordinary robot conversation.
+    var robotRunId: String? {
+        guard let run = projections?.values?["robotRun"], !run.isNull else { return nil }
+        return run["robotId"]?.stringValue
     }
 
     /// Whether two rows draw the same list content, decided without walking the
@@ -607,17 +617,48 @@ struct SessionCreateRequest: Encodable { let cwd: String?; let agentPreset: Stri
 struct SessionRenameRequest: Encodable { let sessionId: String; let title: String }
 struct SessionCancelRequest: Encodable { let sessionId: String }
 struct SessionProjectionsRequest: Encodable { let sessionId: String }
+
+/// `session/page` request. The window's fields sit at the top level of the
+/// request, where the Host reads them.
 struct SessionPageRequest: Encodable {
     let address: SessionAddress
     let throughSeq: Double
     let beforeSeq: Double?
-    let maxMessages: Int?
+    let window: HistoryWindow
+
+    private enum CodingKeys: String, CodingKey {
+        case address, throughSeq, beforeSeq, maxMessages, turnWindow, view
+    }
+
+    func encode(to encoder: Encoder) throws {
+        var container = encoder.container(keyedBy: CodingKeys.self)
+        try container.encode(address, forKey: .address)
+        try container.encode(throughSeq, forKey: .throughSeq)
+        try container.encodeIfPresent(beforeSeq, forKey: .beforeSeq)
+        try container.encode(window.maxMessages, forKey: .maxMessages)
+        try container.encodeIfPresent(window.turns, forKey: .turnWindow)
+        try container.encodeIfPresent(window.view, forKey: .view)
+    }
 }
 
+/// `session/follow` request, carrying the same window fields.
 struct SessionFollowRequest: Encodable {
     let address: SessionAddress
     let assistantStream: Bool
-    let maxMessages: Int?
+    let window: HistoryWindow
+
+    private enum CodingKeys: String, CodingKey {
+        case address, assistantStream, maxMessages, turnWindow, view
+    }
+
+    func encode(to encoder: Encoder) throws {
+        var container = encoder.container(keyedBy: CodingKeys.self)
+        try container.encode(address, forKey: .address)
+        try container.encode(assistantStream, forKey: .assistantStream)
+        try container.encode(window.maxMessages, forKey: .maxMessages)
+        try container.encodeIfPresent(window.turns, forKey: .turnWindow)
+        try container.encodeIfPresent(window.view, forKey: .view)
+    }
 }
 
 /// One element of a prompt. An image travels inline as base64 because the Host

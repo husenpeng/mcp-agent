@@ -114,19 +114,20 @@ extension HubClient {
     ///   - parentSessionId: Session that spawned the child.
     ///   - childSessionId: child whose log is followed.
     ///   - mode: descriptor mode the child was created with, or `unknown` to skip the check.
-    ///   - maxMessages: opening page size.
+    ///   - window: how much the opening snapshot covers and which events the
+    ///     stream keeps.
     /// - Returns: the stream of frames.
     func followSubagent(
         parentSessionId: String,
         childSessionId: String,
         mode: String,
-        maxMessages: Int? = nil
+        window: HistoryWindow
     ) -> AsyncThrowingStream<JSONValue, Error> {
         RemoteStream.frames(
             base: base,
             cookie: cookie,
             endpoint: "session/follow",
-            payload: Self.subagentFollowPayload(parent: parentSessionId, child: childSessionId, mode: mode, maxMessages: maxMessages)
+            payload: Self.subagentFollowPayload(parent: parentSessionId, child: childSessionId, mode: mode, window: window)
         )
     }
 
@@ -136,26 +137,27 @@ extension HubClient {
     ///   - childSessionId: child whose log is read.
     ///   - mode: descriptor mode, or `unknown`.
     ///   - throughSeq: newest sequence the page ends at.
-    ///   - maxMessages: page size hint.
-    /// - Returns: the page's events and whether older records exist.
+    ///   - window: how much the page covers and which events it keeps.
+    /// - Returns: the page's events, whether older records exist, and the view
+    ///   the Host applied, which a Host predating the field omits.
     func pageSubagent(
         parentSessionId: String,
         childSessionId: String,
         mode: String,
         throughSeq: Double,
-        maxMessages: Int? = nil
-    ) async throws -> (events: [JSONValue], hasMore: Bool) {
+        window: HistoryWindow
+    ) async throws -> (events: [JSONValue], hasMore: Bool, view: String?) {
         var request: [String: JSONValue] = [
             "address": Self.subagentAddress(parent: parentSessionId, child: childSessionId, mode: mode),
             "throughSeq": .number(throughSeq),
             "assistantStream": .bool(true),
         ]
-        if let maxMessages {
-            request["maxMessages"] = .number(Double(maxMessages))
+        for (field, value) in window.fields {
+            request[field] = value
         }
         let value = try await call("session/page", body: JSONValue.object(request), as: JSONValue.self)
         let events = (value["records"]?.arrayValue ?? []).compactMap { $0["event"] }
-        return (events, value["hasMore"]?.boolValue ?? false)
+        return (events, value["hasMore"]?.boolValue ?? false, value["view"]?.stringValue)
     }
 
     /// Address object for a child Session.
@@ -172,14 +174,14 @@ extension HubClient {
         parent: String,
         child: String,
         mode: String,
-        maxMessages: Int?
+        window: HistoryWindow
     ) -> JSONValue {
         var payload: [String: JSONValue] = [
             "address": subagentAddress(parent: parent, child: child, mode: mode),
             "assistantStream": .bool(true),
         ]
-        if let maxMessages {
-            payload["maxMessages"] = .number(Double(maxMessages))
+        for (field, value) in window.fields {
+            payload[field] = value
         }
         return .object(payload)
     }
@@ -194,11 +196,12 @@ extension HubClient {
 
     /// Recent deliveries of one task, newest first.
     /// - Parameters:
-    ///   - sessionId: Session the task belongs to.
+    ///   - sessionId: Session the task is filed under, or nil for one the Host
+    ///     filed nowhere; the Host only uses it to identify the caller.
     ///   - id: task whose deliveries are read.
     ///   - limit: how many to read.
     /// - Returns: the deliveries, or the Host's `code` when the task is gone.
-    func scheduleHistory(sessionId: String, id: String, limit: Int = 20) async throws -> ScheduleHistory {
+    func scheduleHistory(sessionId: String?, id: String, limit: Int = 20) async throws -> ScheduleHistory {
         try await call(
             "schedule/history",
             body: ScheduleHistoryRequest(sessionId: sessionId, id: id, limit: limit),

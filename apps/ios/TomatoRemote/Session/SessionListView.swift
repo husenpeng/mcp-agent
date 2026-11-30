@@ -53,7 +53,7 @@ struct SessionListView: View {
             open: open,
             folders: knownFolders,
             query: $query,
-            debugOpen: { await debugAutoOpenChat() }
+            debugOpen: { push in await debugAutoOpenChat(push: push) }
         )
         // Grouping follows the list, not the body: a forwarded change or a read
         // hands the rows over here, and the page redraws only when the groups
@@ -133,30 +133,37 @@ struct SessionListView: View {
             return arguments[index + 1]
         }
 
-        /// `-TOMATO_OPEN_CHAT` or `-TOMATO_OPEN_CHAT_IDLE`: wait for the list to
-        /// load, then open one conversation once, so a launch can land straight
-        /// on a ChatView for screenshots. Stripped from Release builds.
-        fileprivate func debugAutoOpenChat() async {
+        /// `-TOMATO_OPEN_CHAT`, `-TOMATO_OPEN_CHAT_IDLE`, or
+        /// `-TOMATO_OPEN_SESSION <id>`: wait for the list to load, then open
+        /// one conversation once, so a launch can land straight on a ChatView
+        /// for screenshots. Stripped from Release builds.
+        /// - Parameter push: opens one conversation on the page's stack.
+        fileprivate func debugAutoOpenChat(push: @escaping (SessionSummary) -> Void) async {
             let arguments = ProcessInfo.processInfo.arguments
             let runningFirst = arguments.contains("-TOMATO_OPEN_CHAT")
             let idleFirst = arguments.contains("-TOMATO_OPEN_CHAT_IDLE")
-            guard runningFirst || idleFirst else { return }
+            let named = Self.argumentValue("-TOMATO_OPEN_SESSION")
+            guard runningFirst || idleFirst || named != nil else { return }
+            // A named Session may sit behind a list page still on its way; an
+            // unnamed one waits only for the first rows.
+            var candidates = SessionListGroups.candidates(model.sessions)
             for _ in 0 ..< 40 {
-                guard !listing.groups.visible.isEmpty else {
-                    try? await Task.sleep(nanoseconds: 250_000_000)
-                    continue
+                let ready = named.map { id in candidates.contains { $0.sessionId == id } }
+                    ?? !listing.groups.visible.isEmpty
+                if ready {
+                    break
                 }
-                break
+                guard !Task.isCancelled else { return }
+                try? await Task.sleep(nanoseconds: 500_000_000)
+                candidates = SessionListGroups.candidates(model.sessions)
             }
-            guard !listing.groups.visible.isEmpty else { return }
-            try? await Task.sleep(nanoseconds: 2_500_000_000)
             guard !Task.isCancelled else { return }
-            let candidates = SessionListGroups.candidates(model.sessions)
-            let target = runningFirst
-                ? (candidates.first(where: \.running) ?? candidates.first)
-                : candidates.first(where: { !$0.running })
+            try? await Task.sleep(nanoseconds: 2_500_000_000)
+            let target = named.map { id in candidates.first { $0.sessionId == id } }
+                ?? (runningFirst ? (candidates.first(where: \.running) ?? candidates.first) : candidates.first(where: { !$0.running }))
             guard let target else { return }
-            open(target)
+            AppLog.info(.ui, "调试：打开会话 \(target.sessionId.prefix(8))", detail: target.displayTitle)
+            push(target)
         }
     #endif
 }
@@ -188,7 +195,8 @@ struct SessionListContent: View {
     @Binding var query: String
     /// Debug-only one-shot, passed in rather than held, so the root keeps the
     /// list it looks at.
-    let debugOpen: () async -> Void
+    /// Opens one conversation on this page's stack; a debug launch names which.
+    let debugOpen: (@escaping (SessionSummary) -> Void) async -> Void
     @State private var debugStarted = false
 
     @State private var path = NavigationPath()
@@ -206,6 +214,11 @@ struct SessionListContent: View {
     /// same update, and the stored value only decides the next launch. The list
     /// opens with the folders the reader left closed.
     @State private var collapsedFolders = Self.storedCollapsedFolders()
+
+    /// Whether the finished list shows its expanded window. The fold starts
+    /// closed on every launch: three rows are the readable default, and the
+    /// header's control opens the ten it holds.
+    @State private var finishedExpanded = false
 
     var body: some View {
         let _ = RenderProbe.count("SessionListContent.body")
@@ -236,7 +249,10 @@ struct SessionListContent: View {
                 .task {
                     guard !debugStarted else { return }
                     debugStarted = true
-                    await debugOpen()
+                    await debugOpen { summary in
+                        open(summary)
+                        path.append(summary)
+                    }
                 }
                 .sheet(isPresented: Binding(
                     get: { renaming != nil },
@@ -339,6 +355,21 @@ extension SessionListContent {
                             draftTitle: $draftTitle,
                             previews: model.previews
                         )
+                        // The finished list sits directly below the running group,
+                        // so a conversation that just ended stays in reach; the
+                        // project folders keep the rest of the history.
+                        SessionRecentSection(
+                            listing: listing,
+                            open: openSession,
+                            expanded: finishedExpanded,
+                            onToggle: {
+                                withAnimation(.smooth(duration: 0.2)) {
+                                    finishedExpanded.toggle()
+                                }
+                            },
+                            renaming: $renaming,
+                            draftTitle: $draftTitle
+                        )
                         SessionFolderSections(
                             listing: listing,
                             query: query,
@@ -348,7 +379,6 @@ extension SessionListContent {
                             draftTitle: $draftTitle,
                             previews: model.previews
                         )
-                        SessionRecentSection(listing: listing, open: openSession, renaming: $renaming, draftTitle: $draftTitle)
                     }
                     .listStyle(.plain)
                     .accessibilityIdentifier("session.list")
@@ -712,17 +742,27 @@ private struct SessionFolderSections: View {
 private struct SessionRecentSection: View {
     @ObservedObject var listing: SessionListModel
     let open: (SessionSummary) -> Void
+    /// Whether the finished list shows its expanded window.
+    let expanded: Bool
+    /// The header's fold control.
+    let onToggle: () -> Void
     @Binding var renaming: SessionSummary?
     @Binding var draftTitle: String
 
+    /// The rows this section draws: the folded window, or the expanded one.
+    private var shown: [SessionSummary] {
+        let limit = expanded
+            ? SessionListGroups.recentExpandedLimit
+            : SessionListGroups.recentCollapsedLimit
+        return Array((listing.recentRows?.items ?? []).prefix(limit))
+    }
+
     var body: some View {
         let _ = RenderProbe.count("SessionRecentSection.body")
-        let recent = listing.recentRows
-        if let recent {
-            DemoGroup(title: "最近完成")
+        if let recent = listing.recentRows {
+            finishedHeader(total: recent.items.count)
                 .groupRow
-                .accessibilityIdentifier("session.recent.header")
-            ForEach(recent.items) { summary in
+            ForEach(shown) { summary in
                 SessionPlainRow(
                     summary: summary,
                     open: open,
@@ -732,8 +772,44 @@ private struct SessionRecentSection: View {
                 )
                 .equatable()
                 .id("recent-\(summary.sessionId)")
+                .transition(.opacity)
             }
         }
+    }
+
+    /// The finished list's head: the demo group line, plus the fold control that
+    /// says how many rows the window currently holds.
+    /// - Parameter total: how many finished conversations the section holds.
+    /// - Returns: the tappable header row.
+    private func finishedHeader(total: Int) -> some View {
+        Button(action: onToggle) {
+            HStack(spacing: 8) {
+                Text("已完成")
+                    .font(.caption.weight(.bold))
+                    .foregroundStyle(TomatoInk.secondary)
+                Spacer(minLength: 8)
+                Text("\(shown.count)/\(total)")
+                    .font(.caption.weight(.semibold).monospacedDigit())
+                    .foregroundStyle(TomatoInk.tertiary)
+                if total > SessionListGroups.recentCollapsedLimit {
+                    Text(expanded ? "收起" : "查看更多")
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(TomatoBrand.solid)
+                    Image(systemName: expanded ? "chevron.up" : "chevron.down")
+                        .font(.caption2.weight(.semibold))
+                        .foregroundStyle(TomatoBrand.solid)
+                }
+            }
+            .padding(.horizontal, 18)
+            .padding(.top, 18)
+            .padding(.bottom, 8)
+            .frame(minHeight: 44)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityIdentifier("session.finished.toggle")
+        .accessibilityLabel(expanded ? "已完成，收起" : "已完成，查看更多")
+        .accessibilityValue("\(shown.count) 条，共 \(total) 条")
     }
 }
 

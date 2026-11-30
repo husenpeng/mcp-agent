@@ -109,6 +109,40 @@ final class SessionListGroupsTests: XCTestCase {
         XCTAssertEqual(groups.visible.map(\.sessionId), ["a", "a"])
     }
 
+    /// Finished conversations are drawn below the running group, and the fold
+    /// holds ten of them while the page shows three.
+    func testFinishedListDrawsBelowRunningAndHoldsTen() {
+        var rows = (1 ... 12).map { row("f\($0)", updatedAt: Double(100 - $0)) }
+        rows.append(row("live", updatedAt: 500, running: true))
+        let groups = SessionListGroups.grouped(SessionListGroups.candidates(rows), query: "")
+
+        XCTAssertEqual(groups.running.map(\.sessionId), ["live"])
+        XCTAssertEqual(groups.recent.count, SessionListGroups.recentExpandedLimit)
+        XCTAssertEqual(SessionListGroups.recentCollapsedLimit, 3)
+        XCTAssertEqual(SessionListGroups.recentExpandedLimit, 10)
+
+        // The page order starts with the running group and puts the finished list
+        // directly after it, so every finished row sits below the ongoing one.
+        XCTAssertEqual(groups.visible.first?.sessionId, "live")
+        XCTAssertEqual(
+            Array(groups.visible.prefix(1 + groups.recent.count)).map(\.sessionId),
+            ["live"] + groups.recent.map(\.sessionId)
+        )
+    }
+
+    /// A forwarded change keeps the finished window at its expanded size, so an
+    /// open fold never shrinks under the reader.
+    func testFoldedFinishedWindowStaysAtItsExpandedSize() {
+        let before = (1 ... 12).map { row("f\($0)", updatedAt: Double(100 - $0)) }
+        let groups = group(before)
+        var after = before
+        after[0].updatedAt = 900
+        let folded = SessionListGroups.folded(before, to: after, from: groups, query: "", changed: ["f1"])
+
+        XCTAssertEqual(folded?.recent.count, SessionListGroups.recentExpandedLimit)
+        XCTAssertEqual(folded, regrouped(after))
+    }
+
     /// The fold and a full regroup agree on the same rows.
     private func regrouped(_ sessions: [SessionSummary], query: String = "") -> SessionListGroups {
         SessionListGroups.grouped(SessionListGroups.candidates(sessions), query: query)

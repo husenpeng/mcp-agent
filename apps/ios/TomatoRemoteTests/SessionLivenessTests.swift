@@ -19,7 +19,7 @@ final class SessionLivenessTests: XCTestCase {
     /// The stream says the turn is still going; no reading disagrees.
     func testStreamedTurnRunsUntilSomethingSaysOtherwise() {
         let liveness = SessionLiveness(streamed: true, streamChangedAt: turnStart, reading: nil, readAt: nil)
-        XCTAssertTrue(liveness.running(now: date(turnStart + 5_000)))
+        XCTAssertTrue(liveness.running(now: date(turnStart + 5000)))
     }
 
     /// A reading taken after the turn started and reporting it ended closes it.
@@ -28,9 +28,9 @@ final class SessionLivenessTests: XCTestCase {
             streamed: true,
             streamChangedAt: turnStart,
             reading: false,
-            readAt: date(turnStart + 3_000)
+            readAt: date(turnStart + 3000)
         )
-        XCTAssertFalse(liveness.running(now: date(turnStart + 4_000)))
+        XCTAssertFalse(liveness.running(now: date(turnStart + 4000)))
     }
 
     /// A reading taken before the turn began knows nothing about it.
@@ -39,9 +39,9 @@ final class SessionLivenessTests: XCTestCase {
             streamed: true,
             streamChangedAt: turnStart,
             reading: false,
-            readAt: date(turnStart - 3_000)
+            readAt: date(turnStart - 3000)
         )
-        XCTAssertTrue(liveness.running(now: date(turnStart + 4_000)))
+        XCTAssertTrue(liveness.running(now: date(turnStart + 4000)))
     }
 
     /// A reading that still says running never closes the stream's turn.
@@ -50,9 +50,9 @@ final class SessionLivenessTests: XCTestCase {
             streamed: true,
             streamChangedAt: turnStart,
             reading: true,
-            readAt: date(turnStart + 3_000)
+            readAt: date(turnStart + 3000)
         )
-        XCTAssertTrue(liveness.running(now: date(turnStart + 4_000)))
+        XCTAssertTrue(liveness.running(now: date(turnStart + 4000)))
     }
 
     /// The stream's own end settles the turn whatever the list says.
@@ -61,14 +61,14 @@ final class SessionLivenessTests: XCTestCase {
             streamed: false,
             streamChangedAt: turnStart,
             reading: true,
-            readAt: date(turnStart + 3_000)
+            readAt: date(turnStart + 3000)
         )
-        XCTAssertFalse(liveness.running(now: date(turnStart + 4_000)))
+        XCTAssertFalse(liveness.running(now: date(turnStart + 4000)))
     }
 
     /// Without a word from the stream, a recent reading stands in.
     func testRecentReadingStandsIn() {
-        let now = date(turnStart + 10_000)
+        let now = date(turnStart + 10000)
         XCTAssertTrue(SessionLiveness(streamed: nil, streamChangedAt: nil, reading: true, readAt: now).running(now: now))
         XCTAssertFalse(SessionLiveness(streamed: nil, streamChangedAt: nil, reading: false, readAt: now).running(now: now))
     }
@@ -78,5 +78,14 @@ final class SessionLivenessTests: XCTestCase {
         let readAt = date(turnStart)
         let late = date(turnStart + SessionLiveness.readingTrustSeconds * 1000 + 1)
         XCTAssertFalse(SessionLiveness(streamed: nil, streamChangedAt: nil, reading: true, readAt: readAt).running(now: late))
+    }
+
+    /// A reading that says a turn runs reopens one the stream saw end only when
+    /// it is younger than that end.
+    func testReadingReopensOnlyWhenYoungerThanTheEnd() {
+        let endedAt = turnStart + 5000
+        XCTAssertFalse(SessionLiveness.readingReopens(endedAt: endedAt, readAt: date(endedAt - 1)))
+        XCTAssertFalse(SessionLiveness.readingReopens(endedAt: endedAt, readAt: date(endedAt + 1999)))
+        XCTAssertTrue(SessionLiveness.readingReopens(endedAt: endedAt, readAt: date(endedAt + 2000)))
     }
 }

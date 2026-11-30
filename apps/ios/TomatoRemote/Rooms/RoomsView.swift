@@ -156,6 +156,9 @@ final class RoomThreadModel: ObservableObject {
     @Published private(set) var isLoading = true
     @Published private(set) var isSending = false
     @Published private(set) var isDeciding = false
+    @Published private(set) var work: [RoomWorkRecord] = []
+    @Published private(set) var isLoadingWork = false
+    @Published var workErrorMessage: String?
     @Published var errorMessage: String?
 
     private var pollTask: Task<Void, Never>?
@@ -217,6 +220,30 @@ final class RoomThreadModel: ObservableObject {
         stop()
         errorMessage = nil
         start(hub: current)
+    }
+
+    /// Refresh the room's supervisor and member-triggered Tickets once. The
+    /// visible Ticket sheet owns when this read happens, so an idle feed does
+    /// not pay for a second polling loop.
+    func loadWork() async {
+        guard let hub, !isLoadingWork else { return }
+        isLoadingWork = true
+        defer { isLoadingWork = false }
+        do {
+            work = try await hub.roomWork(roomId: roomId)
+            workErrorMessage = nil
+        } catch {
+            workErrorMessage = RoomListModel.message(for: error)
+        }
+    }
+
+    /// Keep Tickets current only while the sheet is on screen. SwiftUI cancels
+    /// this task on dismissal; the message feed's own poll remains independent.
+    func followWork() async {
+        while !Task.isCancelled {
+            await loadWork()
+            try? await Task.sleep(nanoseconds: 2_000_000_000)
+        }
     }
 
     /// Post one human message.
@@ -343,6 +370,9 @@ struct RoomsView: View {
                 }
                 .navigationDestination(for: String.self) { roomId in
                     RoomDetailView(roomId: roomId, rooms: roomModel)
+                }
+                .navigationDestination(for: RoomMessage.SessionRef.self) { reference in
+                    ChatView(sessionId: reference.sessionId, title: "成员执行会话", model: app)
                 }
                 .task(id: app.pendingRoomId) { await openPendingRoom() }
         }

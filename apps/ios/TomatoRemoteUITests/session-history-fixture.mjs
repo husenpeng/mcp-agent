@@ -8,6 +8,9 @@ import { WebSocketServer } from '../../../node_modules/.pnpm/ws@8.21.3/node_modu
 const port = Number(process.env.PORT || 43204)
 const statePath = process.env.STATE_PATH || '/tmp/session-history-fixture-state.json'
 const delayMs = Number(process.env.PAGE_DELAY_MS || 1800)
+// `FOLLOW_SILENT=1` accepts the follow stream and never sends a frame: the
+// conversation that must report its failed opening instead of loading forever.
+const silentFollow = process.env.FOLLOW_SILENT === '1'
 const state = { pageRequests: 0, follows: 0 }
 const save = () => fs.writeFileSync(statePath, JSON.stringify(state))
 save()
@@ -144,6 +147,9 @@ const server = http.createServer(async (req, res) => {
   if (req.url === '/api/session/page') {
     state.pageRequests += 1
     save()
+    // Silent mode has nothing to serve: the conversation must report a failed
+    // opening rather than paint a page and look healthy.
+    if (silentFollow) return ok(res, body, { records: [], hasMore: false })
     const request = body.payload?.args?.request || body.args?.request || {}
     const session = sessionFor(request)
     // Both bounds name the first sequence a page must exclude: the app pages
@@ -164,7 +170,7 @@ const server = http.createServer(async (req, res) => {
       'cache-control': 'no-cache',
       'transfer-encoding': 'chunked'
     })
-    res.write(`${JSON.stringify(snapshot(addressId(body)))}\n`)
+    if (!silentFollow) res.write(`${JSON.stringify(snapshot(addressId(body)))}\n`)
     req.on('close', () => res.end())
     return
   }
@@ -191,7 +197,9 @@ server.on('upgrade', (req, socket, head) => {
       if (frame.endpoint === 'session/follow') {
         state.follows += 1
         save()
-        ws.send(JSON.stringify({ type: 'item', streamId: frame.streamId, value: snapshot(addressId(frame)) }))
+        if (!silentFollow) {
+          ws.send(JSON.stringify({ type: 'item', streamId: frame.streamId, value: snapshot(addressId(frame)) }))
+        }
       }
       // Follow and control deliberately stay open. The app may send more opens
       // on this same socket; each snapshot is correlated by its own streamId.

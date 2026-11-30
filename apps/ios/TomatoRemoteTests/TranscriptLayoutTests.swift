@@ -80,15 +80,15 @@ final class TranscriptLayoutTests: XCTestCase {
         XCTAssertFalse(transcriptOverflowsViewport(contentHeight: 603, viewportHeight: 600))
     }
 
-    /// A reader approaching within 30 pt asks for one page; opening geometry,
-    /// an in-flight request, and the absence of older history never do.
-    func testEarlierLoadingUsesReaderDrivenThirtyPointThreshold() {
-        XCTAssertTrue(shouldLoadEarlier(scrollOffset: 30, readerInitiated: true, hasEarlier: true, isLoading: false))
-        XCTAssertTrue(shouldLoadEarlier(scrollOffset: 0, readerInitiated: true, hasEarlier: true, isLoading: false))
-        XCTAssertFalse(shouldLoadEarlier(scrollOffset: 30.1, readerInitiated: true, hasEarlier: true, isLoading: false))
-        XCTAssertFalse(shouldLoadEarlier(scrollOffset: 20, readerInitiated: false, hasEarlier: true, isLoading: false))
-        XCTAssertFalse(shouldLoadEarlier(scrollOffset: 20, readerInitiated: true, hasEarlier: false, isLoading: false))
-        XCTAssertFalse(shouldLoadEarlier(scrollOffset: 20, readerInitiated: true, hasEarlier: true, isLoading: true))
+    /// Reaching within 30 pt of the top asks for one page with no second
+    /// gesture; an in-flight request and the absence of older history never do.
+    func testReachingTheTopLoadsEarlier() {
+        XCTAssertTrue(shouldLoadEarlier(scrollOffset: 30, hasEarlier: true, isLoading: false))
+        XCTAssertTrue(shouldLoadEarlier(scrollOffset: 0, hasEarlier: true, isLoading: false))
+        XCTAssertFalse(shouldLoadEarlier(scrollOffset: 30.1, hasEarlier: true, isLoading: false))
+        XCTAssertFalse(shouldLoadEarlier(scrollOffset: .nan, hasEarlier: true, isLoading: false))
+        XCTAssertFalse(shouldLoadEarlier(scrollOffset: 20, hasEarlier: false, isLoading: false))
+        XCTAssertFalse(shouldLoadEarlier(scrollOffset: 20, hasEarlier: true, isLoading: true))
     }
 
     /// The alignment is a fact about the conversation, not about the dock: a

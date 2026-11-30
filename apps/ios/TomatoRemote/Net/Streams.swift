@@ -269,7 +269,22 @@ final class RemoteSocket: NSObject, URLSessionWebSocketDelegate, @unchecked Send
         configuration.waitsForConnectivity = false
         session = URLSession(configuration: configuration, delegate: self, delegateQueue: nil)
         socket = session.webSocketTask(with: request)
+        socket.maximumMessageSize = Self.maximumFrameBytes
         socket.resume()
+    }
+
+    /// Largest frame the socket accepts.
+    ///
+    /// The system default is one mebibyte. A Host that delivers every event
+    /// opens a long conversation with a snapshot of several, and the read then
+    /// ends with `Message too long`; the reader reconnects, is handed the same
+    /// snapshot, and never connects. The page carrier takes such an opening
+    /// without complaint, so the socket takes it too.
+    static let maximumFrameBytes = 64 * 1024 * 1024
+
+    /// Largest frame this socket accepts, for a check that the limit is set.
+    var maximumMessageSize: Int {
+        socket.maximumMessageSize
     }
 
     /// Wait for the delegate to report the upgrade, bounded by a timeout.

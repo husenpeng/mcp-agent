@@ -163,6 +163,7 @@ extension TranscriptEntry {
         switch (self, other) {
         case let (.single(a), .single(b)): a.sameContent(as: b)
         case let (.process(a), .process(b)): a.sameContent(as: b)
+        case let (.turn(a), .turn(b)): a == b
         default: false
         }
     }

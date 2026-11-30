@@ -38,6 +38,12 @@ targets:
           - ".derived*"
           - "*-build.log"
           - ".playwright-mcp"
+          # Working directories other tasks keep beside the app sources (a
+          # Python environment, demo pages) are not app resources either.
+          - "image-edit"
+          - "concept-demo"
+          - "koloop-demo*"
+          - "*.md"
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: ai.tomato.remote

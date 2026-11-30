@@ -18,6 +18,8 @@ struct RoomDetailView: View {
     @State private var draft = ""
     @State private var mentions: Set<String> = []
     @State private var showsInfo = false
+    @State private var showsWork = false
+    @State private var showsSettings = false
     @State private var isChangingState = false
     @State private var actionError: String?
 
@@ -60,6 +62,10 @@ struct RoomDetailView: View {
                             Task { await toggleState(room) }
                         }
                         .disabled(isChangingState)
+                        Button("任务 Ticket") { showsWork = true }
+                            .accessibilityIdentifier("room.work.open")
+                        Button("群聊设置") { showsSettings = true }
+                            .accessibilityIdentifier("room.settings.open")
                         Button("放宽一次") { Task { await relaxOnce() } }
                         Button("结束本轮", role: .destructive) { Task { await endEpisode() } }
                         Button("群聊信息") { showsInfo = true }
@@ -93,6 +99,19 @@ struct RoomDetailView: View {
         .sheet(isPresented: $showsInfo) {
             if let room {
                 RoomInfoSheet(room: room)
+                    .tomatoSheet()
+            }
+        }
+        .sheet(isPresented: $showsWork) {
+            if let room {
+                RoomWorkSheet(room: room, thread: thread)
+                    .tomatoSheet([.large])
+                    .task { await thread.followWork() }
+            }
+        }
+        .sheet(isPresented: $showsSettings) {
+            if let room {
+                RoomSettingsSheet(room: room, hub: app.hub)
                     .tomatoSheet()
             }
         }
@@ -385,6 +404,14 @@ private struct RoomMessageRow: View {
                         .foregroundStyle(TomatoToken.labelDimmed)
                 }
                 card
+                if let sessionRef = message.sessionRef {
+                    NavigationLink(value: sessionRef) {
+                        Label("查看完整会话", systemImage: "text.book.closed")
+                            .font(.caption.weight(.medium))
+                            .frame(minHeight: 32)
+                    }
+                    .accessibilityIdentifier("room.message.session.\(message.id)")
+                }
             }
         }
     }

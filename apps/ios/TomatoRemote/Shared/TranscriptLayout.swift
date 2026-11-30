@@ -61,15 +61,14 @@ func transcriptScrollPlan(streamingID: String?, entries: [String], bottomID: Str
 /// Distance from the scrollport's top at which the reader wants another page.
 let transcriptEarlierThreshold: CGFloat = 30
 
-/// Only a reader-driven approach to the top may page. The opening layout and
-/// programmatic bottom anchoring must never pull older history into the view.
+/// Reaching the top pages once the conversation is positioned: the opening
+/// layout is far from the top until then, and the caller holds that gate.
 func shouldLoadEarlier(
     scrollOffset: CGFloat,
-    readerInitiated: Bool,
     hasEarlier: Bool,
     isLoading: Bool
 ) -> Bool {
-    readerInitiated && hasEarlier && !isLoading
+    hasEarlier && !isLoading
         && scrollOffset.isFinite && scrollOffset <= transcriptEarlierThreshold
 }
 

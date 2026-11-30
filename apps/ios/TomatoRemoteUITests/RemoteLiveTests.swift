@@ -44,7 +44,7 @@ final class RemoteLiveTests: XCTestCase {
         app.openTab(.robots)
         XCTAssertTrue(app.buttons["robot.row.robot-weekly"].waitForExistence(timeout: 10), "robot roster did not arrive")
         app.buttons["robot.row.robot-weekly"].tap()
-        XCTAssertTrue(app.staticTexts["历史对话"].waitForExistence(timeout: 10), "conversation history is missing")
+        XCTAssertTrue(app.staticTexts["自动化运行记录"].waitForExistence(timeout: 10), "conversation history is missing")
         XCTAssertTrue(app.buttons["打开完整对话"].waitForExistence(timeout: 10), "run transcript link is missing")
         app.buttons["打开完整对话"].tap()
         XCTAssertTrue(app.navigationBars["对话记录"].waitForExistence(timeout: 10), "run transcript did not open")
@@ -78,13 +78,46 @@ final class RemoteLiveTests: XCTestCase {
         )
     }
 
+    /// The new primary Robot action opens an ordinary ChatView Session rather
+    /// than creating an automated Run detail.
+    func testRobotConversationOpensStandardChat() throws {
+        let app = try launch("tomato://robots")
+        XCTAssertTrue(app.buttons["robot.row.robot-weekly"].waitForExistence(timeout: 20))
+        app.buttons["robot.row.robot-weekly"].tap()
+        let install = app.buttons["robot.install"]
+        if install.waitForExistence(timeout: 1) {
+            install.tap()
+        }
+        let open = app.buttons["robot.conversation.new"]
+        XCTAssertTrue(open.waitForExistence(timeout: 10), "the standard conversation action is missing")
+        open.tap()
+        XCTAssertTrue(
+            app.descendants(matching: .any)["chat.status"].waitForExistence(timeout: 15),
+            "the robot did not open a standard Session chat"
+        )
+    }
+
+    /// The work-team Ticket sheet and full-spec settings are both reachable.
+    func testRoomWorkAndSettingsAreReachable() throws {
+        let app = try launch("tomato://rooms")
+        app.buttons["room.row.room-launch"].tap()
+        app.buttons["群聊操作"].tap()
+        app.buttons["room.work.open"].tap()
+        XCTAssertTrue(app.navigationBars["任务 Ticket"].waitForExistence(timeout: 10))
+        app.buttons["完成"].tap()
+        app.buttons["群聊操作"].tap()
+        app.buttons["room.settings.open"].tap()
+        XCTAssertTrue(app.staticTexts["群聊设置"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.buttons["room.settings.save"].exists)
+    }
+
     /// Starting a run reaches the Host and the refreshed registry shows it.
     func testStartingARunAppearsInTheRoster() throws {
         let app = try launch("tomato://robots")
         XCTAssertTrue(app.buttons["robot.row.robot-brief"].waitForExistence(timeout: 20), "idle robot did not list")
         app.buttons["robot.row.robot-brief"].tap()
-        XCTAssertTrue(app.buttons["运行一次"].waitForExistence(timeout: 10), "run control is missing")
-        app.buttons["运行一次"].tap()
+        XCTAssertTrue(app.buttons["启动自动化运行"].waitForExistence(timeout: 10), "run control is missing")
+        app.buttons["启动自动化运行"].tap()
 
         let field = app.descendants(matching: .any).matching(identifier: "robot.message").firstMatch
         XCTAssertTrue(field.waitForExistence(timeout: 5), "run instruction sheet did not open")

@@ -33,6 +33,22 @@ struct SessionLiveness {
         return readAt >= startDate.addingTimeInterval(-skew)
     }
 
+    /// Whether a list reading that reports a running turn may reopen a turn
+    /// the stream already saw end.
+    ///
+    /// A reading travels: one taken before the end can land after it, and
+    /// adopting it would put a finished turn back — a failed one then reads
+    /// as still thinking until a later read corrects it. Only a reading
+    /// younger than that end describes a turn that came after.
+    /// - Parameters:
+    ///   - endedAt: the Host's stamp of the turn end the stream delivered, in milliseconds.
+    ///   - readAt: when the list reading landed.
+    /// - Returns: true only when the reading is younger than the end by the
+    ///   clock slack.
+    static func readingReopens(endedAt: Double, readAt: Date) -> Bool {
+        readAt >= Date(timeIntervalSince1970: endedAt / 1000).addingTimeInterval(skew)
+    }
+
     /// Whether the Host still holds a turn for this Session.
     ///
     /// The list's reading closes a turn the stream announced only when the read

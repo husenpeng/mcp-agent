@@ -17,8 +17,9 @@ extension HubClient {
     ///   - templateId: template to copy.
     ///   - name: display name; the Host uses the template's localized name when nil.
     ///   - locale: locale whose template copy fills the specification.
+    ///   - workspaceRoot: directory a rootless template inherits; nil keeps its own roots.
     /// - Returns: the hired robot.
-    func hireRobot(templateId: String, name: String?, locale: String = "zh-CN") async throws -> Robot {
+    func hireRobot(templateId: String, name: String?, locale: String = "zh-CN", workspaceRoot: String? = nil) async throws -> Robot {
         var request: [String: JSONValue] = [
             "templateId": .string(templateId),
             "locale": .string(locale),
@@ -26,14 +27,22 @@ extension HubClient {
         if let name, !name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
             request["name"] = .string(name)
         }
+        if let workspaceRoot, !workspaceRoot.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            request["workspaceRoot"] = .string(workspaceRoot)
+        }
         return try await call("robot/hire", body: JSONValue.object(request), as: Robot.self)
     }
 
-    /// Publish a new room.
-    /// - Parameter spec: complete room specification, built from the starter
-    ///   defaults the Host's editor also uses.
-    /// - Returns: the stored room.
-    func publishRoom(spec: JSONValue) async throws -> Room {
-        try await call("room/publish", body: JSONValue.object(["spec": spec]), as: Room.self)
+    /// Publish a new room or save a new revision of an existing one.
+    /// - Parameters:
+    ///   - id: existing room to revise; nil creates a new room.
+    ///   - spec: complete specification, preserving fields the phone does not edit.
+    /// - Returns: the stored room and its new revision.
+    func publishRoom(id: String? = nil, spec: JSONValue) async throws -> Room {
+        var request: [String: JSONValue] = ["spec": spec]
+        if let id {
+            request["id"] = .string(id)
+        }
+        return try await call("room/publish", body: JSONValue.object(request), as: Room.self)
     }
 }

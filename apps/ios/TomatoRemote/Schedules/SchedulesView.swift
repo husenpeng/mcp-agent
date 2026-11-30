@@ -143,8 +143,14 @@ struct SchedulesView: View {
     /// Pause or resume one task, then re-read the catalog.
     private func setPaused(_ entry: ScheduleEntry, paused: Bool) async {
         guard let hub = model.hub else { return }
+        // The Host addresses a paused task through the Session it is filed
+        // under; a task it filed nowhere falls back to this screen's Session.
+        guard let sessionId = entry.sessionId ?? bindingSessionId else {
+            errorMessage = "这个任务没有可用的会话，暂时无法暂停或恢复。"
+            return
+        }
         do {
-            let reply = try await hub.setSchedulePaused(sessionId: entry.sessionId, id: entry.id, paused: paused)
+            let reply = try await hub.setSchedulePaused(sessionId: sessionId, id: entry.id, paused: paused)
             if !reply.updated, let code = reply.code {
                 errorMessage = code == "schedule_ended"
                     ? "这个任务已经结束，不能再暂停或恢复。"
@@ -158,8 +164,12 @@ struct SchedulesView: View {
 
     private func delete(_ entry: ScheduleEntry) async {
         guard let hub = model.hub else { return }
+        guard let sessionId = entry.sessionId ?? bindingSessionId else {
+            errorMessage = "这个任务没有可用的会话，暂时无法删除。"
+            return
+        }
         do {
-            let result = try await hub.deleteSchedule(sessionId: entry.sessionId, id: entry.id)
+            let result = try await hub.deleteSchedule(sessionId: sessionId, id: entry.id)
             pendingDelete = nil
             if !result.deleted {
                 errorMessage = "Host 没有这个任务了（\(result.code ?? "schedule_not_found")）"

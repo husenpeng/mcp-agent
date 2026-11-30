@@ -108,28 +108,29 @@ struct HubClient: Sendable {
         try await callDiscarding("session/cancel", body: SessionCancelRequest(sessionId: sessionId))
     }
 
-    /// One backwards page of raw events, kept as JSON so a reader can fold the
+    /// One backwards page of events, kept as JSON so a reader can fold the
     /// same values the live stream delivers.
     /// @param sessionId - Session whose log is read.
     /// @param throughSeq - newest sequence included in the page.
+    /// @param window - how much the page covers and which events it keeps.
     /// @param beforeSeq - exclusive upper bound, or nil for the newest page.
-    /// @param maxMessages - page size hint.
-    /// @returns the page's events (oldest first) and whether older records exist.
+    /// @returns the page's events (oldest first), whether older records exist,
+    ///   and the view the Host applied, which a Host predating the field omits.
     func pageEvents(
         sessionId: String,
         throughSeq: Double,
-        beforeSeq: Double? = nil,
-        maxMessages: Int? = nil
-    ) async throws -> (events: [JSONValue], hasMore: Bool) {
+        window: HistoryWindow,
+        beforeSeq: Double? = nil
+    ) async throws -> (events: [JSONValue], hasMore: Bool, view: String?) {
         let request = SessionPageRequest(
             address: SessionAddress(sessionId: sessionId),
             throughSeq: throughSeq,
             beforeSeq: beforeSeq,
-            maxMessages: maxMessages
+            window: window
         )
         let value = try await invoke("session/page", argName: "request", body: request)
         let events = (value["records"]?.arrayValue ?? []).compactMap { $0["event"] }
-        return (events, value["hasMore"]?.boolValue ?? false)
+        return (events, value["hasMore"]?.boolValue ?? false, value["view"]?.stringValue)
     }
 
     /// Live control stream: one baseline, then replacement frames. It carries
@@ -148,17 +149,18 @@ struct HubClient: Sendable {
     /// One conversation's opening snapshot followed by its live events and
     /// assistant presentation frames.
     ///
-    /// The opening page is bounded: a phone reads the newest messages first and
+    /// The opening page is bounded: a phone reads the newest Turns first and
     /// pages backwards for the rest, so a long Session opens at the same speed
     /// as a short one.
     /// - Parameters:
     ///   - sessionId: the Session to follow.
-    ///   - maxMessages: messages the opening snapshot carries, or nil for the
-    ///     Host's default.
+    ///   - window - how much the opening snapshot covers and which events the
+    ///     stream keeps.
+    ///   - logAttempt - whether this attempt reports its own failure.
     /// - Returns: the multiplexed frame stream.
     func followStream(
         sessionId: String,
-        maxMessages: Int? = nil,
+        window: HistoryWindow,
         logAttempt: Bool = true
     ) -> AsyncThrowingStream<JSONValue, Error> {
         RemoteStream.frames(
@@ -169,7 +171,7 @@ struct HubClient: Sendable {
             payload: SessionFollowRequest(
                 address: SessionAddress(sessionId: sessionId),
                 assistantStream: true,
-                maxMessages: maxMessages
+                window: window
             )
         )
     }

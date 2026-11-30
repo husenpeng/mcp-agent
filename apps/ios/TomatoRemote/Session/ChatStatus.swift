@@ -171,10 +171,12 @@ struct ChatStatusStrip: View {
                 HStack(spacing: 8) {
                     pill(now: .now)
                     if let note, !note.isEmpty {
+                        // A failed turn's reason is a sentence, not a label;
+                        // the second line keeps it from losing its ending.
                         Text(note)
                             .font(.caption2)
                             .foregroundStyle(TomatoToken.labelCaption)
-                            .lineLimit(1)
+                            .lineLimit(2)
                     }
                     if let detail = activity.detail, !detail.isEmpty {
                         Text(detail)

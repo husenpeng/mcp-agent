@@ -66,6 +66,7 @@ struct RoomComposerSheet: View {
     @Environment(\.dismiss) private var dismiss
     @State private var name = ""
     @State private var charter = ""
+    @State private var workspaceRoot = ""
     @State private var preset: RoomPreset = .balanced
     @State private var picked: [String] = []
     @State private var isSaving = false
@@ -85,6 +86,9 @@ struct RoomComposerSheet: View {
                     TextField("名字", text: $name)
                     TextField("宗旨：这个群聊要做什么", text: $charter, axis: .vertical)
                         .lineLimit(2 ... 5)
+                    TextField("工作目录（可选，留空使用默认目录）", text: $workspaceRoot)
+                        .textInputAutocapitalization(.never)
+                        .autocorrectionDisabled()
                 }
                 Section {
                     ForEach(robots) { robot in
@@ -93,7 +97,7 @@ struct RoomComposerSheet: View {
                 } header: {
                     Text("成员（至少 2 个）")
                 } footer: {
-                    Text("第一个选中的成员负责协调；其余成员只在被提到时发言。")
+                    Text("第一个选中的成员是主管，负责分派、跟进和验收；其余成员只在被提到时执行。")
                 }
                 Section("限制") {
                     Picker("预设", selection: $preset) {
@@ -171,6 +175,10 @@ struct RoomComposerSheet: View {
             "charter": .string(charter.trimmingCharacters(in: .whitespacesAndNewlines)),
             "members": .array(encoded),
         ]
+        let root = workspaceRoot.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !root.isEmpty {
+            fields["workspaceRoot"] = .string(root)
+        }
         fields["routing"] = routing(encoded)
         fields["guard"] = guardLimits()
         fields["budget"] = .object([

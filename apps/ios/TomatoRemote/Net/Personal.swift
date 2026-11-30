@@ -142,7 +142,10 @@ struct ScheduleEntry: Decodable, Identifiable, Hashable, Sendable {
     let title: String
     let prompt: String
     let scheduledAt: String
-    let sessionId: String
+    /// Session the task is filed under. The Host omits it for a task whose
+    /// target Session does not exist yet or was removed, so a required member
+    /// failed the whole catalog. Actions fall back to the screen's own Session.
+    let sessionId: String?
     let status: String
     /// Whether the owner paused this task; a paused task keeps its rule.
     let paused: Bool?
@@ -153,6 +156,8 @@ struct ScheduleEntry: Decodable, Identifiable, Hashable, Sendable {
     let timeZone: String?
     let weekdays: [Int]?
     let expression: String?
+    /// Canonical `DTSTART` + `RRULE` lines of the `rrule` kind.
+    let rrule: String?
 
     var isActive: Bool {
         status == "active"
@@ -185,6 +190,12 @@ struct ScheduleEntry: Decodable, Identifiable, Hashable, Sendable {
             return "每周\(days) \(time ?? "")"
         case "cron":
             return "cron \(expression ?? "")"
+        case "rrule":
+            // The Host stores one DTSTART line and one RRULE line; the rule line
+            // is what a reader recognizes.
+            let rule = (rrule ?? "").split(whereSeparator: \.isNewline)
+                .first { $0.hasPrefix("RRULE:") }
+            return rule.map { "重复 \($0.dropFirst("RRULE:".count))" } ?? "重复"
         default:
             return "一次"
         }
@@ -269,7 +280,13 @@ struct SchedulePauseReply: Decodable, Sendable {
     let code: String?
 }
 
-struct ScheduleHistoryRequest: Encodable { let sessionId: String; let id: String; let limit: Int }
+/// `schedule/history` request. The Session only identifies the caller, and the
+/// Host omits it from a task it filed nowhere, so it travels when known.
+struct ScheduleHistoryRequest: Encodable {
+    let sessionId: String?
+    let id: String
+    let limit: Int
+}
 
 // MARK: - Goals, jobs, subagents
 

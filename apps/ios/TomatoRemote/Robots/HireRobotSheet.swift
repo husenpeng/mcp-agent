@@ -19,6 +19,7 @@ struct HireRobotSheet: View {
     @Environment(\.dismiss) private var dismiss
     @State private var selected: String?
     @State private var name = ""
+    @State private var workspaceRoot = ""
     @State private var isSaving = false
     @State private var errorMessage: String?
 
@@ -49,6 +50,11 @@ struct HireRobotSheet: View {
                 }
                 Section("名字") {
                     TextField("留空则用模板名", text: $name)
+                }
+                Section("工作目录") {
+                    TextField("可选；模板未指定目录时使用", text: $workspaceRoot)
+                        .textInputAutocapitalization(.never)
+                        .autocorrectionDisabled()
                 }
                 if let errorMessage {
                     Section {
@@ -108,7 +114,8 @@ struct HireRobotSheet: View {
         do {
             _ = try await hub.hireRobot(
                 templateId: template,
-                name: name.trimmingCharacters(in: .whitespacesAndNewlines)
+                name: name.trimmingCharacters(in: .whitespacesAndNewlines),
+                workspaceRoot: workspaceRoot.trimmingCharacters(in: .whitespacesAndNewlines)
             )
             await onHired()
             dismiss()

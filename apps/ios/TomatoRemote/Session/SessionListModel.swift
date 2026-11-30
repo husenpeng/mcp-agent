@@ -34,26 +34,29 @@ struct SessionFolder: Identifiable, Equatable, Sendable {
 }
 
 /// What the session list draws: the running group, the project folders, and the
-/// short shelf of finished conversations.
+/// finished conversations listed below them.
 struct SessionListGroups: Equatable, Sendable {
     /// Conversations executing a turn right now, newest first.
     let running: [SessionSummary]
     /// Finished conversations under their working directory, folders ordered
     /// by their most recent activity.
     let folders: [SessionFolder]
-    /// The newest finished conversations the shelf shows, top `recentLimit`.
+    /// The newest finished conversations, top `recentExpandedLimit`. The page
+    /// draws the first `recentCollapsedLimit` until the reader expands it.
     let recent: [SessionSummary]
 
     static let empty = SessionListGroups(running: [], folders: [], recent: [])
 
-    /// How many conversations the shelf lists; the folders below still hold
-    /// every one of them, so nothing is reachable only while it is recent.
-    static let recentLimit = 3
+    /// Finished conversations the section draws while folded.
+    static let recentCollapsedLimit = 3
+
+    /// Finished conversations it draws once the reader expands it.
+    static let recentExpandedLimit = 10
 
     /// Every row the page draws, in the order it draws them: the running group,
-    /// then each folder's rows, then the shelf.
+    /// the finished list, then each folder's rows.
     var visible: [SessionSummary] {
-        running + folders.flatMap(\.items) + recent
+        running + recent + folders.flatMap(\.items)
     }
 
     /// Whether two groupings draw the same page, compared with the list's cheap
@@ -116,10 +119,10 @@ struct SessionListGroups: Equatable, Sendable {
             )
         }
         .sorted { $0.latest > $1.latest }
-        // The shelf is not narrowed by the search query, the same way the demo
-        // keeps it fixed. It repeats rows the page already lists, so the page's
-        // cache cannot be the only place a conversation is reachable.
-        let recent = Array(rows.filter { !$0.running && !$0.blank }.prefix(recentLimit))
+        // The finished section is not narrowed by the search query, the same way
+        // the demo keeps it fixed. It holds enough rows for the expanded fold,
+        // so opening it is a draw, not a read.
+        let recent = Array(rows.filter { !$0.running && !$0.blank }.prefix(recentExpandedLimit))
         return SessionListGroups(running: running, folders: folders, recent: recent)
     }
 
@@ -160,7 +163,7 @@ struct SessionListGroups: Equatable, Sendable {
             return out
         }
         func newest(_ rows: [SessionSummary]) -> [SessionSummary] {
-            Array(rows.sorted(by: takes).prefix(recentLimit))
+            Array(rows.sorted(by: takes).prefix(recentExpandedLimit))
         }
         func visible(_ summary: SessionSummary) -> Bool {
             needle.isEmpty

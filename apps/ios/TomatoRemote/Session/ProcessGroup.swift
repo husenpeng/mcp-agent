@@ -84,7 +84,8 @@ enum ProcessFolding {
     }
 }
 
-/// What the transcript draws at one position: a row, or one turn's callable work.
+/// What the transcript draws at one position: a row outside any Turn, one
+/// Turn's callable work, or a whole Turn.
 ///
 /// Equatable by what each case holds, so a publish that carries an unchanged
 /// turn hands the transcript the same value it drew before and that row is not
@@ -92,6 +93,8 @@ enum ProcessFolding {
 enum TranscriptEntry: Identifiable, Equatable {
     case single(ChatItem)
     case process(ProcessHole)
+    /// One Turn: its prompt, its answer, and the line under it.
+    case turn(TurnEntry)
 
     var id: String {
         switch self {
@@ -102,15 +105,25 @@ enum TranscriptEntry: Identifiable, Equatable {
         // re-inserted the whole group each time, which read as a shake while
         // the turn wrote. The first row never changes once the group exists.
         case let .process(hole): "process-\(hole.notes.first?.id ?? hole.steps.first?.id ?? "none")"
+        // A Turn is keyed by its number: rows arrive and change while it runs,
+        // but its place in the log does not.
+        case let .turn(entry): "turn-\(entry.number)"
         }
     }
 
-    /// Whether the folded calls are drawn.
+    /// Whether the folded work is drawn.
     var isExpanded: Bool {
         switch self {
         case .single: false
         case let .process(hole): hole.isExpanded
+        case let .turn(entry): entry.open && entry.hasProcess
         }
+    }
+
+    /// Whether the entry is a Turn that has closed and can no longer grow.
+    var isSettledTurn: Bool {
+        guard case let .turn(entry) = self else { return false }
+        return !entry.isRunning
     }
 }
 

@@ -952,8 +952,12 @@ final class AppModel: ObservableObject {
     ///   - force: read even when the last read is still fresh.
     ///   - completion: whether this caller waits for the repeat read that a
     ///     stale answer requires.
-    func refreshSessions(force: Bool = false, completion: Bool = true) async {
-        if let running = sessionReadTask {
+    ///   - joining: whether a read already travelling may answer this call. The
+    ///     repeat read a stale answer asks for runs inside that read, so it must
+    ///     not join it: awaiting its own task never returns, which left the
+    ///     refresh control spinning and the repeat read never sent.
+    func refreshSessions(force: Bool = false, completion: Bool = true, joining: Bool = true) async {
+        if joining, let running = sessionReadTask {
             await running.value
             return
         }
@@ -965,34 +969,73 @@ final class AppModel: ObservableObject {
         {
             return
         }
+        sessionsReadGeneration += 1
+        let generation = sessionsReadGeneration
         let task = Task { @MainActor [weak self] in
             guard let self else { return }
-            await readSessions(hub: hub, completion: completion)
+            await readSessions(hub: hub, completion: completion, generation: generation)
         }
         sessionReadTask = task
         await task.value
-        sessionReadTask = nil
+        // A newer read owns the slot now; the superseded one must not clear it.
+        if generation == sessionsReadGeneration {
+            sessionReadTask = nil
+        }
     }
 
     /// One list read, shared by every caller waiting on it.
     private var sessionReadTask: Task<Void, Never>?
+    /// Identity of the newest list read. A read that lost this race answers with
+    /// rows an announced change has already superseded, so it publishes nothing.
+    private var sessionsReadGeneration = 0
+
+    /// How long one list read may take before the caller is told it timed out.
+    /// The request itself has a longer URL timeout; this bound is what keeps the
+    /// pull-to-refresh control from spinning while a Host has stopped answering.
+    private static let sessionsReadDeadline: Double = 20
+
+    /// A read that outlived the deadline, reported where the list names failures.
+    private struct SessionsReadDeadline: LocalizedError {
+        var errorDescription: String? {
+            "读取会话列表超时，稍后自动重试。"
+        }
+    }
 
     /// Perform one list read and publish its rows.
     /// - Parameters:
     ///   - hub: client bound to the paired Host.
     ///   - completion: whether to read once more when this answer is older than
     ///     an already-applied stream change.
-    private func readSessions(hub: HubClient, completion: Bool) async {
+    ///   - generation: identity of this read; a read that a newer one replaced
+    ///     publishes nothing.
+    private func readSessions(hub: HubClient, completion: Bool, generation: Int) async {
         // Recorded before the request leaves: a change announced while it is in
         // flight is newer than the rows it is about to return.
         let readStarted = Date()
         let turnMarks = liveTurns
         isLoadingSessions = true
-        defer { isLoadingSessions = false }
+        defer {
+            // A superseded read leaves the flag to the read that replaced it, so
+            // the list cannot claim it is idle while a fresher read is running.
+            if generation == sessionsReadGeneration {
+                isLoadingSessions = false
+            }
+        }
         AppLog.mark("刷新列表")
         let started = CFAbsoluteTimeGetCurrent()
         do {
-            let value = try await hub.sessionList()
+            let outcome = await SessionReadLimit.withinDeadline(Self.sessionsReadDeadline) { () -> Result<SessionListValue, Error> in
+                do {
+                    return try await .success(hub.sessionList())
+                } catch {
+                    return .failure(error)
+                }
+            }
+            guard let outcome else {
+                throw SessionsReadDeadline()
+            }
+            let value = try outcome.get()
+            guard generation == sessionsReadGeneration else { return }
             let items = value.items
             let sorted = items // already newest-first from the background decode
             RenderProbe.measure("SessionList.snapshotSchedule", detail: "\(sorted.count) 行") {
@@ -1027,11 +1070,13 @@ final class AppModel: ObservableObject {
             }
             noteSessionsRead(count: items.count, since: started)
             // The caller that is already waiting gets the fresh rows from the
-            // next read instead of from its own duplicate request.
+            // next read instead of from its own duplicate request. This read must
+            // not join itself: it starts a new one, which owns the slot.
             if behind, completion {
-                await refreshSessions(force: true, completion: false)
+                await refreshSessions(force: true, completion: false, joining: false)
             }
         } catch {
+            guard generation == sessionsReadGeneration else { return }
             noteSessionsReadFailed(error)
         }
     }
@@ -1128,11 +1173,13 @@ final class AppModel: ObservableObject {
         previewsInFlight.insert(sessionId)
         defer { previewsInFlight.remove(sessionId) }
         let started = CFAbsoluteTimeGetCurrent()
+        let window = HistoryWindow.opening(conversation: HostCapability.conversationView(of: hub.base))
         guard let page = try? await hub.pageEvents(
             sessionId: sessionId,
             throughSeq: cursor,
-            maxMessages: SessionPageLimit.opening
+            window: window
         ) else { return }
+        HostCapability.noteConversationView(of: hub.base, echoed: page.view, requested: window.view)
         // The Session may have been dropped from the list while the page was in
         // flight; caching it would only spend room on a row nobody can open.
         guard sessions.contains(where: { $0.sessionId == sessionId }) else { return }
@@ -1250,6 +1297,18 @@ extension AppModel {
         guard failures > 0 else { return }
         hostReachableTick += 1
     }
+
+    #if DEBUG
+        /// Publish a list reading the way a completed read does, so a test can
+        /// supply one of a known age.
+        /// - Parameters:
+        ///   - rows: the rows the read returned.
+        ///   - at: when the read landed.
+        func debugNoteSessionsRead(_ rows: [SessionSummary], at: Date) {
+            sessions = rows
+            lastSessionsRead = at
+        }
+    #endif
 
     /// Record a failed read: one error per outage, then a counted retry line.
     /// - Parameter error: the failure the read threw.

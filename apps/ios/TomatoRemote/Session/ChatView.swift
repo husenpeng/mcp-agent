@@ -87,6 +87,14 @@ struct ChatView: View {
     /// released, so part of that area draws nothing at all.
     @State private var contentAnchor: UnitPoint = .top
 
+    /// Where the scroll view aligns its content whenever that content changes
+    /// size. The end only while the transcript follows it: otherwise the top,
+    /// so a page landed on its newest Turn is not pulled back to the end each
+    /// time a lazy row takes its real height.
+    private var scrollAnchor: UnitPoint {
+        followsBottom ? contentAnchor : .top
+    }
+
     private var transcriptHeight: CGFloat {
         get { scrollMetrics.transcriptHeight }
         nonmutating set { scrollMetrics.transcriptHeight = newValue }
@@ -97,9 +105,10 @@ struct ChatView: View {
         nonmutating set { scrollMetrics.viewportHeight = newValue }
     }
 
-    /// Only an upward reader gesture may arm history paging. Opening layout and
-    /// the programmatic bottom anchor must not fetch an older page.
-    @State private var readerInitiatedHistoryScroll = false
+    /// Set once the opened conversation has been positioned, or once the
+    /// reader takes the scroll. Until then an offset near the top is the
+    /// opening layout, not a reader who reached the end of the history held.
+    @State private var landed = false
     /// The transcript's scroll proxy, kept for taps that change the transcript
     /// outside its own update cycle.
     @State private var scrollProxy: ScrollViewProxy?
@@ -174,7 +183,10 @@ struct ChatView: View {
                 ErrorBanner(message: error) {
                     chat.errorMessage = nil
                     chat.model = model
-                    chat.start(hub: model.hub)
+                    // The stream may still be retrying in the background, so the
+                    // retry has to replace it rather than join it: `start` is a
+                    // no-op while a follow task exists.
+                    chat.retry(hub: model.hub)
                 }
                 .padding(.horizontal, 20)
                 .padding(.bottom, 6)
@@ -192,6 +204,14 @@ struct ChatView: View {
                                 .multilineTextAlignment(.center)
                                 .frame(maxWidth: .infinity)
                         }
+                        // The top of the transcript. The lazy stack realizes it
+                        // only near the top, which is how an end-to-end run
+                        // tells that the reader reached the oldest history held.
+                        Color.clear
+                            .frame(height: 1)
+                            .accessibilityElement(children: .ignore)
+                            .accessibilityIdentifier("chat.transcriptTop")
+                            .accessibilityValue("\(chat.rows.count) 行")
 
                         if chat.isLoadingInitial, chat.rows.isEmpty {
                             // A skeleton of the conversation that is arriving,
@@ -210,16 +230,19 @@ struct ChatView: View {
                                     case let .process(hole):
                                         ProcessGroup(hole: hole) { reveal($0, record: record) }
                                             .equatable()
+                                    case let .turn(entry):
+                                        TurnCard(
+                                            entry: entry,
+                                            streaming: entry.isRunning ? chat.streamingText : "",
+                                            build: { AnyView(row($0)) },
+                                            toggle: { toggle(entry, record: record) }
+                                        )
                                     }
                                 }
                                 .id(record.id)
                             }
-                            if !chat.streamingText.isEmpty {
-                                AssistantRow(text: chat.streamingText, pending: true)
-                                    .id("streaming")
-                            }
-                            // The persistent status strip already reports the
-                            // active phase; do not repeat the same live row here.
+                            // An answer being written shows inside its Turn's
+                            // card; the persistent status strip names the phase.
                         }
                         if !chat.deliverables.isEmpty {
                             DeliverablesCard(files: chat.deliverables) { previewFile = $0 }
@@ -248,7 +271,7 @@ struct ChatView: View {
                 // pinning it to the bottom left a blank band above the first
                 // message. Only an overflowing transcript starts at the newest
                 // line, and only its content decides that — see `contentAnchor`.
-                .defaultScrollAnchor(contentAnchor)
+                .defaultScrollAnchor(scrollAnchor)
                 .background(
                     GeometryReader { geometry in
                         Color.clear.preference(key: ViewportHeightKey.self, value: geometry.size.height)
@@ -272,7 +295,7 @@ struct ChatView: View {
                                 followsBottom = false
                             }
                             anchorHolds = false
-                            readerInitiatedHistoryScroll = true
+                            landed = true
                         }
                         // A short conversation cannot scroll, so the scroll
                         // dismissal alone would leave the keyboard up; any drag
@@ -582,7 +605,7 @@ extension ChatView {
             startedAt: activityStartedAt,
             note: restingNote,
             onAnswer: { showsPendings = true },
-            onRetry: { chat.resume(hub: model.hub) },
+            onRetry: { chat.retry(hub: model.hub) },
             onOpenProgress: { showsProgress = true },
             onOpenAgent: { showsAgent = true }
         )
@@ -637,10 +660,14 @@ extension ChatView {
     /// A running turn without words draws its own live row, so an empty
     /// transcript under one is not the welcome state; neither is a transcript
     /// still loading, one with an earlier page to load, one that only carries
-    /// deliverables, or one whose owner is already typing.
+    /// deliverables, or one whose owner is already typing. A conversation whose
+    /// opening was reported as failed keeps its banner and shows none either:
+    /// inviting a first message over a transcript that never arrived would
+    /// describe the wrong page.
     private var showsWelcome: Bool {
         !chat.isLoadingInitial
             && !composerFocused
+            && chat.errorMessage == nil
             && !chat.hasEarlier
             && chat.rows.isEmpty
             && chat.streamingText.isEmpty
@@ -671,15 +698,17 @@ extension ChatView {
         if chat.isOpening {
             return "正在读取最新消息，稍后可发送"
         }
-        return switch chat.link {
+        switch chat.link {
         case .connecting:
-            chat.isLoadingInitial ? "正在加载对话…" : "正在连接 Host…"
+            return chat.isLoadingInitial ? "正在加载对话…" : "正在连接 Host…"
         case .live:
-            chat.state == .ended ? "发送消息可重新开始" : nil
+            // A failed Turn says so on its own line in the transcript, under its
+            // prompt; the header does not repeat it.
+            return chat.state == .ended ? "发送消息可重新开始" : nil
         case .retrying, .offline:
             // The activity pill already names the reconnect; a second note would
             // say the same thing twice.
-            nil
+            return nil
         }
     }
 
@@ -957,13 +986,14 @@ extension ChatView {
     /// the laid-out transcript reaches 30 pt from the scrollport's top.
     private func trackTranscriptOffset(_ offset: CGFloat, proxy: ScrollViewProxy) {
         scrollMetrics.offset = offset
-        guard shouldLoadEarlier(
+        // Reaching the top is the whole gesture: no second arming drag. The
+        // opening layout sits far from the top until `landed`, and a page that
+        // fits the screen has nothing older held or on the Host.
+        guard landed, shouldLoadEarlier(
             scrollOffset: offset,
-            readerInitiated: readerInitiatedHistoryScroll,
             hasEarlier: chat.hasEarlier || chat.hiddenRowCount > 0,
             isLoading: chat.isLoadingInitial || chat.isLoadingEarlier
         ) else { return }
-        readerInitiatedHistoryScroll = false
         Task { await autoLoadEarlier(proxy) }
     }
 
@@ -1079,35 +1109,115 @@ extension ChatView {
     #endif
 
     /// Open a settled conversation at the start of its newest turn.
+    /// Land the opened conversation on its newest Turn: its prompt at the top
+    /// of the screen with the answer under it. A live Turn is still writing, so
+    /// its newest text is the news and the transcript follows that instead.
     ///
-    /// Pinning the very bottom of a long answer showed neither the person's
-    /// words nor the beginning of the Agent's reply. A running turn keeps
-    /// following the newest text instead, and a reader who has already taken
-    /// the scroll keeps their place. The scroll is re-applied while the turn's
-    /// own blocks settle their height, because the lazy stack measures its rows
-    /// as it realizes them.
+    /// Positioned once, after the opening page is on screen. The opening
+    /// snapshot can add older Turns above what a cached page painted, and a
+    /// position taken before it moved under those rows.
     /// - Parameter proxy: the transcript's scroll proxy.
     private func anchorNewestTurn(_ proxy: ScrollViewProxy) async {
         guard !anchored else { return }
         anchored = true
-        for attempt in 0 ..< 14 {
+        defer { landed = true }
+        // Up to ten seconds on a slow link; the opening is usually a fraction.
+        for _ in 0 ..< 40 where chat.isOpening || chat.isLoadingInitial {
+            guard anchorHolds, !Task.isCancelled else { return }
             try? await Task.sleep(nanoseconds: 250_000_000)
-            guard anchorHolds, !chat.isLoadingInitial, !chat.rows.isEmpty else { continue }
-            guard !chat.isRunning else {
-                // A live turn is still writing: the newest text is the news.
-                followsBottom = true
-                return
-            }
-            // A transcript that fits the screen keeps its bottom alignment; only
-            // a long answer hides the turn's opening message.
-            guard viewportHeight > 0, transcriptHeight > viewportHeight + 4 else { continue }
-            let opener = chat.rows.last(where: { $0.kind == .user }) ?? chat.rows[0]
-            followsBottom = false
-            proxy.scrollTo("row-\(opener.id)", anchor: .top)
-            if attempt >= 6 {
-                return
+        }
+        guard anchorHolds, !chat.transcript.entries.isEmpty else { return }
+        if chat.isRunning {
+            followsBottom = true
+            return
+        }
+        // The opening's rows need one settled layout before the page has a
+        // height to compare and a position to hold.
+        await settleHeight()
+        // A conversation that fits the screen is already aligned at its top.
+        guard anchorHolds, viewportHeight > 0, transcriptHeight > viewportHeight + 4,
+              let target = landingTarget
+        else { return }
+        followsBottom = false
+        proxy.scrollTo(target, anchor: .top)
+        // Rows above the target were placed from estimates and grow as they
+        // take their real heights, which carries the target down the page.
+        // Bring it back each time the measured height says that is still
+        // happening; two quiet reads end it, and so does the reader's scroll.
+        var measured = transcriptHeight
+        var quiet = 0
+        for _ in 0 ..< 12 {
+            try? await Task.sleep(nanoseconds: 120_000_000)
+            guard anchorHolds, !Task.isCancelled, quiet < 2 else { return }
+            if abs(transcriptHeight - measured) > 0.5 {
+                proxy.scrollTo(target, anchor: .top)
+                measured = transcriptHeight
+                quiet = 0
+            } else {
+                quiet += 1
             }
         }
+    }
+
+    /// Wait for the transcript's measured height to hold still across two
+    /// reads, so a position taken afterwards is not moved by pending layout.
+    private func settleHeight() async {
+        var last: CGFloat = -1
+        var steady = 0
+        for _ in 0 ..< 20 {
+            try? await Task.sleep(nanoseconds: 80_000_000)
+            if transcriptHeight > 0, abs(transcriptHeight - last) <= 0.5 {
+                steady += 1
+                if steady >= 2 {
+                    return
+                }
+            } else {
+                steady = 0
+            }
+            last = transcriptHeight
+        }
+    }
+
+    /// Where an opened conversation lands: the newest Turn, or the newest
+    /// prompt outside any Turn.
+    private var landingTarget: String? {
+        chat.transcript.entries.last { record in
+            switch record.entry {
+            case .turn: true
+            case let .single(item): item.kind == .user
+            case .process: false
+            }
+        }?.id
+    }
+
+    /// Open or close one Turn's process from a tap on its line.
+    /// - Parameters:
+    ///   - entry: the Turn whose line was tapped.
+    ///   - record: the position that draws it.
+    private func toggle(_ entry: TurnEntry, record: TranscriptRecord) {
+        guard entry.hasProcess else { return }
+        // A reader up in history stays where they are; one following the end
+        // keeps following it.
+        withAnimation(.easeOut(duration: 0.18)) {
+            chat.setFold(record.id, open: !entry.open)
+        }
+        guard let proxy = scrollProxy else { return }
+        // Keep the line the reader tapped on screen: the process it opens
+        // grows above it. One following the end keeps following the end.
+        let plan: TranscriptScrollPlan = followsBottom ? followPlan() : .follow(id: entryBelow(record))
+        scrollTranscript(proxy, plan: plan, force: true, animated: false)
+    }
+
+    /// The position after one record: what to bring to the top edge so the
+    /// record's own last line stays on screen.
+    /// - Parameter record: the position whose bottom should stay in view.
+    /// - Returns: the next record's identity, or the end of the page.
+    private func entryBelow(_ record: TranscriptRecord) -> String {
+        let records = chat.transcript.entries
+        guard let index = records.firstIndex(where: { $0.id == record.id }),
+              records.indices.contains(index + 1)
+        else { return transcriptBottomID }
+        return records[index + 1].id
     }
 
     /// Put a followed transcript back on its newest line after a layout change.

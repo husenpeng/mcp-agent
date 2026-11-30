@@ -22,6 +22,7 @@ final class RobotListModel: ObservableObject {
     @Published var errorMessage: String?
     @Published private(set) var isStarting = false
     @Published private(set) var busyRunId: String?
+    @Published private(set) var busyRobotId: String?
 
     private var streamTask: Task<Void, Never>?
     /// Distinguishes the current stream loop from one still tearing down.
@@ -48,6 +49,14 @@ final class RobotListModel: ObservableObject {
     /// @returns the specification, or nil when the frame omitted it.
     func spec(for robot: Robot) -> RobotSpec? {
         specs.first { $0.ref == robot.spec }?.spec
+    }
+
+    /// Whether this robot's bound revision still needs dependency verification
+    /// before a run or a conversation can open.
+    /// @param robot - robot whose installation is read.
+    func needsInstallation(for robot: Robot) -> Bool {
+        guard let capability = spec(for: robot)?.capability else { return false }
+        return capability.requiresInstallation && !robot.isBoundRevisionInstalled
     }
 
     /// Runs of one robot, newest first.
@@ -151,7 +160,48 @@ final class RobotListModel: ObservableObject {
         start(hub: hub)
     }
 
-    /// Start one run with a human instruction.
+    /// Verify this robot's dependencies without starting a run.
+    /// @param robotId - robot to install.
+    /// @returns true when the bound revision was installed.
+    func install(robotId: String) async -> Bool {
+        await performRobot(robotId: robotId) { hub in
+            _ = try await hub.installRobot(robotId: robotId)
+        }
+    }
+
+    /// Delete an idle robot while retaining its specifications and run history.
+    /// @param robotId - robot to remove.
+    /// @returns true when the Host removed it.
+    func remove(robotId: String) async -> Bool {
+        await performRobot(robotId: robotId) { hub in
+            try await hub.removeRobot(robotId: robotId)
+        }
+    }
+
+    /// Prepare the robot's hidden preset, then reuse an existing Session or open
+    /// a new ordinary conversation. No automated Run is created.
+    /// @param robotId - robot whose conversation is opened.
+    /// @param session - existing Session to reuse, or nil for a new conversation.
+    /// @returns the Session to display, or nil after a preparation failure.
+    func openConversation(robotId: String, reusing session: SessionSummary? = nil) async -> RobotConversationOpened? {
+        guard let hub else { return nil }
+        busyRobotId = robotId
+        defer { busyRobotId = nil }
+        do {
+            _ = try await hub.prepareRobotConversation(robotId: robotId)
+            errorMessage = nil
+            if let session {
+                return RobotConversationOpened(sessionId: session.sessionId, title: session.displayTitle)
+            }
+            let opened = try await hub.openRobotConversation(robotId: robotId)
+            return RobotConversationOpened(sessionId: opened.sessionId, title: opened.title)
+        } catch {
+            errorMessage = Self.message(for: error)
+            return nil
+        }
+    }
+
+    /// Start one automated run with a human instruction.
     /// @param robotId - robot to run.
     /// @param message - instruction handed to the run.
     /// @returns true when the Host accepted the run.
@@ -189,6 +239,20 @@ final class RobotListModel: ObservableObject {
     }
 
     // MARK: Internals
+
+    private func performRobot(robotId: String, action: (HubClient) async throws -> Void) async -> Bool {
+        guard let hub else { return false }
+        busyRobotId = robotId
+        defer { busyRobotId = nil }
+        do {
+            try await action(hub)
+            errorMessage = nil
+            return true
+        } catch {
+            errorMessage = Self.message(for: error)
+            return false
+        }
+    }
 
     private func perform(runId: String, action: (HubClient) async throws -> Void) async {
         guard let hub else { return }

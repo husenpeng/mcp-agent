@@ -39,6 +39,8 @@ struct RobotTemplate: Decodable, Identifiable, Hashable, Sendable {
         let name: String
         let description: String
         let mission: String
+        let successCriteria: [String]?
+        let acceptance: [String]?
     }
 
     let id: String
@@ -121,18 +123,37 @@ struct RobotGoal: Decodable, Hashable, Sendable {
     static let empty = RobotGoal(mission: "", successCriteria: [])
 }
 
-/// The capability block of a specification, reduced to what this app renders.
+/// The capability block of a specification, reduced to what this app renders
+/// and to the dependencies installation must verify before a run.
 struct RobotCapability: Decodable, Hashable, Sendable {
     let workspaceRoots: [String]
+    let skills: [String]
+    let plugins: [String]
+    let mcpServers: [String]
+
+    /// Whether the Host requires an exact-revision installation before a run or
+    /// a robot conversation, matching `robot/start` and `robot/openConversation`.
+    var requiresInstallation: Bool {
+        !skills.isEmpty || !plugins.isEmpty || !mcpServers.isEmpty
+    }
 
     private enum CodingKeys: String, CodingKey {
-        case workspaceRoots
+        case workspaceRoots, skills, plugins, mcpServers
     }
 
     init(from decoder: Decoder) throws {
         let container = try decoder.container(keyedBy: CodingKeys.self)
         workspaceRoots = try container.decodeIfPresent([String].self, forKey: .workspaceRoots) ?? []
+        skills = try container.decodeIfPresent([String].self, forKey: .skills) ?? []
+        plugins = try container.decodeIfPresent([String].self, forKey: .plugins) ?? []
+        mcpServers = try container.decodeIfPresent([String].self, forKey: .mcpServers) ?? []
     }
+}
+
+/// Verification of one exact robot revision in the executing deployment.
+struct RobotInstallation: Decodable, Hashable, Sendable {
+    let ref: RobotSpecRef
+    let installedAt: Double
 }
 
 /// One instantiated robot.
@@ -142,9 +163,16 @@ struct Robot: Decodable, Identifiable, Hashable, Sendable {
     let spec: RobotSpecRef
     let state: String
     let createdAt: Double
+    let installation: RobotInstallation?
+
+    /// Whether the currently bound revision was verified. Moving a revision
+    /// invalidates the previous installation even when its timestamp remains.
+    var isBoundRevisionInstalled: Bool {
+        installation?.ref == spec
+    }
 
     private enum CodingKeys: String, CodingKey {
-        case id, name, spec, state, createdAt
+        case id, name, spec, state, createdAt, installation
     }
 
     init(from decoder: Decoder) throws {
@@ -155,6 +183,7 @@ struct Robot: Decodable, Identifiable, Hashable, Sendable {
             ?? RobotSpecRef(spec: "", revision: 0)
         state = try container.decodeIfPresent(String.self, forKey: .state) ?? "idle"
         createdAt = try container.decodeIfPresent(Double.self, forKey: .createdAt) ?? 0
+        installation = try container.decodeIfPresent(RobotInstallation.self, forKey: .installation)
     }
 }
 
@@ -186,6 +215,7 @@ struct RobotRunInput: Decodable, Hashable, Sendable {
 struct RobotRun: Decodable, Identifiable, Hashable, Sendable {
     let id: String
     let robot: String
+    let spec: RobotSpecRef?
     let state: String
     let input: RobotRunInput
     let startedAt: Double
@@ -195,13 +225,14 @@ struct RobotRun: Decodable, Identifiable, Hashable, Sendable {
     let error: String?
 
     private enum CodingKeys: String, CodingKey {
-        case id, robot, state, input, startedAt, endedAt, sessionId, output, error
+        case id, robot, spec, state, input, startedAt, endedAt, sessionId, output, error
     }
 
     init(from decoder: Decoder) throws {
         let container = try decoder.container(keyedBy: CodingKeys.self)
         id = try container.decode(String.self, forKey: .id)
         robot = try container.decodeIfPresent(String.self, forKey: .robot) ?? ""
+        spec = try container.decodeIfPresent(RobotSpecRef.self, forKey: .spec)
         state = try container.decodeIfPresent(String.self, forKey: .state) ?? "queued"
         input = try container.decodeIfPresent(RobotRunInput.self, forKey: .input) ?? RobotRunInput.empty
         startedAt = try container.decodeIfPresent(Double.self, forKey: .startedAt) ?? 0
@@ -209,6 +240,33 @@ struct RobotRun: Decodable, Identifiable, Hashable, Sendable {
         sessionId = try container.decodeIfPresent(String.self, forKey: .sessionId)
         output = try container.decodeIfPresent(String.self, forKey: .output)
         error = try container.decodeIfPresent(String.self, forKey: .error)
+    }
+}
+
+/// The hidden preset a robot's conversations mount.
+struct RobotConversationPrepared: Decodable, Hashable, Sendable {
+    let presetId: String
+}
+
+/// One robot conversation Session. It is also the navigation value used to push
+/// that Session inside the Robot tab; `title` is local presentation, not wire data.
+struct RobotConversationOpened: Decodable, Hashable, Sendable {
+    let sessionId: String
+    let title: String?
+
+    init(sessionId: String, title: String? = nil) {
+        self.sessionId = sessionId
+        self.title = title
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case sessionId
+    }
+
+    init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        sessionId = try container.decode(String.self, forKey: .sessionId)
+        title = nil
     }
 }
 
@@ -235,6 +293,9 @@ struct Room: Decodable, Identifiable, Hashable, Sendable {
     let charter: String
     let members: [RoomMember]
     let workspaceRoot: String?
+    /// Complete current specification. Settings edit this value so fields the
+    /// phone does not expose are preserved instead of being rebuilt with defaults.
+    let rawSpec: JSONValue
     let revision: Int
     let state: String
     let createdAt: Double
@@ -255,6 +316,7 @@ struct Room: Decodable, Identifiable, Hashable, Sendable {
         state = try container.decodeIfPresent(String.self, forKey: .state) ?? "active"
         createdAt = try container.decodeIfPresent(Double.self, forKey: .createdAt) ?? 0
         updatedAt = try container.decodeIfPresent(Double.self, forKey: .updatedAt) ?? createdAt
+        rawSpec = try container.decodeIfPresent(JSONValue.self, forKey: .spec) ?? .object([:])
         if let spec = try? container.nestedContainer(keyedBy: SpecKeys.self, forKey: .spec) {
             name = try spec.decodeIfPresent(String.self, forKey: .name) ?? "未命名群聊"
             charter = try spec.decodeIfPresent(String.self, forKey: .charter) ?? ""
@@ -266,6 +328,49 @@ struct Room: Decodable, Identifiable, Hashable, Sendable {
             members = []
             workspaceRoot = nil
         }
+    }
+}
+
+/// One ticket assigned by the room supervisor, with its latest execution state.
+struct RoomWorkRecord: Decodable, Identifiable, Hashable, Sendable {
+    struct Review: Decodable, Hashable, Sendable {
+        let rounds: Int
+        let findings: [String]
+    }
+
+    let ticket: String
+    let room: String
+    let thread: String
+    let member: String
+    let subject: String
+    let sender: String
+    let strength: String
+    let state: String
+    let rounds: Int
+    let review: Review?
+    let at: Double
+
+    var id: String {
+        ticket
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case ticket, room, thread, member, subject, sender, strength, state, rounds, review, at
+    }
+
+    init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        ticket = try container.decode(String.self, forKey: .ticket)
+        room = try container.decodeIfPresent(String.self, forKey: .room) ?? ""
+        thread = try container.decodeIfPresent(String.self, forKey: .thread) ?? ""
+        member = try container.decodeIfPresent(String.self, forKey: .member) ?? ""
+        subject = try container.decodeIfPresent(String.self, forKey: .subject) ?? ""
+        sender = try container.decodeIfPresent(String.self, forKey: .sender) ?? ""
+        strength = try container.decodeIfPresent(String.self, forKey: .strength) ?? "explicit"
+        state = try container.decodeIfPresent(String.self, forKey: .state) ?? "running"
+        rounds = try container.decodeIfPresent(Int.self, forKey: .rounds) ?? 1
+        review = try container.decodeIfPresent(Review.self, forKey: .review)
+        at = try container.decodeIfPresent(Double.self, forKey: .at) ?? 0
     }
 }
 
@@ -324,16 +429,18 @@ enum RoomAuthor: Decodable, Hashable, Sendable {
 /// One activity summary a member turn records.
 struct RoomActivity: Decodable, Hashable, Sendable {
     let label: String
+    let tools: [String]
     let tokens: Int?
     let done: Bool?
 
     private enum CodingKeys: String, CodingKey {
-        case label, tokens, done
+        case label, tools, tokens, done
     }
 
     init(from decoder: Decoder) throws {
         let container = try decoder.container(keyedBy: CodingKeys.self)
         label = try container.decodeIfPresent(String.self, forKey: .label) ?? "活动"
+        tools = try container.decodeIfPresent([String].self, forKey: .tools) ?? []
         tokens = try container.decodeIfPresent(Int.self, forKey: .tokens)
         done = try container.decodeIfPresent(Bool.self, forKey: .done)
     }
@@ -391,9 +498,26 @@ struct RoomApproval: Decodable, Hashable, Sendable {
 
 /// One durable message in a room feed.
 struct RoomMessage: Decodable, Identifiable, Hashable, Sendable {
+    /// Member Session and turn that produced this message.
+    struct SessionRef: Decodable, Hashable, Sendable {
+        let sessionId: String
+        let turn: Int
+
+        private enum CodingKeys: String, CodingKey {
+            case sessionId, turn
+        }
+
+        init(from decoder: Decoder) throws {
+            let container = try decoder.container(keyedBy: CodingKeys.self)
+            sessionId = try container.decode(String.self, forKey: .sessionId)
+            turn = try container.decodeIfPresent(Int.self, forKey: .turn) ?? 0
+        }
+    }
+
     let id: String
     let room: String
     let seq: Int
+    let episode: String?
     let kind: String
     let text: String
     let author: RoomAuthor
@@ -402,11 +526,14 @@ struct RoomMessage: Decodable, Identifiable, Hashable, Sendable {
     let activity: RoomActivity?
     let guardRecord: RoomGuardRecord?
     let a2a: RoomA2a?
+    let causedBy: String?
+    let usage: Int?
+    let sessionRef: SessionRef?
     let at: Double
     let depth: Int
 
     private enum CodingKeys: String, CodingKey {
-        case id, room, seq, kind, text, author, mentions, approval, activity, `guard`, a2a, at, depth
+        case id, room, seq, episode, kind, text, author, mentions, approval, activity, `guard`, a2a, causedBy, usage, sessionRef, at, depth
     }
 
     init(from decoder: Decoder) throws {
@@ -422,12 +549,20 @@ struct RoomMessage: Decodable, Identifiable, Hashable, Sendable {
         activity = try container.decodeIfPresent(RoomActivity.self, forKey: .activity)
         guardRecord = try container.decodeIfPresent(RoomGuardRecord.self, forKey: .guard)
         a2a = try container.decodeIfPresent(RoomA2a.self, forKey: .a2a)
+        episode = try container.decodeIfPresent(String.self, forKey: .episode)
+        causedBy = try container.decodeIfPresent(String.self, forKey: .causedBy)
+        usage = try container.decodeIfPresent(Int.self, forKey: .usage)
+        sessionRef = try container.decodeIfPresent(SessionRef.self, forKey: .sessionRef)
         at = try container.decodeIfPresent(Double.self, forKey: .at) ?? 0
         depth = try container.decodeIfPresent(Int.self, forKey: .depth) ?? 0
     }
 }
 
 // MARK: - Requests
+
+struct RobotTargetRequest: Encodable {
+    let robotId: String
+}
 
 struct RobotStartRequest: Encodable {
     let robotId: String

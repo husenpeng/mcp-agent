@@ -141,6 +141,10 @@ final class ChatModel: ObservableObject {
     @Published private(set) var awaitingTurn = false
     /// How long the last settled turn took, in milliseconds.
     @Published private(set) var lastTurnDuration: Double?
+    /// Why the last turn failed, in one line, for as long as no newer turn has
+    /// started. A turn that ends in an error leaves no row of its own, so the
+    /// status line is where the reader learns the turn did not finish.
+    @Published private(set) var lastTurnFailure: String?
     @Published private(set) var usage = TokenTotals()
     /// Per-turn breakdown folded from the durable log, newest-independent
     /// order: first turn first. Read by the usage sheet's table.
@@ -186,6 +190,8 @@ final class ChatModel: ObservableObject {
     private var streamTask: Task<Void, Never>?
     /// The per-second liveness check; present only while the screen is open.
     private var silenceTask: Task<Void, Never>?
+    /// The opening deadline: ends an opening state whose frames never arrive.
+    private var openingWatch: Task<Void, Never>?
     /// Distinguishes the current stream loop from one that is still tearing down.
     private var generation = 0
 
@@ -206,6 +212,16 @@ final class ChatModel: ObservableObject {
     private let seededBlank: Bool
     /// Guards the backfill that closes a hole a socket drop left behind.
     private var isFillingGap = false
+    /// The view the follow request named, so the opening snapshot can say
+    /// whether the Host applied it.
+    private var followRequestedView: String?
+    /// Newest sequence held when a prompt left, so the wait it started ends on
+    /// the `turn/end` that follows it and not on one before it.
+    private var awaitingAfterSeq: Double?
+    /// Whether the Host trims this conversation's history to what a reader
+    /// draws. A trimmed log skips a sequence wherever an event was dropped, and
+    /// those gaps are not missing history.
+    private var trimmedHistory = false
     /// Photos of prompts still in flight, by request identity, so the durable
     /// message can adopt the bytes this phone already holds.
     private var echoImages: [String: [String]] = [:]
@@ -271,6 +287,9 @@ final class ChatModel: ObservableObject {
         var totals = TokenTotals()
         var running = false
         var sawTurn = false
+        /// Condensed failure of the last turn, when the Host ended it with an
+        /// error; a turn that started since clears it.
+        var lastTurnFailure: String?
         /// Host milliseconds when the current turn opened, cleared on its end.
         var turnStartedAt: Double?
         /// Duration of the last settled turn, in milliseconds.
@@ -297,11 +316,26 @@ final class ChatModel: ObservableObject {
         /// their first-appearance order for the usage sheet table.
         var buckets: [Int: TurnUsage] = [:]
         var bucketOrder: [Int] = []
+        /// What each Turn did that no row carries, keyed by Turn number.
+        var turnFacts: [Int: TurnFacts] = [:]
+        /// Sequence of the last `turn/end` folded, or -1 when none was.
+        var lastTurnEndSeq: Double = -1
 
         mutating func ensureBucket(_ turn: Int) {
             guard buckets[turn] == nil else { return }
             buckets[turn] = TurnUsage(turnNumber: turn)
             bucketOrder.append(turn)
+        }
+
+        /// Change the facts of one Turn, which exist from its first mention.
+        /// - Parameters:
+        ///   - turn: the Turn's number; zero means no Turn is open.
+        ///   - change: the edit to apply.
+        mutating func withFacts(of turn: Int, _ change: (inout TurnFacts) -> Void) {
+            guard turn > 0 else { return }
+            var facts = turnFacts[turn] ?? TurnFacts()
+            change(&facts)
+            turnFacts[turn] = facts
         }
     }
 
@@ -370,8 +404,33 @@ final class ChatModel: ObservableObject {
         let id = generation
         link = .connecting
         startSilenceWatch()
+        startOpeningWatch(generation: id)
         streamTask = Task { [weak self] in
             await self?.run(hub: hub, generation: id)
+        }
+    }
+
+    /// Stop showing an opening state whose frames never arrive.
+    ///
+    /// The stream keeps retrying in the background; this only ends the silence
+    /// the screen was dressed up as: the reader gets a sentence and the banner's
+    /// retry instead of a skeleton that never resolves. A snapshot that lands
+    /// later clears the sentence through `ingest`.
+    /// - Parameter generation: the follow generation this watch belongs to.
+    private func startOpeningWatch(generation id: Int) {
+        openingWatch?.cancel()
+        openingWatch = Task { @MainActor [weak self] in
+            try? await Task.sleep(nanoseconds: UInt64(OpeningDeadline.seconds * 1_000_000_000))
+            guard let self, !Task.isCancelled, generation == id,
+                  OpeningDeadline.stalled(
+                      waited: OpeningDeadline.seconds,
+                      isLoadingInitial: isLoadingInitial,
+                      rowsEmpty: rows.isEmpty
+                  )
+            else { return }
+            isLoadingInitial = false
+            errorMessage = OpeningDeadline.message
+            AppLog.warning(.chat, "会话 \(sessionId.prefix(8)) 打开超时", detail: "link=\(link)")
         }
     }
 
@@ -400,6 +459,13 @@ final class ChatModel: ObservableObject {
         streamTask = nil
         silenceTask?.cancel()
         silenceTask = nil
+        openingWatch?.cancel()
+        openingWatch = nil
+        // A sentence that outlives its screen would be read as this
+        // conversation's state the next time it opens.
+        if errorMessage == OpeningDeadline.message {
+            errorMessage = nil
+        }
         streamFlushScheduled = false
         pendingStreamText = ""
         streamingText = ""
@@ -408,13 +474,27 @@ final class ChatModel: ObservableObject {
     }
 
     /// Restart a stream that a suspension or a long outage left dead.
+    ///
+    /// A follow already in flight — connecting, live, or waiting between
+    /// retries — is the connection this screen needs. Through a tunnel the
+    /// handshake takes seconds, and replacing it on each return to the
+    /// foreground left a reader who switched apps meanwhile without a
+    /// conversation.
     /// - Parameter hub: the client bound to the paired Host.
     func resume(hub: HubClient?) {
-        guard let hub else { return }
-        if link.isLive, streamTask != nil {
-            return
-        }
+        guard let hub, streamTask == nil else { return }
         AppLog.info(.chat, "会话 \(sessionId.prefix(8)) 恢复跟随", detail: "link=\(link)")
+        stop()
+        start(hub: hub)
+    }
+
+    /// Reopen the stream because the reader asked for it: a retry still
+    /// waiting out its backoff is replaced now rather than left to its own
+    /// schedule.
+    /// - Parameter hub: the client bound to the paired Host.
+    func retry(hub: HubClient?) {
+        guard let hub else { return }
+        AppLog.info(.chat, "会话 \(sessionId.prefix(8)) 重新打开", detail: "link=\(link)")
         stop()
         start(hub: hub)
     }
@@ -466,6 +546,14 @@ final class ChatModel: ObservableObject {
 
     func adopt(running: Bool, agentAttached: Bool) {
         self.agentAttached = agentAttached
+        // The stream's own word outranks the list: a reading may not put back a
+        // turn the stream saw end unless the list vouches that its rows are
+        // younger than that end. A reading the list did not stamp current, or
+        // one older than the end, describes the turn before.
+        if running, streamedRunning == false, model !== nil, !listReadingReopens {
+            refreshState()
+            return
+        }
         isRunning = running
         folded.running = running
         folded.sawTurn = true
@@ -480,6 +568,17 @@ final class ChatModel: ObservableObject {
             awaitingTurn = false
         }
         refreshState()
+    }
+
+    /// Whether the list's current reading is young enough to describe a turn
+    /// that started after the one the stream saw end.
+    ///
+    /// A reading the list did not stamp current has no age to compare, and
+    /// without the stream's stamp of the end there is nothing to be younger
+    /// than; neither can reopen the turn.
+    private var listReadingReopens: Bool {
+        guard let readAt = model?.reading(of: sessionId)?.at, let endedAt = lastTurnChangeAt else { return false }
+        return SessionLiveness.readingReopens(endedAt: endedAt, readAt: readAt)
     }
 
     // MARK: Commands
@@ -522,10 +621,7 @@ final class ChatModel: ObservableObject {
         isRunning = true
         agentAttached = true
         publishRows(folded.rows + liveEcho)
-        // The prompt counts as a running turn from the tap, so the header counts
-        // the wait instead of freezing until the Host's first frame lands.
-        turnStartedAt = Date().timeIntervalSince1970 * 1000
-        awaitingTurn = true
+        beginAwaitingTurn()
         refreshState()
         do {
             try await hub.sendPrompt(
@@ -550,6 +646,7 @@ final class ChatModel: ObservableObject {
             turnStartedAt = nil
             awaitingTurn = false
             echo.removeAll { $0.id == localId }
+            awaitingAfterSeq = nil
             if let keys = echoImages.removeValue(forKey: requestId) {
                 photos.forget(keys)
             }
@@ -565,6 +662,18 @@ final class ChatModel: ObservableObject {
                 : describe(error)
             AppLog.error(.chat, "会话 \(sessionId.prefix(8)) 发送失败", detail: describe(error))
         }
+    }
+
+    /// Start the wait for the Turn a prompt just sent will open.
+    ///
+    /// The prompt counts as a running turn from the tap, so the header counts
+    /// the wait instead of freezing until the Host's first frame lands. The
+    /// wait ends on the first `turn/end` the log holds after this point, or on
+    /// the Turn's own start.
+    func beginAwaitingTurn() {
+        turnStartedAt = Date().timeIntervalSince1970 * 1000
+        awaitingTurn = true
+        awaitingAfterSeq = newestSeq
     }
 
     func cancel() async {
@@ -605,21 +714,12 @@ final class ChatModel: ObservableObject {
             // page made of them would leave the reader staring at nothing after
             // a pull. Keep paging until at least one message body appears.
             for _ in 0 ..< 8 {
-                let page: (events: [JSONValue], hasMore: Bool) = if let parentSessionId {
-                    try await hub.pageSubagent(
-                        parentSessionId: parentSessionId,
-                        childSessionId: sessionId,
-                        mode: subagentMode ?? "unknown",
-                        throughSeq: cut,
-                        maxMessages: SessionPageLimit.earlier
-                    )
-                } else {
-                    try await hub.pageEvents(
-                        sessionId: sessionId,
-                        throughSeq: cut,
-                        maxMessages: SessionPageLimit.earlier
-                    )
-                }
+                let page = try await readPage(
+                    hub: hub,
+                    through: cut,
+                    window: .earlier(conversation: HostCapability.conversationView(of: hub.base) == true)
+                )
+                trimmedHistory = trimmedHistory || page.trimmed
                 let known = seenSeqs
                 let older = page.events.filter { event in
                     guard let seq = event["seq"]?.doubleValue else { return true }
@@ -706,15 +806,17 @@ extension ChatModel {
     ///   - attempt: reconnects already spent.
     /// - Returns: the counter the next connection starts from.
     private func followOnce(hub: HubClient, attempt: Int) async throws -> Int {
+        let window = HistoryWindow.opening(conversation: HostCapability.conversationView(of: hub.base))
+        followRequestedView = window.view
         let stream: AsyncThrowingStream<JSONValue, Error> = if let parentSessionId {
             hub.followSubagent(
                 parentSessionId: parentSessionId,
                 childSessionId: sessionId,
                 mode: subagentMode ?? "unknown",
-                maxMessages: SessionPageLimit.opening
+                window: window
             )
         } else {
-            hub.followStream(sessionId: sessionId, maxMessages: SessionPageLimit.opening)
+            hub.followStream(sessionId: sessionId, window: window)
         }
         var current = attempt
         for try await frame in stream {
@@ -782,6 +884,31 @@ extension ChatModel {
         }
     }
 
+    /// One page of history, with what the Host said about the view recorded.
+    /// - Parameters:
+    ///   - hub: the client bound to the paired Host.
+    ///   - through: newest sequence the page ends at.
+    ///   - window: how much the page covers and which events it keeps.
+    /// - Returns: the page's events, whether older records exist, and whether
+    ///   the Host trimmed them to the conversation.
+    private func readPage(
+        hub: HubClient, through: Double, window: HistoryWindow
+    ) async throws -> (events: [JSONValue], hasMore: Bool, trimmed: Bool) {
+        let page = if let parentSessionId {
+            try await hub.pageSubagent(
+                parentSessionId: parentSessionId,
+                childSessionId: sessionId,
+                mode: subagentMode ?? "unknown",
+                throughSeq: through,
+                window: window
+            )
+        } else {
+            try await hub.pageEvents(sessionId: sessionId, throughSeq: through, window: window)
+        }
+        HostCapability.noteConversationView(of: hub.base, echoed: page.view, requested: window.view)
+        return (page.events, page.hasMore, page.view == HistoryWindow.conversation)
+    }
+
     /// Paint history before the socket finishes its handshake: the list's
     /// watermark addresses the newest page, so one short round trip is enough.
     private func loadFirstPage(_ hub: HubClient) async {
@@ -794,23 +921,10 @@ extension ChatModel {
             return
         }
         guard let cursorHint else { return }
+        let window = HistoryWindow.opening(conversation: HostCapability.conversationView(of: hub.base))
         do {
-            let page: (events: [JSONValue], hasMore: Bool) = if let parentSessionId {
-                try await hub.pageSubagent(
-                    parentSessionId: parentSessionId,
-                    childSessionId: sessionId,
-                    mode: subagentMode ?? "unknown",
-                    throughSeq: cursorHint,
-                    maxMessages: SessionPageLimit.opening
-                )
-            } else {
-                try await hub.pageEvents(
-                    sessionId: sessionId,
-                    throughSeq: cursorHint,
-                    maxMessages: SessionPageLimit.opening
-                )
-            }
-            mergeHistory(page.events, hasMore: page.hasMore)
+            let page = try await readPage(hub: hub, through: cursorHint, window: window)
+            mergeHistory(page.events, hasMore: page.hasMore, trimmed: page.trimmed)
         } catch let failure as HubError where failure.isFinal {
             // A refusal the follow stream will repeat; showing it twice would
             // bury the conversation behind two identical reports.
@@ -832,13 +946,24 @@ extension ChatModel {
         case "snapshot":
             isOpening = false
             snapshotCursor = frame["cursor"]?.doubleValue
+            let view = frame["view"]?.stringValue
+            if let hub {
+                HostCapability.noteConversationView(of: hub.base, echoed: view, requested: followRequestedView)
+            }
             let page = (frame["records"]?.arrayValue ?? []).compactMap { $0["event"] }
-            mergeHistory(page, hasMore: frame["hasMore"]?.boolValue ?? false)
+            mergeHistory(page, hasMore: frame["hasMore"]?.boolValue ?? false, trimmed: view == HistoryWindow.conversation)
             pendingStreamText = ""
             streamingText = ""
             agentPreset = frame["header"]?["agentPreset"]?.stringValue
             adoptProjection(frame["projections"])
             isLoadingInitial = false
+            // The opening this screen gave up on has now arrived; the sentence
+            // that reported its silence would otherwise stand over real content.
+            if errorMessage == OpeningDeadline.message {
+                errorMessage = nil
+            }
+            openingWatch?.cancel()
+            openingWatch = nil
         case "event":
             if let event = frame["event"] {
                 merge(event)
@@ -1013,7 +1138,12 @@ extension ChatModel {
     /// - Parameters:
     ///   - page: events oldest first.
     ///   - hasMore: whether the Host holds older records, or nil when unknown.
-    private func mergeHistory(_ page: [JSONValue], hasMore: Bool?, from source: HistorySource = .network) {
+    ///   - source: whether the Host or this phone's cache answered.
+    ///   - trimmed: whether the Host trimmed the page to the conversation.
+    private func mergeHistory(
+        _ page: [JSONValue], hasMore: Bool?, from source: HistorySource = .network, trimmed: Bool = false
+    ) {
+        trimmedHistory = trimmedHistory || trimmed
         defer {
             // A page from the Host closes the opening; a page restored from the
             // cache only paints — the newest messages are still on their way,
@@ -1074,8 +1204,10 @@ extension ChatModel {
             detail: "\(page.count) 条 → 共 \(events.count) 条"
         )
         // A reconnect snapshots only its newest page; anything past it while the
-        // socket was down stays missing unless the hole is paged back in.
-        if let previousNewest,
+        // socket was down stays missing unless the hole is paged back in. A
+        // trimmed log skips a sequence wherever the Host dropped an event, so
+        // its gaps are not missing history and paging them finds nothing.
+        if !trimmedHistory, let previousNewest,
            let snapshotOldest = page.compactMap({ $0["seq"]?.doubleValue }).min(),
            snapshotOldest > previousNewest + 1
         {
@@ -1094,26 +1226,17 @@ extension ChatModel {
         var upper = range.upperBound
         for _ in 0 ..< 8 {
             guard upper >= range.lowerBound else { return }
-            let page: (events: [JSONValue], hasMore: Bool)
+            let read: (events: [JSONValue], hasMore: Bool, trimmed: Bool)
             do {
-                if let parentSessionId {
-                    page = try await hub.pageSubagent(
-                        parentSessionId: parentSessionId,
-                        childSessionId: sessionId,
-                        mode: subagentMode ?? "unknown",
-                        throughSeq: upper,
-                        maxMessages: SessionPageLimit.earlier
-                    )
-                } else {
-                    page = try await hub.pageEvents(
-                        sessionId: sessionId,
-                        throughSeq: upper,
-                        maxMessages: SessionPageLimit.earlier
-                    )
-                }
+                read = try await readPage(
+                    hub: hub,
+                    through: upper,
+                    window: .earlier(conversation: HostCapability.conversationView(of: hub.base) == true)
+                )
             } catch {
                 return
             }
+            let page = (events: read.events, hasMore: read.hasMore)
             let incoming = page.events.filter { event in
                 guard let seq = event["seq"]?.doubleValue else { return true }
                 return !seenSeqs.contains(seq)
@@ -1201,7 +1324,7 @@ extension ChatModel {
         // page against an empty list and merge the result afterwards.
         deliverables = []
         for event in older {
-            apply(event, to: &page)
+            apply(event, to: &page, olderPage: true)
         }
         let olderDeliverables = deliverables
         deliverables = currentDeliverables
@@ -1237,55 +1360,106 @@ extension ChatModel {
 // MARK: - Folding
 
 extension ChatModel {
-    private func apply(_ event: JSONValue, to fold: inout Fold) {
+    /// Fold one event into the rows already built.
+    ///
+    /// - Parameters:
+    ///   - event: one wire event, live or from a history page.
+    ///   - fold: the fold this event extends.
+    ///   - olderPage: whether `fold` is an older page being prepended. An
+    ///     older page cannot describe the newest turn, so its turn frames
+    ///     build rows and usage only and never speak for the stream.
+    private func apply(_ event: JSONValue, to fold: inout Fold, olderPage: Bool = false) {
         let type = event["type"]?.stringValue ?? ""
         let data = event["data"]
         let time = event["time"]?.doubleValue
         switch type {
         case "turn/start", "turn/end":
-            // The stream's own word on this turn, stamped so a list reading
-            // taken before it cannot close it.
-            streamedRunning = type == "turn/start"
-            lastTurnChangeAt = time ?? Date().timeIntervalSince1970 * 1000
-            if let model {
-                model.noteLiveTurn(sessionId: sessionId, running: type == "turn/start", at: lastTurnChangeAt)
-                if type == "turn/end" {
-                    model.refreshSessionsAfterTurnEnd()
+            let running = type == "turn/start"
+            if !olderPage {
+                // The stream's own word on this turn, stamped so a list reading
+                // taken before it cannot close it.
+                streamedRunning = running
+                lastTurnChangeAt = time ?? Date().timeIntervalSince1970 * 1000
+                model?.noteLiveTurn(sessionId: sessionId, running: running, at: lastTurnChangeAt)
+            }
+            fold.sawTurn = true
+            fold.running = running
+            if running {
+                fold.lastTurnFailure = nil
+                if let turn = data?["turn"]?.doubleValue {
+                    fold.turn = finiteInt(turn)
+                }
+                // The Host's own clock is the only start both screens agree on; a
+                // frame without one still leaves the phase countable.
+                let start = time ?? Date().timeIntervalSince1970 * 1000
+                fold.turnStartedAt = start
+                fold.ensureBucket(fold.turn)
+                fold.buckets[fold.turn]?.startedAt = start
+                fold.withFacts(of: fold.turn) { facts in
+                    facts.startedAt = start
+                    facts.outcome = .running
+                }
+            } else {
+                fold.lastTurnEndSeq = event["seq"]?.doubleValue ?? fold.lastTurnEndSeq
+                if let start = fold.turnStartedAt, let time, time >= start {
+                    fold.lastTurnDuration = time - start
+                    fold.buckets[fold.turn]?.endedAt = time
+                }
+                fold.turnStartedAt = nil
+                fold.runningTool = nil
+                let failure = Self.turnFailure(data)
+                fold.lastTurnFailure = failure
+                let outcome: TurnFacts.Outcome = switch data?["reason"]?["kind"]?.stringValue {
+                case "error": .failed(failure)
+                case "completed", "max-tokens": .completed
+                default: .stopped
+                }
+                fold.withFacts(of: fold.turn) { facts in
+                    facts.endedAt = time
+                    facts.outcome = outcome
                 }
             }
         case "user/message":
             appendUserMessage(event, data, time: time, to: &fold)
         case "assistant/message":
+            // A step that only reasoned leaves no row, but it is still a step
+            // the Turn took.
+            fold.withFacts(of: Self.turn(of: data) ?? fold.turn) { facts in
+                if let step = data?["step"]?.doubleValue {
+                    facts.steps.insert(finiteInt(step))
+                }
+            }
             appendAssistantMessage(event, data, time: time, to: &fold)
         case "tool/call":
+            fold.withFacts(of: Self.turn(of: data) ?? fold.turn) { facts in
+                if let step = data?["step"]?.doubleValue {
+                    facts.steps.insert(finiteInt(step))
+                }
+                if let name = data?["name"]?.stringValue {
+                    facts.tools.append(name)
+                }
+            }
             appendToolCall(data, time: time, to: &fold)
         case "tool/result":
             settleToolResult(data, time: time, to: &fold)
-        case "turn/start":
-            if let turn = data?["turn"]?.doubleValue {
-                fold.turn = finiteInt(turn)
-            }
-            fold.running = true
-            fold.sawTurn = true
-            // The Host's own clock is the only start both screens agree on; a
-            // frame without one still leaves the phase countable.
-            let start = time ?? Date().timeIntervalSince1970 * 1000
-            fold.turnStartedAt = start
-            fold.ensureBucket(fold.turn)
-            fold.buckets[fold.turn]?.startedAt = start
-        case "turn/end":
-            if let start = fold.turnStartedAt, let time, time >= start {
-                fold.lastTurnDuration = time - start
-                fold.buckets[fold.turn]?.endedAt = time
-            }
-            fold.turnStartedAt = nil
-            fold.running = false
-            fold.sawTurn = true
         case "deliverables/presented":
             collectDeliverables(event, data)
         default:
             return
         }
+    }
+
+    /// The failure of a `turn/end` the Host ended with an error, condensed for
+    /// the status line.
+    /// - Parameter data: the event's `data`, carrying `reason`.
+    /// - Returns: the line the status shows, or nil for a turn that did not
+    ///   fail.
+    private static func turnFailure(_ data: JSONValue?) -> String? {
+        guard data?["reason"]?["kind"]?.stringValue == "error" else { return nil }
+        return TurnFailure.line(
+            code: data?["reason"]?["error"]?["code"]?.stringValue,
+            message: data?["reason"]?["error"]?["message"]?.stringValue ?? ""
+        )
     }
 
     /// Append the owner's own words, without the memory block the phone added.
@@ -1560,6 +1734,16 @@ extension ChatModel {
         // A prompt this phone sent keeps the turn running until the Host opens it,
         // even when history already holds a settled turn: `sawTurn` alone would
         // flip the composer back to Send during the HTTP round trip.
+        //
+        // A Turn that opened and closed between two publishes leaves no start
+        // for the header to read below, and `awaitingTurn` kept the turn
+        // "running" on its own account, so the wait never ended: the composer
+        // offered Stop and the header counted for good. The Turn's end, past
+        // the sequence the prompt left at, ends the wait.
+        if let since = awaitingAfterSeq, folded.lastTurnEndSeq > since {
+            awaitingTurn = false
+            awaitingAfterSeq = nil
+        }
         let running = folded.running || awaitingTurn || (!folded.sawTurn && (isRunning || seededRunning))
         // The log's own turn frames outrank the list's flag: a turn this screen
         // has seen end must not keep the composer in Stop because the list row
@@ -1581,6 +1765,9 @@ extension ChatModel {
         }
         if lastTurnDuration != folded.lastTurnDuration {
             lastTurnDuration = folded.lastTurnDuration
+        }
+        if lastTurnFailure != folded.lastTurnFailure {
+            lastTurnFailure = folded.lastTurnFailure
         }
         refreshState()
     }
@@ -1754,6 +1941,7 @@ extension ChatModel {
                 let owned: [ChatItem] = switch entry {
                 case let .single(item): [item]
                 case let .process(hole): hole.notes + hole.steps
+                case let .turn(turn): turn.rows
                 }
                 guard matched + owned.count <= rows.count,
                       zip(owned, rows[matched ..< matched + owned.count])
@@ -1781,28 +1969,56 @@ extension ChatModel {
 
     /// Group the rows that are not already drawn as closed entries.
     ///
-    /// The tail starts at or after the previous grouping's last `single` entry,
-    /// so no hole is open at its first row.
+    /// Rows recorded inside a Turn fold into one Turn entry: the prompt, what
+    /// the Agent said on the way, and its last words as the conclusion. A row
+    /// outside any Turn, or one the transcript keeps for another purpose, stays
+    /// a plain row.
     /// - Parameter tail: the rows after the closed entries.
     /// - Returns: the entries for those rows.
     private func groupTail(_ tail: [ChatItem]) -> [TranscriptEntry] {
         var entries: [TranscriptEntry] = []
-        var notes: [ChatItem] = []
-        var pending: [ChatItem] = []
-        for item in tail {
-            switch item.kind {
-            case .user, .notice:
-                flushHole(&notes, &pending, into: &entries, rows: tail)
-                entries.append(.single(item))
-            case .assistant:
-                flushHole(&notes, &pending, into: &entries, rows: tail)
-                notes.append(item)
-            default:
-                pending.append(item)
-            }
+        var turnRows: [ChatItem] = []
+        var turnNumber = 0
+        func flushTurn() {
+            guard !turnRows.isEmpty else { return }
+            entries.append(turnEntry(turnRows, number: turnNumber))
+            turnRows.removeAll()
         }
-        flushHole(&notes, &pending, into: &entries, rows: tail)
+        for item in tail {
+            guard let turn = item.turn, turn > 0, item.kind == .user || item.kind == .assistant else {
+                flushTurn()
+                entries.append(.single(item))
+                continue
+            }
+            if turn != turnNumber {
+                flushTurn()
+                turnNumber = turn
+            }
+            turnRows.append(item)
+        }
+        flushTurn()
         return entries
+    }
+
+    /// One Turn's rows as the entry that draws them.
+    /// - Parameters:
+    ///   - rows: the Turn's prompt and visible answers, in log order.
+    ///   - number: the Turn's number in the log.
+    /// - Returns: the Turn entry, closed unless the reader opened it.
+    private func turnEntry(_ rows: [ChatItem], number: Int) -> TranscriptEntry {
+        let answers = rows.filter { $0.kind == .assistant }
+        let facts = folded.turnFacts[number] ?? TurnFacts()
+        // A Turn that failed or was stopped reached no conclusion: everything
+        // it said is process, and its line says how it ended.
+        let concluded = facts.outcome == .completed || facts.outcome == .running
+        return .turn(TurnEntry(
+            number: number,
+            prompt: rows.first { $0.kind == .user },
+            process: concluded ? Array(answers.dropLast()) : answers,
+            conclusion: concluded ? answers.last : nil,
+            facts: facts,
+            open: foldChoices["turn-\(number)"] ?? false
+        ))
     }
 
     /// Rows one hole owns, notes first then steps, in the order they were drawn.
@@ -1862,54 +2078,6 @@ extension ChatModel {
             cursor += 1
         }
         return true
-    }
-
-    /// Draw one turn's narration, then its folded calls, at this position.
-    ///
-    /// Rows with no call of their own — a turn that only talked, or context the
-    /// harness injected — stay plain rows instead of hiding under a "工具调用"
-    /// line with nothing behind it.
-    ///
-    /// The drawn fold follows the turn: the calls of a turn that is still
-    /// calling stay open, and they fold as soon as it narrates or answers,
-    /// whether the reader folded them by hand or the answer completed after the
-    /// stream stopped.
-    /// - Parameters:
-    ///   - notes: narration rows collected since the last flush; emptied here.
-    ///   - pending: call and context rows collected since the last flush;
-    ///     emptied here.
-    ///   - entries: the entry list being built.
-    ///   - rows: the full row list, for the running-turn check.
-    private func flushHole(
-        _ notes: inout [ChatItem],
-        _ pending: inout [ChatItem],
-        into entries: inout [TranscriptEntry],
-        rows: [ChatItem]
-    ) {
-        defer {
-            notes.removeAll()
-            pending.removeAll()
-        }
-        entries.append(contentsOf: notes.map { .single($0) })
-        guard !pending.isEmpty else { return }
-        guard pending.contains(where: { $0.kind == .tool }) else {
-            entries.append(contentsOf: pending.map { .single($0) })
-            return
-        }
-        let lastId = rows.last?.id
-        // Some row of this group is the newest one on the page: the turn is
-        // writing into it, not past it.
-        let running = isRunning && ((pending.last?.id ?? notes.last?.id) == lastId)
-        // A live turn's calls stay open while it calls, whatever else the turn
-        // wrote first: the work happening now is what the reader is watching.
-        let live = running && pending.last?.id == lastId
-        entries.append(.process(ProcessFolding.hole(
-            notes: notes,
-            steps: pending,
-            live: live,
-            running: running,
-            remembered: nil
-        )))
     }
 
     /// Prompts this phone sent that the durable log does not hold yet.
@@ -2068,8 +2236,19 @@ extension ChatModel {
         /// Fold one live event the way the stream does, then publish at once so
         /// a test reads the settled transcript without waiting for the flush.
         /// - Parameter event: one wire event.
-        func debugMerge(_ event: JSONValue) {
+        /// - Parameters:
+        ///   - event: one live frame's event.
+        ///   - publish: whether to publish at once; false folds it into the
+        ///     next publish, as a burst of frames is folded between two.
+        func debugMerge(_ event: JSONValue, publish: Bool = true) {
             merge(event)
+            if publish {
+                flush()
+            }
+        }
+
+        /// Publish what `debugMerge(_:publish: false)` folded.
+        func debugFlush() {
             flush()
         }
 
@@ -2090,6 +2269,11 @@ extension ChatModel {
         /// - Parameter page: events before the oldest one held, oldest first.
         func debugPrependOlderPage(_ page: [JSONValue]) {
             adoptOlderPage(page)
+        }
+
+        /// Which follow generation is current; `stop` and `start` each open one.
+        var debugFollowGeneration: Int {
+            generation
         }
     }
 #endif
