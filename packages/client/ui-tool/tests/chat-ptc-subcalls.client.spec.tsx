@@ -134,7 +134,11 @@ async function bench(snapshot: ChatSnapshot) {
   const layout = { openDetails: vi.fn(), closeDetails: vi.fn() }
   const openWorkspacePath = vi.fn(async () => ({ ok: true, value: { opened: true } }))
   ctx.provide('layout', layout as never)
-  const sidebarRight = { openResource: vi.fn<(address: string) => void>() }
+  // The Sidebar the click reaches: its Session is the one the column draws.
+  const sidebarRight = {
+    openResource: vi.fn<(address: string) => void>(),
+    mounted: createSnapshotStore<SessionId | undefined>(SID),
+  }
   ctx.provide('sidebarRight', sidebarRight as never)
   ctx.provide('uiWorkspace', {} as never)
   runtime.remote.provideNamespaces({ session: { openWorkspacePath } })

@@ -4,11 +4,11 @@ import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react'
 import type { InjectFace, PropsLocale, PropsRuntime } from '@tomato/client-ui-slots'
 import {
   Button, IconCloseOutlineMedium, IconPauseOutlineMedium, IconPlayOutlineMedium,
-  IconPlusOutlineMedium, IconSendOutlineMedium, type MarkdownLabels, MarkdownText,
+  IconPlusOutlineMedium, IconSendOutlineMedium, IconTrashOutlineMedium, type MarkdownLabels, MarkdownText,
   MenuSurface, useAnchoredMaxHeight, useDismissOnOutsidePointer,
 } from '@tomato/client-ui-primitives'
 import type {
-  RoomMemberId, RoomMemberSpec, RoomMessage, RoomSpec, RoomWorkRecord,
+  Room, RoomMemberId, RoomMemberSpec, RoomMessage, RoomSpec, RoomWorkRecord,
 } from '@tomato/api-robot-room-controller/types'
 import { roomSpecWithDefaults } from './room-spec.ts'
 import { WORK_TEAM_NS } from './work-team-locales.ts'
@@ -115,6 +115,8 @@ export function WorkTeamPage(props: WorkTeamPageProps): ReactNode {
   const [mentionRequest, setMentionRequest] = useState<MentionRequest>()
   const [mentionActive, setMentionActive] = useState(0)
   const [error, setError] = useState<string>()
+  const [deleting, setDeleting] = useState<Room>()
+  const [deleteBusy, setDeleteBusy] = useState(false)
   const [expanded, setExpanded] = useState<ReadonlySet<string>>(new Set())
   const [draftName, setDraftName] = useState('')
   const [draftCharter, setDraftCharter] = useState('')
@@ -182,14 +184,31 @@ export function WorkTeamPage(props: WorkTeamPageProps): ReactNode {
     if (room === undefined) { setMessages([]); return }
     let live = true
     let reading = false
+    let cursor = 0
+    let misses = 0
     const read = async (): Promise<void> => {
       if (reading) return
       reading = true
-      const result = await actions.messages({ room: room.id, limit: 500 })
+      const result = await actions.messages({ room: room.id, ...cursor === 0 ? {} : { afterSeq: cursor }, limit: 500 })
       reading = false
       if (!live) return
-      if (result.ok) setMessages(result.value)
-      else setError(result.error.message)
+      if (!result.ok) {
+        // Keep the last log and retry; only a repeated outage becomes a page error.
+        misses += 1
+        if (misses >= 3) setError(result.error.message)
+        return
+      }
+      misses = 0
+      setError(undefined)
+      if (cursor === 0) {
+        setMessages(result.value)
+      } else if (result.value.length > 0) {
+        setMessages((current) => {
+          const known = new Set(current.map(message => message.id))
+          return [...current, ...result.value.filter(message => !known.has(message.id))]
+        })
+      }
+      cursor = result.value.at(-1)?.seq ?? cursor
     }
     void read()
     const timer = setInterval(() => { void read() }, 1000)
@@ -200,6 +219,7 @@ export function WorkTeamPage(props: WorkTeamPageProps): ReactNode {
     if (room === undefined || drawer === undefined || drawer.kind === 'settings') return
     let live = true
     let reading = false
+    let misses = 0
     const read = async (): Promise<void> => {
       if (reading) return
       reading = true
@@ -208,8 +228,15 @@ export function WorkTeamPage(props: WorkTeamPageProps): ReactNode {
       reading = false
       if (!live) return
       setWorkLoading(false)
-      if (result.ok) setWork(result.value)
-      else setError(result.error.message)
+      if (!result.ok) {
+        // A transient ticket-table read keeps its previous rows.
+        misses += 1
+        if (misses >= 3) setError(result.error.message)
+        return
+      }
+      misses = 0
+      setWork(result.value)
+      setError(undefined)
     }
     void read()
     const timer = setInterval(() => { void read() }, 2000)
@@ -234,6 +261,34 @@ export function WorkTeamPage(props: WorkTeamPageProps): ReactNode {
   }, [mentionRequest, mentionActiveIndex, mentionCandidates.length, mentionListId])
 
   const reportError = (detail: string): void => { setError(t('notice.failed', { detail })) }
+  // The provider refuses a room that still owns work; each condition keeps its
+  // own sentence instead of showing the provider's wording.
+  const refusalCopy = (reason: string): string | undefined => reason === 'running'
+    ? t('delete.refused.running')
+    : reason === 'queued' ? t('delete.refused.queued')
+      : reason === 'paused' ? t('delete.refused.paused')
+        : reason === 'tripped' ? t('delete.refused.tripped') : undefined
+  const confirmDelete = async (): Promise<void> => {
+    const target = deleting
+    if (target === undefined || deleteBusy) return
+    setDeleteBusy(true)
+    const result = await actions.remove({ room: target.id })
+    setDeleteBusy(false)
+    if (!result.ok) {
+      setDeleting(undefined)
+      const refusal = result.error.code === 'room/busy' ? refusalCopy(result.error.details.reason) : undefined
+      setError(refusal ?? t('notice.failed', { detail: result.error.message }))
+      return
+    }
+    setDeleting(undefined)
+    // The deleted room's neighbour keeps the page usable: the list order decides.
+    const index = rooms.findIndex(candidate => candidate.id === target.id)
+    const remaining = rooms.filter(candidate => candidate.id !== target.id)
+    setSelected(remaining[Math.max(0, Math.min(index, remaining.length - 1))]?.id)
+    setDrawer(undefined)
+    setMessages([])
+    setWork([])
+  }
 
   const updateMention = (value: string, caret: number | null): void => {
     setMentionRequest(caret === null ? undefined : mentionAt(value, caret))
@@ -439,25 +494,35 @@ export function WorkTeamPage(props: WorkTeamPageProps): ReactNode {
           ) : rooms.map((candidate) => {
             const supervisor = candidate.spec.members.find(member => member.id === candidate.spec.routing.coordinator)
             return (
-              <button
-                type="button"
-                key={candidate.id}
-                className={`${css.teamItem} ${candidate.id === room?.id ? css.teamItemActive : ''}`}
-                onClick={() => { setSelected(candidate.id); setDrawer(undefined); setSidebarOpen(false); setMentionRequest(undefined) }}
-              >
-                <span className={css.teamAvatar}>{initial(candidate.spec.name)}</span>
-                <span className={css.teamCopy}>
-                  <span className={css.teamNameRow}>
-                    <strong title={candidate.spec.name}>{candidate.spec.name}</strong>
-                    <time>{timeOf(candidate.updatedAt)}</time>
+              <div key={candidate.id} className={css.teamRow}>
+                <button
+                  type="button"
+                  className={`${css.teamItem} ${candidate.id === room?.id ? css.teamItemActive : ''}`}
+                  onClick={() => { setSelected(candidate.id); setDrawer(undefined); setSidebarOpen(false); setMentionRequest(undefined) }}
+                >
+                  <span className={css.teamAvatar}>{initial(candidate.spec.name)}</span>
+                  <span className={css.teamCopy}>
+                    <span className={css.teamNameRow}>
+                      <strong title={candidate.spec.name}>{candidate.spec.name}</strong>
+                      <time>{timeOf(candidate.updatedAt)}</time>
+                    </span>
+                    <span className={css.teamMission} title={candidate.spec.charter}>{candidate.spec.charter}</span>
+                    <span className={css.teamMeta}>
+                      <span>{t('header.supervisor')} · {supervisor === undefined ? '—' : memberName(supervisor)}</span>
+                      <span>{t('sidebar.members', { count: candidate.spec.members.length })}</span>
+                    </span>
                   </span>
-                  <span className={css.teamMission} title={candidate.spec.charter}>{candidate.spec.charter}</span>
-                  <span className={css.teamMeta}>
-                    <span>{t('header.supervisor')} · {supervisor === undefined ? '—' : memberName(supervisor)}</span>
-                    <span>{t('sidebar.members', { count: candidate.spec.members.length })}</span>
-                  </span>
-                </span>
-              </button>
+                </button>
+                <button
+                  type="button"
+                  className={css.teamDelete}
+                  aria-label={t('delete.label', { name: candidate.spec.name })}
+                  title={t('delete.label', { name: candidate.spec.name })}
+                  onClick={() => { setDeleting(candidate) }}
+                >
+                  <IconTrashOutlineMedium size={14} />
+                </button>
+              </div>
             )
           })}
         </div>
@@ -824,6 +889,44 @@ export function WorkTeamPage(props: WorkTeamPageProps): ReactNode {
           </form>
         </div>
       ) : null}
+
+      {deleting === undefined ? null : (
+        <div className={css.modalLayer}>
+          {/* The backdrop dismisses a click outside the dialog; keyboard users
+              close it with the header control or the footer's cancel. */}
+          <div
+            className={css.modalBackdrop}
+            aria-hidden="true"
+            onClick={() => { if (!deleteBusy) setDeleting(undefined) }}
+          />
+          <div className={css.modal} role="dialog" aria-modal="true" aria-label={t('delete.title')}>
+            <div className={css.modalHeader}>
+              <div>
+                <h3>{t('delete.title')}</h3>
+                <p>{t('delete.body', { name: deleting.spec.name })}</p>
+                <p>{t('delete.members', { count: deleting.spec.members.length })}</p>
+              </div>
+              <button
+                type="button"
+                className={css.iconButton}
+                aria-label={t('common.close')}
+                disabled={deleteBusy}
+                onClick={() => { setDeleting(undefined) }}
+              >
+                <IconCloseOutlineMedium />
+              </button>
+            </div>
+            <div className={css.modalFooter}>
+              <Button type="button" variant="outline" disabled={deleteBusy} onClick={() => { setDeleting(undefined) }}>
+                {t('common.cancel')}
+              </Button>
+              <Button type="button" className={css.dangerAction} disabled={deleteBusy} onClick={() => { void confirmDelete() }}>
+                {deleteBusy ? t('delete.busy') : t('delete.confirm')}
+              </Button>
+            </div>
+          </div>
+        </div>
+      )}
 
       {error === undefined ? null : <div className={css.errorToast} role="alert"><span>{error}</span><button type="button" aria-label={t('common.close')} onClick={() => { setError(undefined) }}><IconCloseOutlineMedium /></button></div>}
     </div>

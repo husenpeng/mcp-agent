@@ -31,8 +31,7 @@
       "inject": [
         "@tomato/api-remotes",
         "@tomato/client-locale",
-        "@tomato/client-ui-plugin-manager",
-        "@tomato/plugin-tomato-market"
+        "@tomato/client-ui-plugin-manager"
       ],
       "platform": "web"
     }

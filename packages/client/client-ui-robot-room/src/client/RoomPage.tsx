@@ -201,30 +201,71 @@ export function RoomPage(props: RoomPageProps): ReactNode {
   useEffect(() => {
     if (room === undefined) { setMessages([]); return }
     let live = true
+    let reading = false
+    let cursor = 0
+    let misses = 0
     const read = async (): Promise<void> => {
-      const result = await actions.messages({ room: room.id, limit: 500 })
+      // One poll in flight: a slow Host must not stack requests until the carrier throws.
+      if (reading) return
+      reading = true
+      const result = await actions.messages({ room: room.id, ...cursor === 0 ? {} : { afterSeq: cursor }, limit: 500 })
+      reading = false
       if (!live) return
-      if (result.ok) { setMessages(result.value); setError(undefined) }
-      else setError(result.error.message)
+      if (!result.ok) {
+        // A dropped carrier is a transient outage until it repeats; the log stays readable.
+        misses += 1
+        if (misses >= 3) setError(result.error.message)
+        return
+      }
+      misses = 0
+      setError(undefined)
+      if (cursor === 0) {
+        setMessages(result.value)
+      } else if (result.value.length > 0) {
+        setMessages((current) => {
+          const known = new Set(current.map(message => message.id))
+          return [...current, ...result.value.filter(message => !known.has(message.id))]
+        })
+      }
+      cursor = result.value.at(-1)?.seq ?? cursor
     }
     void read()
     const timer = setInterval(() => { void read() }, 1000)
     return () => { live = false; clearInterval(timer) }
   }, [room?.id, actions])
 
-  const loadWork = async (roomId: Room['id']): Promise<void> => {
+  const loadWork = async (roomId: Room['id']): Promise<string | undefined> => {
     setWorkLoading(true)
     const result = await actions.work({ room: roomId })
     setWorkLoading(false)
-    if (result.ok) { setWork(result.value); setError(undefined) }
-    else setError(result.error.message)
+    if (!result.ok) return result.error.message
+    setWork(result.value)
+    return undefined
   }
 
   useEffect(() => {
     if (view !== 'tickets' || room === undefined) return
-    void loadWork(room.id)
-    const timer = setInterval(() => { void loadWork(room.id) }, 2000)
-    return () => { clearInterval(timer) }
+    let live = true
+    let reading = false
+    let misses = 0
+    const read = async (): Promise<void> => {
+      if (reading) return
+      reading = true
+      const failure = await loadWork(room.id)
+      reading = false
+      if (!live) return
+      if (failure === undefined) {
+        misses = 0
+        setError(undefined)
+        return
+      }
+      // The ticket table keeps its last read through a transient outage.
+      misses += 1
+      if (misses >= 3) setError(failure)
+    }
+    void read()
+    const timer = setInterval(() => { void read() }, 2000)
+    return () => { live = false; clearInterval(timer) }
   }, [view, room?.id, actions])
 
   useEffect(() => {
@@ -247,8 +288,7 @@ export function RoomPage(props: RoomPageProps): ReactNode {
     if (result.ok) {
       setText('')
       setToast(t('toast.posted'))
-      const refreshed = await actions.messages({ room: room.id, limit: 500 })
-      if (refreshed.ok) setMessages(refreshed.value)
+      // The incremental poll appends the posted message on its next tick.
     } else {
       setError(result.error.message)
     }
@@ -1136,6 +1176,21 @@ function MemberEditor(props: {
           <div className={css.group}>
             <h4>{t('member.edit.identity')}</h4>
             <label className={css.field}><span>{t('member.edit.name')}</span><input value={draft.displayName ?? ''} onChange={(event) => { update((next) => { next.displayName = event.target.value }) }} /></label>
+            <label className={css.field}>
+              <span>{t('member.edit.workspace')}</span>
+              <input
+                value={draft.workspaceRoot ?? ''}
+                placeholder={room.spec.workspaceRoot ?? ''}
+                onChange={(event) => {
+                  update((next) => {
+                    const value = event.target.value.trim()
+                    if (value === '') delete next.workspaceRoot
+                    else next.workspaceRoot = value
+                  })
+                }}
+              />
+              <span className={css.hint}>{t('member.edit.workspaceHint')}</span>
+            </label>
             <div className={css.swatches}>
               {COLORS.map(color => (
                 <button key={color} className={`${css.swatch} ${draft.color === color ? css.swatchOn : ''}`} style={{ background: color }} onClick={() => { update((next) => { next.color = color }) }} />

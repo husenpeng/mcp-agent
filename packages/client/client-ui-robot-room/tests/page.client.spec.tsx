@@ -104,6 +104,7 @@ const face: RoomInjected = {
     relaxOnce: async () => ({ ok: true, value: room }),
     endEpisode: async () => ({ ok: true, value: room }),
     approve: async () => ({ ok: true, value: room }),
+    remove: async () => ({ ok: true, value: undefined }),
   },
   openRobots: () => {},
   openSession: () => {},

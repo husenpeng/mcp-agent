@@ -68,6 +68,8 @@ export interface RoomActions {
   endEpisode(request: RoomTargetRequest): Promise<RemoteResult<Room>>
   /** Decide one approval. */
   approve(request: RoomApprovalRequest): Promise<RemoteResult<Room>>
+  /** Delete one room and every record it produced. */
+  remove(request: RoomTargetRequest): Promise<RemoteResult<void>>
 }
 
 /** Face injected into the page. */

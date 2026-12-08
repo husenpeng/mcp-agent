@@ -58,6 +58,12 @@ it('blocks the save while a draft is invalid or one is in flight, and reports a 
 
   renderForm({ dirty: true, failed: true })
   expect(screen.getByRole('status').textContent).toBe(labels.saveFailed)
+  cleanup()
+
+  // The Host's own refusal reason shows verbatim beside the generic line.
+  renderForm({ dirty: true, failed: true, failureDetail: 'Configuration plugin is no longer active' })
+  expect(screen.getByRole('status').textContent)
+    .toBe(`${labels.saveFailed}Configuration plugin is no longer active`)
 })
 
 it('says the document is read-only over the controls', () => {

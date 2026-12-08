@@ -223,6 +223,17 @@
   padding: 16px;
 }
 
+/* The configuration page owns its full-bleed top bar and scroll container. */
+.configMain {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+  overflow: hidden;
+  padding: 0;
+}
+
 .detail {
   display: flex;
   flex: 1;

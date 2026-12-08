@@ -88,7 +88,11 @@ async function bench(nodes: ToolResultNode[]) {
   const layout = { openDetails: vi.fn(), closeDetails: vi.fn() }
   runtime.ctx.provide('connection', { state: createSnapshotStore('connected') } as never)
   runtime.ctx.provide('layout', layout)
-  const sidebarRight = { openResource: vi.fn<(address: string) => void>() }
+  // The Sidebar the click reaches: its Session is the one the column draws.
+  const sidebarRight = {
+    openResource: vi.fn<(address: string) => void>(),
+    mounted: createSnapshotStore<SessionId | undefined>(SID),
+  }
   runtime.ctx.provide('sidebarRight', sidebarRight as never)
   runtime.ctx.provide('uiWorkspace', {
     openWorkspace: vi.fn(async (_workspaceId: WorkspaceId, beforeOpen: (id: SessionId) => void) => {

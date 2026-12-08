@@ -45,6 +45,13 @@ import { ApiKeyInput } from './ApiKeyInput.tsx'
 import { RetryPolicyEditor, retryPolicyDefaults, retryPolicyFailure } from './RetryPolicyEditor.tsx'
 import styles from './ModelsSection.module.css'
 
+/** Labels of known content-filter behaviors; any other choice renders verbatim. */
+const CONTENT_FILTER_BEHAVIOR_LABELS: ReadonlyMap<string, keyof typeof en> = new Map([
+  ['retry', 'contentFilterBehaviorRetry'],
+  ['truncate', 'contentFilterBehaviorTruncate'],
+  ['error', 'contentFilterBehaviorError'],
+])
+
 /** Per-adapter-family curated field sets (unknown namespaces get the hint alone). */
 type EditorLayout = 'deepseek' | 'pi-ai' | 'unknown'
 
@@ -273,6 +280,20 @@ export function ProviderEditor(props: ProviderEditorProps): ReactNode {
     () => layout === 'unknown' ? undefined : schema.nodeAtPath(root, [...settingsPath, 'retryPolicy']),
     [layout, root, schema, settingsPath],
   )
+  const contentFilterNode = useMemo(
+    () => layout === 'pi-ai' ? schema.nodeAtPath(root, [...settingsPath, 'contentFilterBehavior']) : undefined,
+    [layout, root, schema, settingsPath],
+  )
+  const contentFilterChoices = useMemo(() => (contentFilterNode?.list ?? []).flatMap((branch) => {
+    const value: unknown = branch.type === 'const' ? branch.value : undefined
+    return typeof value === 'string' ? [value] : []
+  }), [contentFilterNode])
+  const contentFilterInherited = (() => {
+    const fromBase = schema.getPath(namespace.base, [...settingsPath, 'contentFilterBehavior'])
+    if (typeof fromBase === 'string' && contentFilterChoices.includes(fromBase)) return fromBase
+    const fromMeta: unknown = contentFilterNode?.meta.default
+    return typeof fromMeta === 'string' ? fromMeta : contentFilterChoices[0]
+  })()
   const retryDefaults = retryNode === undefined
     ? undefined
     : retryPolicyDefaults(schema, retryNode, schema.getPath(namespace.base, [...settingsPath, 'retryPolicy']))
@@ -597,6 +618,38 @@ export function ProviderEditor(props: ProviderEditorProps): ReactNode {
                 </div>
               )
               : null}
+            {contentFilterChoices.length === 0
+              ? null
+              : (() => {
+                const storedBehavior = stringAt(draft, 'contentFilterBehavior')
+                const labelOf = (value: string): string => {
+                  const key = CONTENT_FILTER_BEHAVIOR_LABELS.get(value)
+                  return key === undefined ? value : t(key)
+                }
+                const inheritedLabel = labelOf(contentFilterInherited as string)
+                return (
+                  <div className={styles['field']}>
+                    <span className={styles['fieldLabel']}>{t('contentFilterBehavior')}</span>
+                    <select
+                      className={`${styles['input']} ${styles['selectInput']}`}
+                      value={storedBehavior ?? ''}
+                      aria-label={t('contentFilterBehavior')}
+                      disabled={disabled}
+                      onChange={(event) => {
+                        setField('contentFilterBehavior', event.target.value === '' ? undefined : event.target.value)
+                      }}
+                    >
+                      <option value="">
+                        {t('contentFilterBehaviorDefault').replace('{behavior}', () => inheritedLabel)}
+                      </option>
+                      {contentFilterChoices.map(choice => (
+                        <option key={choice} value={choice}>{labelOf(choice)}</option>
+                      ))}
+                    </select>
+                    <span className={styles['advancedHint']}>{t('contentFilterBehaviorHint')}</span>
+                  </div>
+                )
+              })()}
             {retryDefaults === undefined
               ? null
               : (

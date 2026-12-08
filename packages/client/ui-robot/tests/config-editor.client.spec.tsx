@@ -14,66 +14,14 @@ const t = makeTranslate({ ...commonZh, ...zh })
 
 type EditorProps = Parameters<typeof RobotConfigEditor>[0]
 
-function mount(
-  issues?: EditorProps['issues'],
-  capabilities?: EditorProps['capabilities'],
-  defaultWorkspaceRoot?: string,
-) {
-  const onSubmit = vi.fn<EditorProps['onSubmit']>()
-  render(
-    <RobotConfigEditor
-      t={t}
-      issues={issues}
-      {...capabilities === undefined ? {} : { capabilities }}
-      {...defaultWorkspaceRoot === undefined ? {} : { defaultWorkspaceRoot }}
-      onSubmit={onSubmit}
-      onCancel={vi.fn()}
-    />,
-  )
-  return { onSubmit }
-}
-
-/** Fill the two required basic fields so a save reaches the provider. */
-function fillBasics(): void {
-  fireEvent.click(screen.getByRole('tab', { name: '基础配置' }))
-  fireEvent.change(screen.getByLabelText('名称'), { target: { value: 'Digest' } })
-  fireEvent.change(screen.getByLabelText('任务目标'), { target: { value: 'Summarize the week' } })
-}
-
-const LISTING: DirectoryListing = {
-  path: '/work/beta',
-  home: '/home/me',
-  crumbs: [{ name: 'beta', path: '/work/beta', hidden: false }],
-  entries: [],
-  truncated: false,
-}
-
-/** Mount the editor with the Host folder calls the browse action needs. */
-function mountWithFolder(capabilities: NonNullable<EditorProps['capabilities']> = CATALOG) {
-  const onSubmit = vi.fn<EditorProps['onSubmit']>()
-  const listDirectory = vi.fn<NonNullable<EditorProps['listDirectory']>>(async () => LISTING)
-  const pickDirectory = vi.fn<NonNullable<EditorProps['pickDirectory']>>(async () => null)
-  render(
-    <RobotConfigEditor
-      t={t}
-      capabilities={capabilities}
-      listDirectory={listDirectory}
-      pickDirectory={pickDirectory}
-      onSubmit={onSubmit}
-      onCancel={vi.fn()}
-    />,
-  )
-  return { onSubmit, listDirectory, pickDirectory }
-}
-
 const CATALOG: NonNullable<EditorProps['capabilities']> = {
-  plugins: [],
+  plugins: [{ value: 'marketing-ops', label: 'marketing-ops' }],
   skills: [
-    { value: 'office-docx', label: 'office-docx', description: 'Create Word documents' },
-    { value: 'instagram-creator-scout', label: 'instagram-creator-scout' },
+    { value: 'creator-scout', label: 'creator-scout' },
+    { value: 'outreach-composer-v2', label: 'outreach-composer-v2' },
   ],
   tools: [{ value: 'read', label: 'read' }, { value: 'bash', label: 'bash', description: 'Run a command' }],
-  mcpServers: [{ value: 'github', label: 'github' }],
+  mcpServers: [{ value: 'playwright-mcp', label: 'playwright-mcp' }],
   workspaceRoots: [{ value: '/work/alpha', label: 'Alpha' }],
   memoryAvailable: true,
 }
@@ -88,242 +36,339 @@ const MODELS: NonNullable<EditorProps['models']> = {
         { model: 'acme-blocked', label: 'Acme Blocked', blockedReason: 'Deployment policy' },
       ],
     },
-    { provider: 'openrouter', label: 'OpenRouter', models: [{ model: 'qwen3', label: 'Qwen 3' }] },
   ],
   defaultLabel: 'DeepSeek / DeepSeek V4 Flash',
   partial: false,
 }
 
-describe('robot configuration scope', () => {
-  it('starts on the four-field basic form and hides every advanced block', () => {
-    mount()
-    const basic = screen.getByRole('tabpanel', { name: '基础配置' })
-    for (const label of ['名称', '描述', '任务目标', '成功标准（每行一条）']) within(basic).getByText(label)
-    expect(within(basic).queryByText('权限预设')).toBeNull()
-    expect(within(basic).queryByText('允许的工具')).toBeNull()
-    expect(screen.queryByRole('tabpanel', { name: '高级配置' })).toBeNull()
-  })
+const LISTING: DirectoryListing = {
+  path: '/work/beta',
+  home: '/home/me',
+  crumbs: [{ name: 'beta', path: '/work/beta', hidden: false }],
+  entries: [],
+  truncated: false,
+}
 
-  it('reveals the six advanced blocks on the advanced tab', () => {
+function mount(props: Partial<EditorProps> = {}) {
+  const onSubmit = vi.fn<EditorProps['onSubmit']>()
+  render(
+    <RobotConfigEditor
+      t={t}
+      onSubmit={onSubmit}
+      onCancel={vi.fn()}
+      {...props}
+    />,
+  )
+  return { onSubmit }
+}
+
+function fillBasics(name = 'Creator Scout', mission = 'List new creators every week'): void {
+  fireEvent.change(screen.getByLabelText('名称'), { target: { value: name } })
+  fireEvent.change(screen.getByLabelText('每次运行做什么 *'), { target: { value: mission } })
+}
+
+function fillCriterion(value = 'Ten creators are listed'): void {
+  fireEvent.click(screen.getByRole('button', { name: /添加一条成功标准/ }))
+  fireEvent.change(screen.getByLabelText('成功标准 1'), { target: { value } })
+}
+
+describe('robot configuration page', () => {
+  it('renders the identity, capability, and runtime cards with the six preflight checks', () => {
     mount()
-    fireEvent.click(screen.getByRole('tab', { name: '高级配置' }))
-    const advanced = screen.getByRole('tabpanel', { name: '高级配置' })
-    for (const heading of ['定位与权限', '目标与执行', '能力与限制', '输入与输出', '记忆', '代理间通信']) {
-      within(advanced).getByText(heading)
+    const main = screen.getByRole('region', { name: '配置表单' })
+    within(main).getByText('身份与任务')
+    within(main).getByText('能力')
+    within(main).getByText('运行环境')
+    const preflight = within(main).getByLabelText('安装预检')
+    for (const label of ['名称待修', '任务未填', '成功标准缺失', '技能引用', '目录未选择', '权限组合']) {
+      within(preflight).getByText(label)
     }
-    within(advanced).getByText('权限预设')
-    expect(screen.queryByRole('tabpanel', { name: '基础配置' })).toBeNull()
+    within(main).getByText('6 项检查 · 2 项通过 · 4 项待修')
+    expect(screen.queryByRole('region', { name: '高级设置' })).toBeNull()
   })
 
-  it('switches to the advanced tab when a rejected field lives there', () => {
-    mount([{ path: 'capability.tools', message: 'tools overlap' }])
-    screen.getByRole('tabpanel', { name: '高级配置' })
-  })
-
-  it('shows a nested model field issue on the advanced tab', () => {
-    mount([{ path: 'goal.model.provider', message: 'model unavailable' }])
-    const advanced = screen.getByRole('tabpanel', { name: '高级配置' })
-    within(advanced).getByText('model unavailable')
-  })
-
-  it('starts a rootless draft in the Workspace the page views', () => {
-    const { onSubmit } = mount(undefined, undefined, '/projects/current')
-    const basic = screen.getByRole('tabpanel', { name: '基础配置' })
-    fireEvent.change(within(basic).getByLabelText('名称'), { target: { value: 'Digest' } })
-    fireEvent.change(within(basic).getByLabelText('任务目标'), { target: { value: 'Summarize the week' } })
-    fireEvent.click(screen.getByRole('button', { name: '保存修改' }))
-    expect(onSubmit.mock.calls[0]![0].capability.workspaceRoots).toEqual(['/projects/current'])
-  })
-
-  it('keeps roots a stored specification already declares', () => {
-    const base = emptyRobotSpec()
-    const initial = { ...base, capability: { ...base.capability, workspaceRoots: ['/work/kept'] } }
-    const onSubmit = vi.fn<EditorProps['onSubmit']>()
-    render(
-      <RobotConfigEditor t={t} initial={initial} defaultWorkspaceRoot="/projects/current" onSubmit={onSubmit} onCancel={vi.fn()} />,
-    )
-    fireEvent.change(screen.getByLabelText('名称'), { target: { value: 'Digest' } })
-    fireEvent.change(screen.getByLabelText('任务目标'), { target: { value: 'Keep the stored root' } })
-    fireEvent.click(screen.getByRole('button', { name: '保存修改' }))
-    expect(onSubmit.mock.calls[0]![0].capability.workspaceRoots).toEqual(['/work/kept'])
-  })
-
-  it('submits the basic fields with the shared defaults', () => {
+  it('saves an incomplete draft without requiring a filled success criteria list', () => {
     const { onSubmit } = mount()
-    const basic = screen.getByRole('tabpanel', { name: '基础配置' })
-    fireEvent.change(within(basic).getByLabelText('名称'), { target: { value: 'Digest' } })
-    fireEvent.change(within(basic).getByLabelText('任务目标'), { target: { value: 'Summarize the week' } })
-    fireEvent.click(screen.getByRole('button', { name: '保存修改' }))
+    fillBasics()
+    fireEvent.click(screen.getByRole('button', { name: '保存草稿' }))
     expect(onSubmit).toHaveBeenCalledOnce()
     expect(onSubmit.mock.calls[0]![0]).toMatchObject({
-      name: 'Digest',
-      goal: {
-        mission: 'Summarize the week',
-        triggers: [{ kind: 'manual' }],
-        strategy: 'plan',
-        budget: { tokens: 100_000, millis: 600_000, cost: 0, toolCalls: 100 },
-      },
-      capability: { permissionPreset: 'workspace-write', sandbox: 'workspace', network: 'any' },
+      name: 'Creator Scout',
+      goal: { mission: 'List new creators every week', strategy: 'plan' },
+      capability: { permissionPreset: 'workspace-write', sandbox: 'workspace' },
     })
-    expect(onSubmit.mock.calls[0]![0].description).toBeUndefined()
+    expect(onSubmit.mock.calls[0]![1]).toEqual({})
   })
 
-  it('refuses to save an empty name or the placeholder mission', () => {
-    const { onSubmit } = mount()
-    const basic = screen.getByRole('tabpanel', { name: '基础配置' })
-    fireEvent.click(screen.getByRole('button', { name: '保存修改' }))
+  it('enables installation only when all six checks pass', () => {
+    const { onSubmit } = mount({ capabilities: CATALOG, defaultWorkspaceRoot: '/work' })
+    const install = screen.getByRole('button', { name: '安装并启用' }) as HTMLButtonElement
+    expect(install.disabled).toBe(true)
+    fillBasics()
+    fillCriterion()
+    expect(install.disabled).toBe(false)
+    fireEvent.click(install)
+    expect(onSubmit).toHaveBeenCalledOnce()
+    expect(onSubmit.mock.calls[0]![1]).toEqual({ install: true })
+    expect(onSubmit.mock.calls[0]![0].goal.successCriteria).toEqual(['Ten creators are listed'])
+  })
+
+  it('reports the name problem in place and refuses to save it', () => {
+    const { onSubmit } = mount({ robotNames: ['Creator Scout', 'Digest'] })
+    fireEvent.change(screen.getByLabelText('名称'), { target: { value: 'x' } })
+    screen.getByText('名称至少需要 2 个字符。')
+    fireEvent.change(screen.getByLabelText('名称'), { target: { value: 'A/B' } })
+    screen.getByText('只能使用字母、数字、空格与连字符。')
+    fireEvent.change(screen.getByLabelText('名称'), { target: { value: 'Digest' } })
+    screen.getByText('已有同名机器人，请换一个名称。')
+    fireEvent.change(screen.getByLabelText('每次运行做什么 *'), { target: { value: 'List creators' } })
+    fireEvent.click(screen.getByRole('button', { name: '保存草稿' }))
     expect(onSubmit).not.toHaveBeenCalled()
-    within(basic).getAllByText('必填')
-    fireEvent.change(within(basic).getByLabelText('名称'), { target: { value: 'Digest' } })
-    fireEvent.change(within(basic).getByLabelText('任务目标'), { target: { value: 'Summarize the week' } })
-    fireEvent.click(screen.getByRole('button', { name: '保存修改' }))
+    fireEvent.change(screen.getByLabelText('名称'), { target: { value: 'New Scout' } })
+    fireEvent.click(screen.getByRole('button', { name: '保存草稿' }))
     expect(onSubmit).toHaveBeenCalledOnce()
   })
-})
 
-describe('robot advanced pickers', () => {
-  const advanced = () => {
-    fireEvent.click(screen.getByRole('tab', { name: '高级配置' }))
-    return screen.getByRole('tabpanel', { name: '高级配置' })
-  }
+  it('lets the edited robot keep its own name', () => {
+    const base = emptyRobotSpec()
+    const initial = { ...base, name: 'Creator Scout' }
+    mount({ initial, robotNames: ['Creator Scout'] })
+    expect(screen.queryByText('已有同名机器人，请换一个名称。')).toBeNull()
+    screen.getByText('可用')
+  })
 
-  it('selects a model from the personal provider catalog and saves the route', () => {
-    const onSubmit = vi.fn<EditorProps['onSubmit']>()
-    render(<RobotConfigEditor t={t} models={MODELS} onSubmit={onSubmit} onCancel={vi.fn()} />)
+  it('adds, judges, and removes success criteria', () => {
+    mount()
+    fillCriterion('效果更好')
+    screen.getByText('需可判断')
+    fireEvent.change(screen.getByLabelText('成功标准 1'), { target: { value: 'Ten creators are listed' } })
+    screen.getByText('可判定')
+    fireEvent.click(screen.getByRole('button', { name: '移除第 1 条成功标准' }))
+    expect(screen.queryByLabelText('成功标准 1')).toBeNull()
+  })
+
+  it('flags an unpublished skill and suggests its v2 replacement', () => {
+    const base = emptyRobotSpec()
+    mount({
+      initial: { ...base, name: 'Creator Scout', capability: { ...base.capability, skills: ['outreach-composer'] } },
+      capabilities: CATALOG,
+    })
+    screen.getByText('outreach-composer · 已下架')
+    screen.getByText('outreach-composer 已下架，移除它或替换为 outreach-composer-v2。')
+  })
+
+  it('adds and removes a skill through the resource picker', () => {
+    const { onSubmit } = mount({ capabilities: CATALOG })
     fillBasics()
-    advanced()
+    fireEvent.click(screen.getByRole('button', { name: /Skills 广场/ }))
+    const dialog = screen.getByRole('dialog', { name: '选择技能' })
+    fireEvent.click(within(dialog).getByRole('button', { name: /creator-scout/ }))
+    fireEvent.click(within(dialog).getByRole('button', { name: /确认使用/ }))
+    screen.getByRole('button', { name: '移除 creator-scout' })
+    fireEvent.click(screen.getByRole('button', { name: '保存草稿' }))
+    expect(onSubmit.mock.calls[0]![0].capability.skills).toEqual(['creator-scout'])
+  })
+
+  it('selects plugins and MCP servers from local catalogs', () => {
+    mount({ capabilities: CATALOG })
+    fillBasics()
+    fireEvent.click(screen.getByRole('button', { name: /选择插件/ }))
+    let dialog = screen.getByRole('dialog', { name: '选择插件' })
+    fireEvent.click(within(dialog).getByRole('button', { name: /marketing-ops/ }))
+    fireEvent.click(within(dialog).getByRole('button', { name: /确认使用/ }))
+    fireEvent.click(screen.getByRole('button', { name: /选择服务器/ }))
+    dialog = screen.getByRole('dialog', { name: '选择 MCP 服务器' })
+    fireEvent.click(within(dialog).getByRole('button', { name: /playwright-mcp/ }))
+    fireEvent.click(within(dialog).getByRole('button', { name: /确认使用/ }))
+    screen.getByRole('button', { name: '移除 marketing-ops' })
+    screen.getByRole('button', { name: '移除 playwright-mcp' })
+  })
+
+  it('starts a rootless draft in the viewed workspace and browses another folder', async () => {
+    const listDirectory = vi.fn(async () => LISTING)
+    const pickDirectory = vi.fn(async () => null)
+    const { onSubmit } = mount({ capabilities: CATALOG, defaultWorkspaceRoot: '/projects/current', listDirectory, pickDirectory })
+    fillBasics()
+    screen.getByText('/projects/current')
+    fireEvent.click(screen.getByRole('button', { name: '选择目录' }))
+    const dialog = screen.getByRole('dialog', { name: '选择工作目录' })
+    fireEvent.click(within(dialog).getByRole('button', { name: '浏览文件夹…' }))
+    const folder = await screen.findByRole('dialog', { name: '浏览文件夹' })
+    await within(folder).findByText('这里没有子文件夹。')
+    fireEvent.click(within(folder).getByRole('button', { name: '选择此文件夹' }))
+    // The browsed folder becomes the first root (the one the robot works in),
+    // and the picker lists it even though the host catalog does not.
+    const picked = within(screen.getByRole('dialog', { name: '选择工作目录' }))
+    expect(picked.getAllByText('/work/beta').length).toBeGreaterThan(0)
+    fireEvent.click(picked.getByRole('button', { name: /确认使用 2 项/ }))
+    screen.getByText(/work\/beta/)
+    fireEvent.click(screen.getByRole('button', { name: '保存草稿' }))
+    expect(onSubmit.mock.calls[0]![0].capability.workspaceRoots).toEqual(['/work/beta', '/projects/current'])
+  })
+
+  it('cancels a browse without changing the list and keeps one row when the same folder is picked twice', async () => {
+    const listDirectory = vi.fn(async () => LISTING)
+    const pickDirectory = vi.fn(async () => null)
+    const { onSubmit } = mount({ capabilities: CATALOG, defaultWorkspaceRoot: '/projects/current', listDirectory, pickDirectory })
+    fillBasics()
+    fireEvent.click(screen.getByRole('button', { name: '选择目录' }))
+    const dialog = screen.getByRole('dialog', { name: '选择工作目录' })
+    fireEvent.click(within(dialog).getByRole('button', { name: '浏览文件夹…' }))
+    const folder = await screen.findByRole('dialog', { name: '浏览文件夹' })
+    await within(folder).findByText('这里没有子文件夹。')
+    fireEvent.click(within(folder).getByRole('button', { name: '取消' }))
+    expect(screen.queryByRole('dialog', { name: '浏览文件夹' })).toBeNull()
+    for (const _attempt of [1, 2]) {
+      fireEvent.click(within(dialog).getByRole('button', { name: '浏览文件夹…' }))
+      const opened = await screen.findByRole('dialog', { name: '浏览文件夹' })
+      await within(opened).findByText('这里没有子文件夹。')
+      fireEvent.click(within(opened).getByRole('button', { name: '选择此文件夹' }))
+    }
+    within(dialog).getByText('已选 2 项')
+    fireEvent.click(within(dialog).getByRole('button', { name: /确认使用 2 项/ }))
+    fireEvent.click(screen.getByRole('button', { name: '保存草稿' }))
+    expect(onSubmit.mock.calls[0]![0].capability.workspaceRoots).toEqual(['/work/beta', '/projects/current'])
+  })
+
+  it('selects a permission card and a sandbox level', () => {
+    const { onSubmit } = mount()
+    fillBasics()
+    fireEvent.click(screen.getByRole('radio', { name: /可写工作区/ }))
+    fireEvent.click(screen.getByRole('radio', { name: '完全隔离' }))
+    fireEvent.click(screen.getByRole('button', { name: '保存草稿' }))
+    expect(onSubmit.mock.calls[0]![0].capability).toMatchObject({ permissionPreset: 'workspace-write', sandbox: 'full' })
+  })
+
+  it('shows permission cards for the deployment presets', () => {
+    mount({ presetOptions: [{ value: 'custom-safe', label: 'Custom safe' }] })
+    screen.getByRole('radio', { name: /Custom safe/ })
+    expect(screen.queryByRole('radio', { name: /不受限/ })).toBeNull()
+  })
+
+  it('writes and clears the per-reply token limit from the main form', () => {
+    const { onSubmit } = mount()
+    fillBasics()
+    const limit = screen.getByLabelText('单次回复 Token 上限')
+    fireEvent.change(limit, { target: { value: '32000' } })
+    fireEvent.click(screen.getByRole('button', { name: '保存草稿' }))
+    expect(onSubmit.mock.calls[0]![0].goal.maxOutputTokens).toBe(32_000)
+    fireEvent.change(limit, { target: { value: '' } })
+    fireEvent.click(screen.getByRole('button', { name: '保存草稿' }))
+    expect(onSubmit.mock.calls[1]![0].goal).not.toHaveProperty('maxOutputTokens')
+  })
+
+  it('rejects an invalid token limit and keeps installation disabled', () => {
+    const { onSubmit } = mount({ capabilities: CATALOG, defaultWorkspaceRoot: '/work' })
+    fillBasics()
+    fillCriterion()
+    const install = screen.getByRole('button', { name: '安装并启用' }) as HTMLButtonElement
+    expect(install.disabled).toBe(false)
+    fireEvent.change(screen.getByLabelText('单次回复 Token 上限'), { target: { value: '0' } })
+    const main = screen.getByRole('region', { name: '配置表单' })
+    within(main).getByText('输出上限必须大于 0。')
+    expect(install.disabled).toBe(true)
+    fireEvent.change(screen.getByLabelText('单次回复 Token 上限'), { target: { value: '2.5' } })
+    within(main).getByText('请输入正整数。')
+    fireEvent.click(screen.getByRole('button', { name: '保存草稿' }))
+    expect(onSubmit).not.toHaveBeenCalled()
+  })
+
+  it('keeps the token limit in the main form rather than the advanced page', () => {
+    mount()
+    fireEvent.click(screen.getByRole('button', { name: /高级设置/ }))
+    const advanced = screen.getByRole('region', { name: '高级设置' })
+    expect(within(advanced).queryByLabelText('单次回复 Token 上限')).toBeNull()
+  })
+
+  it('selects a model route and saves it', () => {
+    const { onSubmit } = mount({ models: MODELS })
+    fillBasics()
     const trigger = screen.getByRole('button', { name: '选择模型 模型' })
-    // An unspecified route runs on the deployment default, named in the trigger.
-    expect(trigger.textContent).toContain('部署默认（DeepSeek / DeepSeek V4 Flash）')
-    fireEvent.click(trigger)
-    const blocked = screen.getByRole('menuitem', { name: /Acme Blocked/ })
-    expect((blocked as HTMLButtonElement).disabled).toBe(true)
-    fireEvent.click(screen.getByRole('menuitem', { name: /Acme Large/ }))
-    expect(trigger.textContent).toContain('Acme Gateway / Acme Large')
-    fireEvent.click(trigger)
-    fireEvent.click(screen.getByRole('menuitem', { name: /部署默认/ }))
-    expect(trigger.textContent).toContain('部署默认（DeepSeek / DeepSeek V4 Flash）')
     fireEvent.click(trigger)
     fireEvent.click(screen.getByRole('menuitem', { name: /Acme Large/ }))
-    fireEvent.click(screen.getByRole('button', { name: '保存修改' }))
+    fireEvent.click(screen.getByRole('button', { name: '保存草稿' }))
     expect(onSubmit.mock.calls[0]![0].goal.model).toEqual({ provider: 'acme', model: 'acme-large' })
   })
 
-  it('keeps the editor usable when the model catalog could not be read', () => {
+  it('renders the advanced design cards and the more-fields heading', () => {
     mount()
+    fireEvent.click(screen.getByRole('button', { name: /高级设置/ }))
+    const advanced = screen.getByRole('region', { name: '高级设置' })
+    within(advanced).getByText('触发器与定时调度')
+    within(advanced).getByText('运行方式、预算与工具门禁')
+    within(advanced).getByText('记忆策略与容量配额')
+    within(advanced).getByText('子代理协作与防环保护')
+    within(advanced).getByText('高级配置防呆拦截与异常状态')
+    within(advanced).getByText('更多规格字段')
+  })
+
+  it('builds a cron plan from the visual weekday and time controls', () => {
+    const base = emptyRobotSpec({ name: 'Creator Scout', mission: 'List creators' })
+    const initial = { ...base, goal: { ...base.goal, triggers: [{ kind: 'cron' as const, expression: '0 9 * * 1', timeZone: 'Asia/Shanghai' }] } }
+    const { onSubmit } = mount({ initial })
+    fireEvent.click(screen.getByRole('button', { name: /高级设置/ }))
+    fireEvent.click(screen.getByRole('button', { name: '周四' }))
+    fireEvent.click(screen.getByRole('button', { name: '每天' }))
+    fireEvent.change(screen.getByLabelText('执行时间'), { target: { value: '10:15' } })
+    fireEvent.click(screen.getByRole('button', { name: '保存草稿' }))
+    expect(onSubmit.mock.calls[0]![0].goal.triggers).toEqual([{ kind: 'cron', expression: '15 10 * * *', timeZone: 'Asia/Shanghai' }])
+  })
+
+  it('edits the guarded budget and timeout enums', () => {
+    const { onSubmit } = mount()
+    fireEvent.click(screen.getByRole('button', { name: /高级设置/ }))
+    fireEvent.click(screen.getByRole('button', { name: '+' }))
+    fireEvent.click(screen.getByRole('radio', { name: '30 分钟' }))
+    fireEvent.change(screen.getByLabelText('单次预算（USD）'), { target: { value: '2.5' } })
     fillBasics()
-    advanced()
-    screen.getByRole('button', { name: '选择模型 模型' })
-    screen.getByText('暂时没有读取到可用模型；请确认已在设置中配置提供商与模型，然后重新打开。')
+    fireEvent.click(screen.getByRole('button', { name: '保存草稿' }))
+    expect(onSubmit.mock.calls[0]![0].goal).toMatchObject({ budget: { toolCalls: 105, millis: 1_800_000, cost: 2.5 } })
   })
 
-  it('offers the local skills in a folder picker and adds one', () => {
-    const { onSubmit } = mount(undefined, CATALOG)
+  it('locks the daily budget and disables workspace write under a read-only preset', () => {
+    const base = emptyRobotSpec()
+    mount({ initial: { ...base, name: 'Reader', capability: { ...base.capability, permissionPreset: 'readonly' } } })
+    fireEvent.click(screen.getByRole('button', { name: /高级设置/ }))
+    const daily = screen.getByLabelText('每日预算（USD）') as HTMLInputElement
+    expect(daily.disabled).toBe(true)
+    screen.getByText('只读权限下工作区写入不可用')
+  })
+
+  it('adds a subagent peer and keeps the deployment depth locked', () => {
+    const { onSubmit } = mount()
     fillBasics()
-    advanced()
-    fireEvent.click(screen.getByRole('button', { name: '选择 技能' }))
-    const dialog = screen.getByRole('dialog', { name: '选择技能' })
-    const option = within(dialog).getByRole('button', { name: /office-docx/ })
-    expect(option.textContent).toContain('Create Word documents')
-    fireEvent.click(option)
-    expect(within(dialog).getByText('已选 1 项')).toBeDefined()
-    fireEvent.click(within(dialog).getByRole('button', { name: '完成' }))
-    expect(screen.getByRole('button', { name: '移除 office-docx' })).toBeDefined()
-    fireEvent.click(screen.getByRole('button', { name: '保存修改' }))
-    expect(onSubmit.mock.calls[0]![0].capability.skills).toEqual(['office-docx'])
+    fireEvent.click(screen.getByRole('button', { name: /高级设置/ }))
+    screen.getByText('1 层（部署默认）')
+    fireEvent.click(screen.getByRole('button', { name: '+ 添加对等机器人' }))
+    fireEvent.change(screen.getByLabelText('添加对等机器人'), { target: { value: 'Helper' } })
+    fireEvent.click(screen.getByRole('button', { name: '保存草稿' }))
+    expect(onSubmit.mock.calls[0]![0].a2a.peers).toEqual([
+      { peer: 'Helper', budget: { tokens: 10_000, millis: 60_000, cost: 0, toolCalls: 10 }, requiresApproval: false },
+    ])
   })
 
-  it('selects MCP servers in a modal picker', () => {
-    const { onSubmit } = mount(undefined, CATALOG)
-    fillBasics()
-    advanced()
-    fireEvent.click(screen.getByRole('button', { name: '选择 MCP 服务器' }))
-    const dialog = screen.getByRole('dialog', { name: '选择 MCP 服务器' })
-    fireEvent.click(within(dialog).getByRole('button', { name: /github/ }))
-    fireEvent.click(within(dialog).getByRole('button', { name: '完成' }))
-    fireEvent.click(screen.getByRole('button', { name: '保存修改' }))
-    expect(onSubmit.mock.calls[0]![0].capability.mcpServers).toEqual(['github'])
-  })
-
-  it('adds a browsed folder to the working directories', async () => {
-    const { onSubmit, listDirectory, pickDirectory } = mountWithFolder()
-    fillBasics()
-    advanced()
-    fireEvent.click(screen.getByRole('button', { name: '选择 工作区根目录' }))
-    const dialog = screen.getByRole('dialog', { name: '选择工作目录' })
-    // Selecting an already registered Workspace option toggles it on and off.
-    fireEvent.click(within(dialog).getByRole('button', { name: /Alpha/ }))
-    within(dialog).getByText('已选 1 项')
-    fireEvent.click(within(dialog).getByRole('button', { name: /Alpha/ }))
-    within(dialog).getByText('已选 0 项')
-    fireEvent.click(within(dialog).getByRole('button', { name: '浏览文件夹…' }))
-    const folder = await screen.findByRole('dialog', { name: '浏览文件夹' })
-    // The nested dialog is the folder picker; its listing settles asynchronously.
-    await within(folder).findByText('这里没有子文件夹。')
-    expect(listDirectory).toHaveBeenCalledWith(undefined, expect.any(AbortSignal))
-    fireEvent.click(within(folder).getByRole('button', { name: '选择此文件夹' }))
-    expect(screen.getByRole('button', { name: '移除 /work/beta' })).toBeDefined()
-    // Picking the same folder again is a no-op instead of a duplicate root.
-    fireEvent.click(within(dialog).getByRole('button', { name: '浏览文件夹…' }))
-    const again = await screen.findByRole('dialog', { name: '浏览文件夹' })
-    await within(again).findByText('这里没有子文件夹。')
-    fireEvent.click(within(again).getByRole('button', { name: '选择此文件夹' }))
-    // Dismissing the folder dialog keeps the current selection.
-    fireEvent.click(within(dialog).getByRole('button', { name: '浏览文件夹…' }))
-    const dismissed = await screen.findByRole('dialog', { name: '浏览文件夹' })
-    fireEvent.click(within(dismissed).getByRole('button', { name: '关闭' }))
-    fireEvent.click(within(screen.getByRole('dialog', { name: '选择工作目录' })).getByRole('button', { name: '完成' }))
-    fireEvent.click(screen.getByRole('button', { name: '保存修改' }))
-    expect(onSubmit.mock.calls[0]![0].capability.workspaceRoots).toEqual(['/work/beta'])
-    expect(pickDirectory).not.toHaveBeenCalled()
-  })
-
-  it('toggles a selected option off and keeps the picker open between choices', () => {
-    mount(undefined, CATALOG)
-    advanced()
-    fireEvent.click(screen.getByRole('button', { name: '选择 允许的工具' }))
-    fireEvent.click(screen.getByRole('menuitem', { name: /bash/ }))
-    fireEvent.click(screen.getByRole('menuitem', { name: /read/ }))
-    expect(screen.getByRole('button', { name: '移除 bash' })).toBeDefined()
-    expect(screen.getByRole('button', { name: '移除 read' })).toBeDefined()
-    fireEvent.click(screen.getByRole('menuitem', { name: /bash/ }))
-    expect(screen.queryByRole('button', { name: '移除 bash' })).toBeNull()
-  })
-
-  it('closes the picker on Escape and ignores an empty or repeated addition', () => {
-    mount(undefined, CATALOG)
-    advanced()
-    const input = screen.getByRole('textbox', { name: '技能' })
-    const field = input.closest('div')!.parentElement!
-    const addButton = within(input.closest('div')!).getByRole('button', { name: '添加' })
-    fireEvent.click(addButton)
-    expect(within(field).queryAllByRole('button', { name: /^移除 / })).toHaveLength(0)
-    fireEvent.change(input, { target: { value: 'office-docx' } })
-    fireEvent.click(addButton)
-    fireEvent.change(input, { target: { value: 'office-docx' } })
-    fireEvent.click(addButton)
-    expect(within(field).getAllByRole('button', { name: '移除 office-docx' })).toHaveLength(1)
-
-    fireEvent.click(screen.getByRole('button', { name: '选择 允许的工具' }))
-    screen.getByRole('menu')
-    fireEvent.keyDown(document.body, { key: 'Escape' })
-    expect(screen.queryByRole('menu')).toBeNull()
-  })
-
-  it('still accepts a value no local source publishes', () => {
-    const { onSubmit } = mount(undefined, CATALOG)
-    fillBasics()
-    advanced()
-    fireEvent.change(screen.getByRole('textbox', { name: '凭据引用' }), { target: { value: 'GITHUB_TOKEN' } })
-    fireEvent.click(within(screen.getByRole('textbox', { name: '凭据引用' }).closest('div')!).getByRole('button', { name: '添加' }))
-    fireEvent.click(screen.getByRole('button', { name: '保存修改' }))
-    expect(onSubmit.mock.calls[0]![0].capability.credentials).toEqual(['GITHUB_TOKEN'])
-  })
-
-  it('omits the picker where no local source offers a value', () => {
+  it('opens the advanced page on request', () => {
     mount()
-    advanced()
-    expect(screen.queryByRole('button', { name: '选择 读取命名空间' })).toBeNull()
-    screen.getByText('机器人拥有独立记忆命名空间；读取与写入都填写并选择关键词或混合召回后生效。记忆服务随 Muse bundle 挂载。')
+    expect(screen.queryByRole('region', { name: '高级设置' })).toBeNull()
+    fireEvent.click(screen.getByRole('button', { name: /高级设置/ }))
+    const advanced = screen.getByRole('region', { name: '高级设置' })
+    within(advanced).getByText('定位与权限')
+    within(advanced).getByText('目标与执行')
+    expect(screen.queryByRole('region', { name: '配置表单' })).toBeNull()
+    fireEvent.click(within(advanced).getByRole('button', { name: /返回配置/ }))
+    screen.getByRole('region', { name: '配置表单' })
+  })
+
+  it('opens advanced settings when the provider rejects an advanced field', () => {
+    mount({ issues: [{ path: 'capability.tools', message: 'tools overlap' }] })
+    const advanced = screen.getByRole('region', { name: '高级设置' })
+    within(advanced).getByText('定位与权限')
+    within(advanced).getByText('tools overlap')
+  })
+
+  it('keeps the required hint after an empty save attempt', () => {
+    mount()
+    fireEvent.click(screen.getByRole('button', { name: '保存草稿' }))
+    screen.getAllByText('必填')
   })
 })

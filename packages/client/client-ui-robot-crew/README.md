@@ -8,7 +8,7 @@ English | [中文](README.zh.md)
 
 ## Summary
 
-`@tomato/client-ui-robot-crew` registers a sidebar entry for the `collab` tab, plus the `crews` canvas studio. The collaboration tab lists every published crew as a group chat, creates one by hand, from chat, or from the development template, starts a task, and renders the run as a transcript of member reports and the lead's answers. The studio shows the roster as chips, a draggable workflow canvas with handoff edges, a crew, member, or handoff inspector, a one-sentence composer, and a live flow ledger for the selected run. Registry and run state come from `ctx.crewRuns`; the plugin keeps only viewing state.
+`@tomato/client-ui-robot-crew` registers a sidebar entry for the `collab` tab at priority 1 and the `crews` canvas studio; the work-team page claims the same destination at priority 0, so it stays visible when both are mounted. The tab lists published crews as group chats, creates one by hand, from chat, or from the development template, starts a task, and renders the run as member reports and the lead's answers. The studio shows roster chips, a draggable handoff canvas, an inspector, a one-sentence composer, and a live flow ledger. Registry and run state come from `ctx.crewRuns`; the plugin keeps only viewing state.
 
 ## Table of Contents
 

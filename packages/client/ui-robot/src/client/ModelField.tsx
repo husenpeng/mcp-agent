@@ -38,6 +38,8 @@ export interface ModelFieldProps {
   readonly partialHint?: string | undefined
   /** Localized validation problem. */
   readonly issue?: string | undefined
+  /** Hide the label when the surrounding row already renders it. */
+  readonly hideLabel?: boolean | undefined
 }
 
 /** Stable menu identity of one exact route. */
@@ -50,7 +52,7 @@ const routeId = (route: ModelRouteChoice): string => `${route.provider}\u0000${r
  * @returns the field.
  */
 export function ModelField({
-  label, chooseLabel, defaultLabel, groups, value, onChange, hint, emptyHint, partialHint, issue,
+  label, chooseLabel, defaultLabel, groups, value, onChange, hint, emptyHint, partialHint, issue, hideLabel,
 }: ModelFieldProps): ReactNode {
   const [open, setOpen] = useState(false)
   const routes = new Map<string, ModelRouteChoice | undefined>([[DEFAULT_ID, undefined]])
@@ -81,10 +83,10 @@ export function ModelField({
       .find(entry => entry.group.provider === value.provider && entry.model.model === value.model)
   const triggerLabel = value === undefined
     ? defaultLabel
-    : selected === undefined ? `${value.provider} / ${value.model}` : `${selected.group.label} / ${selected.model.label}`
+    : selected === undefined ? `${value.provider} / ${value.model}` : selected.model.label
   return (
     <div className={css.field}>
-      <span className={css.label}>{label}</span>
+      {hideLabel === true ? null : <span className={css.label}>{label}</span>}
       <Menu
         open={open}
         align="start"

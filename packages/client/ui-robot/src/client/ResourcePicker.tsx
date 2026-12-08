@@ -57,16 +57,39 @@ export function ResourcePicker({
   open, title, description, kind, options, selected, onChange, onClose, onBrowse, browseLabel, emptyHint, t,
 }: ResourcePickerProps): ReactNode {
   const [query, setQuery] = useState('')
-  // A reopened picker starts from the full list instead of the last search.
-  useEffect(() => { if (!open) setQuery('') }, [open])
+  const [draft, setDraft] = useState<string[]>(() => [...selected])
+  // A reopened picker starts from the full list and from what the form owns.
+  // The owner can also add a Workspace root while this layer is open, so a
+  // selection change refreshes the pending copy.
+  useEffect(() => {
+    if (!open) setQuery('')
+    setDraft([...selected])
+  }, [open, selected])
   const needle = query.trim().toLowerCase()
+  // A folder browsed from the OS, or a value stored before its catalog entry
+  // disappeared, is still part of the selection. Render it as a row of its own
+  // so the choice is visible, searchable, and can be removed again.
+  const known = new Set(options.map(option => option.value))
+  const synthetic = selected
+    .filter(value => !known.has(value))
+    .map((value): TagOption => ({
+      value,
+      label: value,
+      ...kind === 'folder' ? { path: value } : {},
+    }))
+  const rows = [...options, ...synthetic]
   const shown = needle === ''
-    ? options
-    : options.filter(option =>
+    ? rows
+    : rows.filter(option =>
       [option.label, option.value, option.description, option.path]
         .some(field => field?.toLowerCase().includes(needle) === true))
   const toggle = (value: string): void => {
-    onChange(selected.includes(value) ? selected.filter(item => item !== value) : [...selected, value])
+    setDraft(current => current.includes(value) ? current.filter(item => item !== value) : [...current, value])
+  }
+  const cancel = (): void => { onClose() }
+  const confirm = (): void => {
+    onChange(draft)
+    onClose()
   }
   return (
     <Modal
@@ -79,8 +102,11 @@ export function ResourcePicker({
       contentClassName={CONTENT_CLASS}
       footer={(
         <div className={css.footer}>
-          <span className={css.count}>{t('picker.selectedCount', { count: selected.length })}</span>
-          <Button variant="primary" onClick={onClose}>{t('picker.done')}</Button>
+          <span className={css.count}>{t('picker.selectedCount', { count: draft.length })}</span>
+          <Button variant="outline" onClick={cancel}>{t('picker.cancel')}</Button>
+          <Button variant="primary" onClick={confirm}>
+            {t('picker.confirmCount', { count: draft.length })}
+          </Button>
         </div>
       )}
     >
@@ -93,6 +119,9 @@ export function ResourcePicker({
           aria-label={t('picker.search')}
           onChange={(event) => { setQuery(event.target.value) }}
         />
+        <span className={css.resultCount}>
+          {t('picker.resultCount', { selected: draft.length, matched: shown.length })}
+        </span>
         {onBrowse === undefined
           ? null
           : <Button variant="outline" onClick={onBrowse}>{browseLabel ?? t('picker.browse')}</Button>}
@@ -102,7 +131,7 @@ export function ResourcePicker({
         : (
           <ul className={css.list} aria-label={title}>
             {shown.map((option) => {
-              const active = selected.includes(option.value)
+              const active = draft.includes(option.value)
               return (
                 <li key={option.value}>
                   <button

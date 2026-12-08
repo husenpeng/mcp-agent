@@ -32,6 +32,8 @@ An activity row and a member message each carry the `sessionRef` the provider re
 
 The page reads messages every second while a room is selected, so a local provider needs no extra stream. Room snapshots themselves are stream-fed by the controller.
 
+Each group-chat row in the side list carries a delete control, named after the chat it deletes and hidden until the row is hovered or focused. It opens a confirmation dialog stating the chat name and member count, and confirming calls `ctx.roomRuns.remove`. A provider refusal (`room/busy`) keeps the chat open and reports its condition in the page's error notice instead of the provider's wording; after a successful delete the page opens the neighbouring chat, or the empty state when none is left.
+
 ## Model Experience
 
 ### Room page

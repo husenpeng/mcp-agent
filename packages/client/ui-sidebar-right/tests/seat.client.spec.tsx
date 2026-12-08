@@ -171,6 +171,21 @@ async function mountSeat(viewportWidth = 1440, canShow = true, entryCount = 0, o
   }
 }
 
+it('settles a file handed over before its Session was on screen, once the seat draws it', async () => {
+  const h = await mountSeat()
+  // A global panel takes the Conversation's place: the column draws no Session,
+  // so a Chat inside that panel reveals its own and hands the file over first.
+  await act(async () => { h.frame.panelInfo.set({ activePanelId: 'plugins' as MainPanelId }) })
+  expect(h.controller.mounted.getSnapshot()).toBeUndefined()
+  act(() => {
+    h.controller.openResourceWhenMounted(SESSION, 'tomato-resource://file/session/s-test/queued.txt')
+  })
+  expect(h.controller.tabsIn(SESSION)).toHaveLength(0)
+  await act(async () => { h.frame.panelInfo.set({ activePanelId: null }) })
+  expect(h.controller.mounted.getSnapshot()).toBe(SESSION)
+  expect(h.controller.tabsIn(SESSION).map(tab => tab.title)).toContain('queued.txt')
+})
+
 it('keeps duplicate Session Tabs independent and preserves a body through docking and float focus', async () => {
   const h = await mountSeat()
   await act(async () => {

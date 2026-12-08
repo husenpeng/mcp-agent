@@ -974,3 +974,84 @@ describe('SidebarRightController — page uniqueness for a floating replacement'
     expect(h.controller.flashOf(SESSION).getSnapshot()).toBe(flashed)
   })
 })
+
+describe('SidebarRightController — an open that reveals its own Session', () => {
+  const FILE = 'tomato-resource://file/session/s-test/notes/readme.txt'
+
+  it('holds the open until the Session is on screen and its seat is drawn, then places it', () => {
+    const h = harness()
+    h.controller.openResourceWhenMounted(SESSION, FILE)
+    expect(h.titles()).toEqual([])
+    h.publish()
+    expect(h.titles()).toEqual([])
+    h.controller._flushPending(SESSION)
+    expect(h.titles()).toContain('readme.txt')
+    expect(h.layout().expanded).toBe(true)
+  })
+
+  it('opens at once when the Session is already on screen', () => {
+    const h = harness()
+    h.publish()
+    h.controller.openResourceWhenMounted(SESSION, FILE)
+    expect(h.titles()).toContain('readme.txt')
+  })
+
+  it('refuses an address no type claims at the gesture, leaving nothing queued', () => {
+    const h = harness()
+    expect(() => { h.controller.openResourceWhenMounted(SESSION, 'https://example.com') })
+      .toThrow('no registered tab type claims')
+    h.publish()
+    h.controller._flushPending(SESSION)
+    expect(h.titles()).toEqual([])
+    expect(h.entries()).toBe(0)
+  })
+
+  it('settles queued opens in gesture order, each as its own recorded intent', () => {
+    const h = harness()
+    h.controller.openResourceWhenMounted(SESSION, FILE)
+    h.controller.openResourceWhenMounted(SESSION, 'tomato-resource://file/session/s-test/notes/other.txt')
+    h.publish()
+    h.controller._flushPending(SESSION)
+    expect(h.titles().filter(title => title !== 'seed')).toEqual(['readme.txt', 'other.txt'])
+    expect(h.entries()).toBe(2)
+  })
+
+  it('drops a queued open whose Session is not the one on screen when its surface arrives', () => {
+    const h = harness()
+    h.show(SESSION)
+    h.show('s-other' as SessionId)
+    h.controller.openResourceWhenMounted(SESSION, FILE)
+    h.controller._flushPending(SESSION)
+    expect(h.titles()).toEqual([])
+    expect(h.entries()).toBe(0)
+  })
+
+  it('drops a queued open when another Session takes the screen', () => {
+    const h = harness()
+    h.controller.openResourceWhenMounted(SESSION, FILE)
+    h.show('s-other' as SessionId)
+    h.show(SESSION)
+    h.controller._flushPending(SESSION)
+    expect(h.titles()).toEqual([])
+    expect(h.entries()).toBe(0)
+  })
+
+  it('drops a queued open when no Session is on screen any more', () => {
+    const h = harness()
+    h.controller.openResourceWhenMounted(SESSION, FILE)
+    h.show(SESSION)
+    h.show(undefined)
+    h.controller._flushPending(SESSION)
+    expect(h.titles()).toEqual([])
+  })
+
+  it('drops a queued open whose Session surface is released first', () => {
+    const h = harness()
+    h.controller.openResourceWhenMounted(SESSION, FILE)
+    h.unadopt()
+    h.publish()
+    h.controller._flushPending(SESSION)
+    expect(h.titles()).toEqual([])
+    expect(h.entries()).toBe(0)
+  })
+})

@@ -35,6 +35,7 @@ const MODE_HINTS: ReadonlyMap<string, ModelsKey> = new Map([['always', 'retryAlw
 
 /** Labels of known failure codes; a code without one shows verbatim. */
 const CODE_LABELS: ReadonlyMap<string, ModelsKey> = new Map([
+  ['CONTENT_FILTER', 'retryCodeContentFilter'],
   ['EMPTY_RESPONSE', 'retryCodeEmptyResponse'],
   ['RATE_LIMIT', 'retryCodeRateLimit'],
   ['SERVER', 'retryCodeServer'],

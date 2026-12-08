@@ -226,6 +226,33 @@ describe('ui-sidebar-right apply', () => {
     expect(() => { ctx.sidebarRight.toggleExpanded() }).toThrow('no session surface is mounted')
   })
 
+  it('settles a file handed over while the Session it names is being revealed', async () => {
+    const h = await boot()
+    onTestFinished(async () => { await h.ctx.fiber.dispose() })
+    h.ctx.sidebarRightTabs.register({
+      id: 'spec/text', kind: 'text', patterns: ['tomato-resource://file/**'],
+      title: address => address.slice(address.lastIndexOf('/') + 1),
+    })
+    const injected = h.injectedOf(h.seat('rightbar.session')) as SidebarRightInjected
+    const handle = h.seat('rightbar.session').store as ReturnType<typeof createSidebarRightStore>
+    // A global panel fills the main column, so the column draws no Session. The
+    // Chat inside that panel reveals its own Session and hands the file over
+    // before the seat for that Session exists.
+    h.current.set({ key: SESSION })
+    h.layout.panelInfo.set({ activePanelId: 'robots' })
+    expect(h.ctx.sidebarRight.mounted.getSnapshot()).toBeUndefined()
+    h.ctx.sidebarRight.openResourceWhenMounted(SESSION, 'tomato-resource://file/session/s-test/a.txt')
+    h.ctx.sidebarRight._flushPending(SESSION)
+    expect(h.ctx.sidebarRight.tabsIn(SESSION)).toEqual([])
+    // The reveal fills the main column again, and the seat that commit draws is
+    // what settles the handed-over file.
+    h.layout.panelInfo.set({ activePanelId: null })
+    expect(h.ctx.sidebarRight.mounted.getSnapshot()).toBe(SESSION)
+    handle.create(SESSION)
+    injected.settleQueuedOpens()
+    expect(h.ctx.sidebarRight.tabsIn(SESSION).map(tab => tab.title)).toContain('a.txt')
+  })
+
   it('adopts each session\'s store instance as the runtime mints it, so a tab\'s own actions land with no seat bound', async () => {
     const { ctx, resources, seat } = await boot()
     const handle = seat('rightbar.session').store as ReturnType<typeof createSidebarRightStore>

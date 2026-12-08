@@ -81,6 +81,7 @@ export function apply(ctx: ClientContext): void {
       relaxOnce: request => ctx.roomRuns.relaxOnce(request),
       endEpisode: request => ctx.roomRuns.endEpisode(request),
       approve: request => ctx.roomRuns.approve(request),
+      remove: request => ctx.roomRuns.remove(request),
     },
     openRobots: () => { createWithConversation(t('create.chatPrompt')) },
     openSession: (sessionId, roomId) => {

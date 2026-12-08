@@ -107,6 +107,15 @@ export interface SidebarRightInjected {
   readonly splitPane: (paneId: PaneId) => void
   /** Toggle the dock panel using its current display mode. */
   readonly toggleFullscreen: () => void
+  /**
+   * Settle the opens `ctx.sidebarRight.openResourceWhenMounted` queued for this
+   * Session, now that its surface is drawn.
+   *
+   * A gesture that reveals a Session reaches the column before React renders
+   * the seat for the Session it made the on-screen one; this commit is the
+   * first moment that surface exists.
+   */
+  readonly settleQueuedOpens: () => void
   readonly hooks: {
     readonly contextMenuTarget: HostObservable<ContextMenuTarget | null>
     readonly shortcuts: HostObservable<readonly ShortcutCatalogEntry[]>
@@ -385,7 +394,7 @@ function SidebarPanel(panel: PanelProps & { width: number; panelRef: RefObject<H
 export function RightbarSeat({
   sessionId, width, viewportWidth, canShow, useStore, actions, t, renderSlot, syncPresentation, measureRoom, reportAutoFullscreen,
   openTab, closeTab, useContextMenu, useContextMenuTarget, useTabTypes, useTabNavigation, occurrence, retainTab,
-  active, useShortcuts, splitPane, toggleFullscreen, useFlash,
+  active, useShortcuts, splitPane, toggleFullscreen, useFlash, settleQueuedOpens,
 }: RightbarSeatProps): ReactNode {
   const { getTriggerProps } = useContextMenu()
   const getTabTriggerProps: PanelProps['getTabTriggerProps'] = (tab, paneId, handlers) =>
@@ -407,6 +416,14 @@ export function RightbarSeat({
   useEffect(() => {
     if (active && surface === undefined) actions.open(sessionId)
   }, [actions, sessionId, surface, active])
+
+  // A Chat that revealed this Session handed its file to the service before
+  // this seat existed; the commit that draws the surface settles that open, and
+  // a gesture the user abandoned before then is dropped by the service.
+  const drawn = active && surface !== undefined
+  useLayoutEffect(() => {
+    if (drawn) settleQueuedOpens()
+  }, [settleQueuedOpens, sessionId, drawn])
 
   useLayoutEffect(() => {
     if (shown && !fullscreen && !canShow) actions.setExpanded(sessionId, false)

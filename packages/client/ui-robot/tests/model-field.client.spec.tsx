@@ -86,7 +86,7 @@ describe('model field', () => {
     render(
       <ModelField {...LABELS} groups={catalog.groups} value={{ provider: 'acme', model: 'acme-large' }} onChange={onChange} />,
     )
-    expect(screen.getByRole('button', { name: '选择模型 模型' }).textContent).toContain('Acme Gateway / Acme Large')
+    expect(screen.getByRole('button', { name: '选择模型 模型' }).textContent).toContain('Acme Large')
     fireEvent.click(screen.getByRole('button', { name: '选择模型 模型' }))
     fireEvent.click(screen.getByRole('menuitem', { name: /使用部署默认模型/ }))
     expect(onChange).toHaveBeenCalledWith(undefined)

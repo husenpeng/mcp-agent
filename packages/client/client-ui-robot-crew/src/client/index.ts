@@ -128,9 +128,13 @@ export function apply(ctx: ClientContext): void {
     workspaceRoot: () => undefined,
   }
 
+  // The production work-team page also claims `collab`. Keep this legacy tab at
+  // a higher priority so both plugins activate and the work-team page renders;
+  // without that occupant this tab still renders as the only entry.
   ctx.slots.inject('main', () => ctx.slots.register({
     name: 'main',
     key: COLLAB_PANEL_ID,
+    priority: 1,
     locale: NS,
     inject: () => collabFace,
   }, GroupChat))
@@ -139,6 +143,9 @@ export function apply(ctx: ClientContext): void {
     name: 'sidebar.panellist',
     id: COLLAB_PANEL_ID,
     order: 44,
+    // Same shadowing rule as the main page: the work-team destination owns the
+    // visible icon when it is mounted, while this fallback still registers.
+    priority: 1,
     locale: NS,
     label: () => t('group.nav'),
   }, GroupChatPanelIcon))

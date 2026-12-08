@@ -30,6 +30,12 @@
  * hand the store one settled intent and record the navigation in the Tab
  * domain. Placement is the caller's option, never a type's property.
  *
+ * A file whose Chat revealed its own Session — a conversation hosted by a global
+ * panel, which is on screen while the Session it belongs to is not — arrives
+ * through `openResourceWhenMounted` instead: the claim happens at the gesture,
+ * and the intent waits in the service until the commit that draws that Session's
+ * seat, or until the gesture names nothing on screen any more.
+ *
  * The registration adopts Session stores, names the on-screen Session, and
  * forwards the seats' reports; callers use the service's navigation methods.
  */
@@ -63,6 +69,13 @@ export interface SidebarRightSurfaceStore {
 interface Adoption {
   readonly store: SidebarRightSurfaceStore
   readonly unsubscribe: () => void
+}
+
+/** One open waiting for its Session's surface, the address already claimed. */
+interface PendingOpen {
+  readonly claim: SidebarRightTabClaim
+  readonly address: string
+  readonly options: SidebarRightOpenResourceOptions
 }
 
 /** The room rule's verdict for a docked pane, as a seat's docking kit last measured it: whether two working halves would fit. */
@@ -109,8 +122,13 @@ export function createSidebarRightController(tabs: SidebarRightTabRegistry, pin:
       inventory.remove(sessionId)
       rooms.delete(sessionId)
       flashes.delete(sessionId)
+      controller._dropPending(sessionId)
     },
-    show: (sessionId) => { if (onScreen.getSnapshot() !== sessionId) onScreen.set(sessionId) },
+    show: (sessionId) => {
+      if (onScreen.getSnapshot() === sessionId) return
+      onScreen.set(sessionId)
+      controller._dropPendingExcept(sessionId)
+    },
     measure: (sessionId, canSplitPane) => { rooms.set(sessionId, canSplitPane) },
     adopt(sessionId, store) {
       adopted.get(sessionId)?.unsubscribe()
@@ -124,7 +142,10 @@ export function createSidebarRightController(tabs: SidebarRightTabRegistry, pin:
       sync()
       return () => {
         adoption.unsubscribe()
-        if (adopted.get(sessionId) === adoption) adopted.delete(sessionId)
+        if (adopted.get(sessionId) === adoption) {
+          adopted.delete(sessionId)
+          controller._dropPending(sessionId)
+        }
       }
     },
   }
@@ -242,6 +263,22 @@ export interface ISidebarRight {
    */
   openResource(address: string, options?: SidebarRightOpenResourceOptions): void
   /**
+   * Open a resource in one Session's surface, settling as soon as that Session
+   * is on screen.
+   *
+   * The reveal hand-off: a Chat the column does not draw — the conversation the
+   * robots page hosts in a global panel — selects its own Session and hands the
+   * file here, because `openResource` has no surface to write to until React
+   * renders the seat for the Session that just became the on-screen one. The
+   * address is claimed at the gesture, so one no type will open still throws
+   * then; the intent settles on that Session's surface, and is dropped when the
+   * Session leaves the screen or its surface before it settles.
+   * @param sessionId - the Session whose surface takes the tab.
+   * @param address - a `tomato-resource://<type>/…` address.
+   * @param options - placement or an explicit host, the opening type, and navigation parameters.
+   */
+  openResourceWhenMounted(sessionId: SessionId, address: string, options?: SidebarRightOpenResourceOptions): void
+  /**
    * Open a page type by kind: the type in force for it, at the address this
    * package records pages under. A kind nothing registered throws.
    * @param kind - the page type's kind.
@@ -307,6 +344,8 @@ export class SidebarRightController implements ISidebarRight {
   private readonly rooms: ReadonlyMap<SessionId, RoomRule>
   private readonly closeHandlers = new Map<string, SidebarRightCloseHandler>()
   private readonly flashes: Map<SessionId, SnapshotStore<SidebarRightFlash | undefined>>
+  /** Opens waiting for their Session's surface, at most one batch per Session. */
+  private readonly pending = new Map<SessionId, PendingOpen[]>()
 
   /**
    * Register resource cleanup before explicit removal. Failure preserves the tab.
@@ -383,6 +422,24 @@ export class SidebarRightController implements ISidebarRight {
   }
 
   /**
+   * Open a resource in one Session's surface, settling as soon as that Session is on screen.
+   * @param sessionId - the Session whose surface takes the tab.
+   * @param address - a `tomato-resource://<type>/…` address.
+   * @param options - placement or an explicit host, the opening type, and navigation parameters.
+   */
+  openResourceWhenMounted(sessionId: SessionId, address: string, options: SidebarRightOpenResourceOptions = {}): void {
+    const claim = this.claimResource(address, options.kind)
+    const actions = this.actionsFor(sessionId)
+    if (actions !== undefined && this.mounted.getSnapshot() === sessionId) {
+      this.placeClaim(sessionId, actions, claim, address, options)
+      return
+    }
+    const waiting = this.pending.get(sessionId)
+    if (waiting === undefined) this.pending.set(sessionId, [{ claim, address, options }])
+    else waiting.push({ claim, address, options })
+  }
+
+  /**
    * Open a page type by kind at the address this package records pages under.
    * @param kind - the page type's kind.
    * @param options - placement and that kind's navigation parameters.
@@ -439,17 +496,32 @@ export class SidebarRightController implements ISidebarRight {
     commit()
   }
 
-  /** Claim a resource and place it in one session; an address outside the scheme or one no type claims throws. */
+  /** Settle a resource the registry claims; an address outside the scheme or one no type claims throws. */
   private placeResource(
     sessionId: SessionId,
     actions: SurfaceActions,
     address: string,
     options: SidebarRightOpenResourceOptions,
   ): void {
+    this.placeClaim(sessionId, actions, this.claimResource(address, options.kind), address, options)
+  }
+
+  /** The claim an open settles on; an address outside the scheme or one no type will open is a wiring mistake. */
+  private claimResource(address: string, kind: string | undefined): SidebarRightTabClaim {
     if (!address.startsWith(RESOURCE_SCHEME)) {
       throw new Error(`sidebarRight: no registered tab type claims "${address}"`)
     }
-    const claim = this.tabs.claim(address, options.kind)
+    return this.tabs.claim(address, kind)
+  }
+
+  /** Settle one claimed resource in one session: the placement fields, or the explicit host. */
+  private placeClaim(
+    sessionId: SessionId,
+    actions: SurfaceActions,
+    claim: SidebarRightTabClaim,
+    address: string,
+    options: SidebarRightOpenResourceOptions,
+  ): void {
     if (options.destination === undefined) this.place(sessionId, actions, claim, address, options, options.params)
     else this.placeIn(sessionId, actions, claim, address, options.destination, options.params)
   }
@@ -819,6 +891,44 @@ export class SidebarRightController implements ISidebarRight {
   _redo(): void {
     const { sessionId, actions } = this.require()
     actions.redo(sessionId)
+  }
+
+  /**
+   * Settle the opens queued for one Session, now that its seat is drawn.
+   *
+   * @internal The plugin's seat reports its own commit, which is the only
+   * evidence that a queued gesture has a surface to land on.
+   * @param sessionId - the Session whose surface just rendered.
+   */
+  _flushPending(sessionId: SessionId): void {
+    const waiting = this.pending.get(sessionId)
+    const actions = this.actionsFor(sessionId)
+    if (waiting === undefined || actions === undefined) return
+    this.pending.delete(sessionId)
+    // Nothing settles for a Session that left the screen before its seat arrived.
+    if (this.mounted.getSnapshot() !== sessionId) return
+    waiting.forEach((intent) => { this.placeClaim(sessionId, actions, intent.claim, intent.address, intent.options) })
+  }
+
+  /**
+   * Drop the queued opens of every Session but the one now on screen.
+   *
+   * @internal The plugin names the on-screen Session; a gesture that named
+   * another one no longer belongs to anything the user is looking at.
+   * @param sessionId - the Session on screen, or `undefined` while none is.
+   */
+  _dropPendingExcept(sessionId: SessionId | undefined): void {
+    for (const queued of [...this.pending.keys()]) if (queued !== sessionId) this.pending.delete(queued)
+  }
+
+  /**
+   * Drop one Session's queued opens, whose surface is gone.
+   *
+   * @internal See `_dropPendingExcept`.
+   * @param sessionId - the Session whose store adoption ended.
+   */
+  _dropPending(sessionId: SessionId): void {
+    this.pending.delete(sessionId)
   }
 
   /**

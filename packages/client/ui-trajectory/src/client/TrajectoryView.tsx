@@ -139,7 +139,7 @@ export function TrajectoryView({
   useSession, useTrajectory, useDuration, watchToolResult, loadOlder, loadImage, setActualDuration,
   viewRequest, completeViewRequest, renderSlot, t, jsonStringWrapping,
 }: ConvViewProps
-  & Pick<PropsRenderSlots<'conversation.trajectory.images'>, 'renderSlot'>
+  & Pick<PropsRenderSlots<'conversation.trajectory.images' | 'conversation.trajectory.issues'>, 'renderSlot'>
   & InjectFace<TrajectoryViewInjected>
   & PropsLocale<'trajectory'>) {
   const [collapsedTurns, setCollapsedTurns] = useState<ReadonlySet<number>>(EMPTY_TURN_IDS)
@@ -590,6 +590,7 @@ export function TrajectoryView({
         onSearchQueryChange={setSearchQuery}
         t={t}
       />
+      {renderSlot('conversation.trajectory.issues', {})}
       <TrajectoryTraceOverview
         overview={traceOverview}
         activeTurn={activeTraceTurn}

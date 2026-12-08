@@ -29,6 +29,13 @@
   color: var(--dsw-alias-label-error);
 }
 
+/* The Host's own refusal text, shown as data rather than product copy. */
+.failureDetail {
+  display: block;
+  color: var(--dsw-alias-label-tertiary);
+  overflow-wrap: anywhere;
+}
+
 .save {
   appearance: none;
   border: 1px solid transparent;

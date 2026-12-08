@@ -537,10 +537,9 @@ function renderTable(node: Md.Table, key: Key, context: MarkdownRenderContext): 
   // column and wrap instead (deepsuite chat TableWrapper parity).
   const wide = columns >= 4 && context.inBlockquote !== true
   return (
-    // On hover-capable inputs, wide tables rest with overflow-x hidden (the
-    // hover-revealed bar in MarkdownText.module.css), dropping Chromium's implicit scroller
-    // focusability — the explicit tabindex keeps them keyboard-reachable,
-    // and :focus-visible restores scrolling.
+    // A wide table scrolls horizontally in place (the wrapper's overflow-x is
+    // always auto), so the explicit tabindex keeps its keyboard entry stable
+    // whether or not the current content overflows the column.
     <div
       key={key}
       className={clsx(css.tableScroll, wide ? 'md-table-wide' : css.tableFill)}

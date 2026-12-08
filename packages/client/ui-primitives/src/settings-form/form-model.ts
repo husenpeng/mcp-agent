@@ -113,6 +113,12 @@ export interface SettingsFormShell {
   saving: boolean
   /** Whether the last save did not land as staged; cleared by the next edit or save. */
   failed: boolean
+  /**
+   * The Host's own refusal text for the last failed save, when the wire carried one.
+   * Host diagnostics are data, so the frame renders them verbatim beside the
+   * generic refusal line instead of leaving the reason invisible.
+   */
+  failureDetail?: string | undefined
 }
 
 /** The write actions every plugin card's slot entry injects. */
@@ -201,6 +207,7 @@ export class SettingsFormModel<T> {
   private readonly unsubscribe: () => void
   private saving = false
   private failed = false
+  private failureDetail: string | undefined
 
   /**
    * @param scope - the shared configuration form for this card's namespace.
@@ -242,6 +249,7 @@ export class SettingsFormModel<T> {
       invalid: plan.some(item => item.run === undefined && item.op === undefined),
       saving: this.saving,
       failed: this.failed,
+      ...this.failed && this.failureDetail !== undefined ? { failureDetail: this.failureDetail } : {},
     }
   }
 
@@ -283,6 +291,7 @@ export class SettingsFormModel<T> {
         this.staged.clear()
         this.baseline = undefined
         this.failed = false
+        this.failureDetail = undefined
         this.publish()
       },
     }
@@ -303,6 +312,7 @@ export class SettingsFormModel<T> {
       || plan.some(item => item.run === undefined && item.op === undefined)) return
     this.saving = true
     this.failed = false
+    this.failureDetail = undefined
     this.publish()
     try {
       const ops = plan.flatMap(item => item.op === undefined ? [] : [item.op])
@@ -311,8 +321,9 @@ export class SettingsFormModel<T> {
       for (const item of plan) if (item.run) landed = await item.run() && landed
       if (landed) { this.staged.clear(); this.baseline = undefined }
       this.failed = !landed
-    } catch (_error) {
+    } catch (error: unknown) {
       this.failed = true
+      this.failureDetail = error instanceof Error ? error.message : String(error)
     } finally {
       this.saving = false
       this.publish()
@@ -355,6 +366,7 @@ export class SettingsFormModel<T> {
     this.baseline ??= this.scope.getSnapshot()
     this.staged.set(field, edit)
     this.failed = false
+    this.failureDetail = undefined
     this.publish()
   }
 

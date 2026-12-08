@@ -32,6 +32,8 @@ kind: "package-reference"
 
 页面在选中协作空间时每秒读取一次消息，因此本地 provider 不需要额外的流；协作空间快照本身由 controller 流式驱动。
 
+侧边群聊列表的每一行都带一个删除控件，按钮名带上该群聊名称，平时隐藏、在行被悬停或聚焦时显现。点击后弹出确认框，写明群聊名与成员数，确认即调用 `ctx.roomRuns.remove`。provider 拒绝（`room/busy`）时会保留该群聊，并在页面错误提示里给出该条件对应的文案，而不是 provider 原文；删除成功后页面自动打开相邻的群聊，没有剩余群聊时回到空态。
+
 <a id="model-experience"></a>
 ## 模型体验
 

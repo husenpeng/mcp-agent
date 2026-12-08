@@ -59,7 +59,14 @@ export function SettingsForm(props: SettingsFormProps) {
       {!state.writable ? <p className={css.readOnly} role="status">{labels.readOnly}</p> : null}
       {props.children}
       <div className={css.footer}>
-        {state.failed ? <p className={css.failed} role="status">{labels.saveFailed}</p> : null}
+        {state.failed
+          ? (
+            <p className={css.failed} role="status">
+              {labels.saveFailed}
+              {state.failureDetail === undefined ? null : <span className={css.failureDetail}>{state.failureDetail}</span>}
+            </p>
+          )
+          : null}
         <button
           type="button"
           className={css.save}

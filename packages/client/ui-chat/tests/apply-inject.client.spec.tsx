@@ -66,9 +66,12 @@ async function bench(initialSettings?: ChatSettings, withBrowserRegistry = true,
   runtime.ctx.provide('connection', { state: createSnapshotStore('connected') } as never)
   runtime.ctx.provide('fileDrag', { actions: fileDrag, read: () => undefined })
   runtime.ctx.provide('layout', layout as never)
+  // This Chat's Session is the one the Sidebar draws until a test says otherwise.
   const sidebarRight = {
     openResource: vi.fn<(address: string) => void>(),
     openTab: vi.fn<(kind: string, options?: unknown) => void>(),
+    openResourceWhenMounted: vi.fn<(sessionId: SessionId, address: string, options?: unknown) => void>(),
+    mounted: createSnapshotStore<SessionId | undefined>(ROOT),
   }
   runtime.ctx.provide('sidebarRight', sidebarRight as never)
   const browserAvailable = createSnapshotStore(true)
@@ -298,20 +301,51 @@ describe('Chat inject API', () => {
     await injected.openFile('src/a.ts')
     // Files stay in the product: a relative path is handed to the Sidebar as an
     // address under this session's scope, not to a desktop opener.
-    expect(b.sidebarRight.openResource).toHaveBeenCalledWith('tomato-resource://file/session/root-1/src/a.ts')
+    expect(b.sidebarRight.openResource)
+      .toHaveBeenCalledWith('tomato-resource://file/session/root-1/src/a.ts')
     expect(b.openWorkspacePath).not.toHaveBeenCalled()
 
     // An absolute path inside the session's workspace is the same session-relative address.
     await injected.openFile('/proj/src/a.ts')
-    expect(b.sidebarRight.openResource).toHaveBeenLastCalledWith('tomato-resource://file/session/root-1/src/a.ts')
+    expect(b.sidebarRight.openResource)
+      .toHaveBeenLastCalledWith('tomato-resource://file/session/root-1/src/a.ts')
 
     // A name a URL would otherwise mangle survives the round trip.
     await injected.openFile('src/a b#c.ts')
-    expect(b.sidebarRight.openResource).toHaveBeenLastCalledWith('tomato-resource://file/session/root-1/src/a%20b%23c.ts')
+    expect(b.sidebarRight.openResource)
+      .toHaveBeenLastCalledWith('tomato-resource://file/session/root-1/src/a%20b%23c.ts')
 
     // A line travels as the `file` type's navigation parameter, not in the address.
     await injected.openFile('src/a.ts', { line: 7 })
-    expect(b.sidebarRight.openResource).toHaveBeenLastCalledWith('tomato-resource://file/session/root-1/src/a.ts', { params: { line: 7 } })
+    expect(b.sidebarRight.openResource)
+      .toHaveBeenLastCalledWith('tomato-resource://file/session/root-1/src/a.ts', { params: { line: 7 } })
+    await b.runtime.dispose()
+  })
+
+  it('reveals a Chat the main column does not draw before handing its file over', async () => {
+    const b = await bench()
+    const { injected } = b.chatViewApi(b.rootReference)
+    // A global panel fills the main column, so the Sidebar draws no Session for
+    // this Chat: its Conversation becomes the one on screen first.
+    b.sidebarRight.mounted.set(undefined)
+    await injected.openFile('src/a.ts')
+    expect(b.openSession).toHaveBeenCalledWith(ROOT)
+    expect(b.sidebarRight.openResourceWhenMounted)
+      .toHaveBeenCalledWith(ROOT, 'tomato-resource://file/session/root-1/src/a.ts')
+    // A Session the Sidebar already draws is not revealed again.
+    b.sidebarRight.mounted.set(ROOT)
+    await injected.openFile('src/b.ts')
+    expect(b.openSession).toHaveBeenCalledTimes(1)
+    await b.runtime.dispose()
+  })
+
+  it('carries a line across the hand-off that revealed the Session', async () => {
+    const b = await bench()
+    const { injected } = b.chatViewApi(b.rootReference)
+    b.sidebarRight.mounted.set(undefined)
+    await injected.openFile('src/c.ts', { line: 3 })
+    expect(b.sidebarRight.openResourceWhenMounted)
+      .toHaveBeenCalledWith(ROOT, 'tomato-resource://file/session/root-1/src/c.ts', { params: { line: 3 } })
     await b.runtime.dispose()
   })
 
@@ -321,7 +355,8 @@ describe('Chat inject API', () => {
     vi.spyOn(b.runtime.ctx.contextMenus, 'open')
     await b.runtime.sessions.setProjection(ROOT, 'workingDirectory', '/proj/.agents/worktrees/w')
     await injected.openFile('src/a.ts')
-    expect(b.sidebarRight.openResource).toHaveBeenLastCalledWith('tomato-resource://file/session/root-1/.agents/worktrees/w/src/a.ts')
+    expect(b.sidebarRight.openResource)
+      .toHaveBeenLastCalledWith('tomato-resource://file/session/root-1/.agents/worktrees/w/src/a.ts')
     expect(injected.resolveFilePath('src/a.ts')).toBe('/proj/.agents/worktrees/w/src/a.ts')
     await b.runtime.sessions.setProjection(ROOT, 'workingDirectory', null)
     expect(injected.resolveFilePath('file.ts')).toBe('/proj/file.ts')
@@ -329,14 +364,17 @@ describe('Chat inject API', () => {
 
     // A leading `./` names the same file, so the Sidebar reuses its tab.
     await injected.openFile('./src/a.ts')
-    expect(b.sidebarRight.openResource).toHaveBeenLastCalledWith('tomato-resource://file/session/root-1/.agents/worktrees/w/src/a.ts')
+    expect(b.sidebarRight.openResource)
+      .toHaveBeenLastCalledWith('tomato-resource://file/session/root-1/.agents/worktrees/w/src/a.ts')
     await injected.openFile('/proj/src/a.ts')
-    expect(b.sidebarRight.openResource).toHaveBeenLastCalledWith('tomato-resource://file/session/root-1/src/a.ts')
+    expect(b.sidebarRight.openResource)
+      .toHaveBeenLastCalledWith('tomato-resource://file/session/root-1/src/a.ts')
 
     // Outside the workspace, the address carries the absolute path after the Session id.
     await b.runtime.sessions.setProjection(ROOT, 'workingDirectory', '/elsewhere')
     await injected.openFile('src/a.ts')
-    expect(b.sidebarRight.openResource).toHaveBeenLastCalledWith('tomato-resource://file/session/root-1//elsewhere/src/a.ts')
+    expect(b.sidebarRight.openResource)
+      .toHaveBeenLastCalledWith('tomato-resource://file/session/root-1//elsewhere/src/a.ts')
     await b.runtime.dispose()
   })
 
@@ -490,10 +528,12 @@ describe('Chat inject API', () => {
     // The Host resolves the relative path against the root it holds for the
     // Session; the Client need not know it.
     await injected.openFile('src/a.ts')
-    expect(b.sidebarRight.openResource).toHaveBeenCalledWith('tomato-resource://file/session/root-2/src/a.ts')
+    expect(b.sidebarRight.openResource)
+      .toHaveBeenCalledWith('tomato-resource://file/session/root-2/src/a.ts')
     // An absolute path outside every known root still names its Session.
     await injected.openFile('/abs/a.ts')
-    expect(b.sidebarRight.openResource).toHaveBeenLastCalledWith('tomato-resource://file/session/root-2//abs/a.ts')
+    expect(b.sidebarRight.openResource)
+      .toHaveBeenLastCalledWith('tomato-resource://file/session/root-2//abs/a.ts')
     await b.runtime.dispose()
   })
 

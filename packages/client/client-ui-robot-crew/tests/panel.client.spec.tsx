@@ -31,19 +31,25 @@ describe('collaboration sidebar entry', () => {
     })
     ctx.provide('robotRuns', { state: createSnapshotStore({ specs: [] }) })
 
+    // The production work-team page claims the same key/id at priority 0.
+    ctx.slots.register({ name: 'main', key: 'collab' } as never, () => null)
+    ctx.slots.register({ name: 'sidebar.panellist', id: 'collab', order: 40, label: () => 'collab' } as never, () => null)
+
     const fiber = ctx.plugin({ inject: [...inject], apply })
     await fiber.await()
 
-    expect(ctx.slots.entries('main').map(entry => entry.options.key).sort()).toEqual(['collab', 'crews'])
-    const entry = ctx.slots.entries('sidebar.panellist')[0]
-    expect(entry).toMatchObject({ options: { id: 'collab', order: 44 }, locale: 'crew', component: GroupChatPanelIcon })
+    expect(ctx.slots.entries('main').map(entry => entry.options.key).sort()).toEqual(['collab', 'collab', 'crews'])
+    const entry = ctx.slots.entries('sidebar.panellist').find(candidate => candidate.locale === 'crew')
+    expect(entry).toMatchObject({ options: { id: 'collab', order: 44, priority: 1 }, locale: 'crew', component: GroupChatPanelIcon })
     expect([en['group.nav'], zh['group.nav']]).toContain(resolveSlotLabel(entry?.options.label))
     const icon = renderToStaticMarkup(<GroupChatPanelIcon size={18} active={false} />)
     expect(icon).toContain('width="18"')
     expect(Object.keys(en).sort()).toEqual(Object.keys(zh).sort())
 
     await fiber.dispose()
-    expect(ctx.slots.entries('main')).toEqual([])
-    expect(ctx.slots.entries('sidebar.panellist')).toEqual([])
+    // Only the competing work-team occupant remains after this plugin unloads.
+    expect(ctx.slots.entries('main').map(entry => entry.options.key)).toEqual(['collab'])
+    expect(ctx.slots.entries('sidebar.panellist')).toHaveLength(1)
+    expect(ctx.slots.entries('sidebar.panellist')[0]?.locale).toBeUndefined()
   })
 })

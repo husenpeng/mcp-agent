@@ -1,15 +1,17 @@
-/** The Tomato Rbot specification editor: basic fields first, advanced blocks behind one tab. */
+/** The Tomato Rbot configuration page: identity, capability, runtime, and preflight. */
 import type { ReactNode } from 'react'
 import { useEffect, useId, useState } from 'react'
 import type { DirectoryListing } from '@tomato/api-remotes/client'
 import { type RobotCapabilityCatalog, type RobotSpec, type RobotSpecIssue } from '@tomato/api-robot-controller/client'
 import { emptyRobotSpec, MISSION_STUB, NAME_STUB } from './spec.ts'
-import { Button, Checkbox, Input, SegmentedTabs } from '@tomato/client-ui-primitives'
+import { nameProblem, judgeableCriterion, preflight, tokenLimitProblem, type PreflightCheck } from './preflight.ts'
+import { Button, Input } from '@tomato/client-ui-primitives'
 import type { PropsLocale } from '@tomato/client-ui-slots'
 import { FolderPicker } from './FolderPicker.tsx'
 import { ResourcePicker } from './ResourcePicker.tsx'
 import { ChoiceRow, TagField, type Choice, type TagOption } from './SpecFields.tsx'
 import { ModelField } from './ModelField.tsx'
+import { RobotAdvancedSettings } from './RobotAdvancedSettings.tsx'
 import type { RobotModelCatalog } from './model-catalog.ts'
 import { NS, type RobotKey } from './locales.ts'
 import css from './RobotConfigEditor.module.css'
@@ -21,24 +23,21 @@ type Writable<T> = T extends (infer U)[]
     ? { -readonly [K in keyof T]: Writable<T[K]> }
     : T
 
-type Trigger = RobotSpec['goal']['triggers'][number]
-type Peer = RobotSpec['a2a']['peers'][number]
-
 /** Data classes the specification schema accepts. */
 const DATA_CLASSES = ['public', 'internal', 'confidential'] as const
 /** A2A intents the specification schema accepts. */
 const INTENTS = ['request', 'delegate', 'event'] as const
 
-/** Specification scopes the editor presents: the simple form first, every block behind one tab. */
-type ConfigScope = 'basic' | 'advanced'
-
 /** Project bare values onto options that carry their own label. */
 const asOptions = (values: readonly string[]): TagOption[] => values.map(value => ({ value, label: value }))
 
-/** Issue paths the basic panel renders; any other path needs the advanced panel. */
-const BASIC_ISSUE_PATHS: ReadonlySet<string> = new Set(['name', 'description', 'goal.mission', 'goal.successCriteria'])
-
 const lines = (text: string): string[] => text.split('\n').map(item => item.trim()).filter(item => item !== '')
+
+/** The draft's save intent: a draft stays a revision, installation also verifies it. */
+export interface RobotConfigSubmitOptions {
+  /** Whether the caller should install the saved revision and enable its runs. */
+  readonly install?: boolean
+}
 
 /** Props of the specification editor. */
 export interface RobotConfigEditorProps extends PropsLocale<typeof NS> {
@@ -48,14 +47,16 @@ export interface RobotConfigEditorProps extends PropsLocale<typeof NS> {
   readonly busy?: boolean | undefined
   /** Provider field issues from the last rejected save. */
   readonly issues?: readonly RobotSpecIssue[] | undefined
-  /** Save the edited specification. */
-  readonly onSubmit: (spec: RobotSpec) => void
+  /** Save the edited specification, optionally installing it. */
+  readonly onSubmit: (spec: RobotSpec, options?: RobotConfigSubmitOptions) => void
   /** Close the editor without saving. */
   readonly onCancel: () => void
   /** Permission presets this deployment offers. */
   readonly presetOptions?: readonly Choice<string>[]
-  /** Existing robot names offered for caller, callee, escalation, and peer fields. */
+  /** Existing robot names offered for duplicate detection and peer fields. */
   readonly robotNames?: readonly string[]
+  /** Whether the bound revision is already installed. */
+  readonly installed?: boolean | undefined
   /** Local values the deployment offers for skill, tool, MCP, and Workspace fields. */
   readonly capabilities?: RobotCapabilityCatalog | undefined
   /** Model routes the deployment advertises, grouped by configured provider. */
@@ -68,10 +69,63 @@ export interface RobotConfigEditorProps extends PropsLocale<typeof NS> {
   readonly pickDirectory?: (() => Promise<string | null>) | undefined
 }
 
-/** Render the six-block specification form. */
+/** One permission card this editor renders. */
+interface PermissionCard {
+  readonly value: string
+  readonly label: string
+  readonly description: string
+}
+
+/** Standard preset names; a deployment may advertise different ones. */
+const PRESET_LABELS: Record<string, { label: RobotKey; description: RobotKey }> = {
+  readonly: { label: 'editor.permReadonly', description: 'editor.permReadonlyHint' },
+  'workspace-write': { label: 'editor.permWorkspace', description: 'editor.permWorkspaceHint' },
+  unrestricted: { label: 'editor.permUnrestricted', description: 'editor.permUnrestrictedHint' },
+}
+
+/** Labels of the six preflight checks when they pass. */
+const CHECK_LABELS: Record<PreflightCheck['key'], RobotKey> = {
+  name: 'preflight.name',
+  mission: 'preflight.mission',
+  criteria: 'preflight.criteria',
+  skills: 'preflight.skills',
+  workspace: 'preflight.workspace',
+  permissions: 'preflight.permissions',
+}
+
+/** Labels of the six preflight checks when they need a fix. */
+const CHECK_FAIL_LABELS: Record<PreflightCheck['key'], RobotKey> = {
+  name: 'preflight.nameFail',
+  mission: 'preflight.missionFail',
+  criteria: 'preflight.criteriaFail',
+  skills: 'preflight.skillsFail',
+  workspace: 'preflight.workspaceFail',
+  permissions: 'preflight.permissionsFail',
+}
+
+/** Anchor of the field one pending check points at. */
+const CHECK_ANCHORS: Record<PreflightCheck['key'], string> = {
+  name: 'robot-config-name',
+  mission: 'robot-config-mission',
+  criteria: 'robot-config-criteria',
+  skills: 'robot-config-skills',
+  workspace: 'robot-config-workspace',
+  permissions: 'robot-config-permissions',
+}
+
+/** Copy of the name problem the field shows. */
+const NAME_PROBLEMS: Record<NonNullable<ReturnType<typeof nameProblem>>, RobotKey> = {
+  empty: 'editor.nameEmpty',
+  short: 'editor.nameShort',
+  long: 'editor.nameLong',
+  characters: 'editor.nameCharacters',
+  duplicate: 'editor.nameDuplicate',
+}
+
+/** Render the configuration page. */
 export function RobotConfigEditor({
-  initial, busy, issues, onSubmit, onCancel, presetOptions = [], robotNames = [], capabilities, models, defaultWorkspaceRoot,
-  listDirectory, pickDirectory, t,
+  initial, busy, issues, onSubmit, onCancel, presetOptions = [], robotNames = [], installed, capabilities, models,
+  defaultWorkspaceRoot, listDirectory, pickDirectory, t,
 }: RobotConfigEditorProps): ReactNode {
   const [spec, setSpec] = useState<Writable<RobotSpec>>(() => {
     const draft = structuredClone(initial ?? emptyRobotSpec()) as Writable<RobotSpec>
@@ -82,35 +136,88 @@ export function RobotConfigEditor({
     }
     return draft
   })
-  const [scope, setScope] = useState<ConfigScope>('basic')
+  const [advancedPage, setAdvancedPage] = useState(false)
+  const [outputCap, setOutputCap] = useState(initial?.goal.maxOutputTokens === undefined ? '' : String(initial.goal.maxOutputTokens))
   const [showRequired, setShowRequired] = useState(false)
   const [picker, setPicker] = useState<'skills' | 'plugins' | 'mcp' | 'workspace'>()
   const [folderOpen, setFolderOpen] = useState(false)
   const scopeId = useId()
-  // A rejected advanced field must be visible; keep the basic form selected while every issue fits it.
+  const check = preflight(spec, {
+    capabilities,
+    existingNames: robotNames,
+    ownName: initial?.name,
+    presetValues: presetOptions.length === 0 ? undefined : presetOptions.map(option => option.value),
+  })
+  const nameIssue = nameProblem(spec.name, robotNames, initial?.name)
+  const skillOptions = capabilities?.skills
+  const skillNames = skillOptions === undefined ? undefined : new Set(skillOptions.map(option => option.value))
+  const unavailableSkills = spec.capability.skills.filter(value => skillNames !== undefined && !skillNames.has(value))
+  const skillLabel = (value: string): string => skillOptions?.find(option => option.value === value)?.label ?? value
+  const skillReplacement = (value: string): string | undefined =>
+    skillOptions?.find(option => option.value === `${value}-v2`)?.value
+  // A rejected advanced field must be visible; opening its page keeps the
+  // provider's message attached to the control that owns it.
   useEffect(() => {
-    if (issues !== undefined && issues.some(issue => !BASIC_ISSUE_PATHS.has(issue.path))) setScope('advanced')
+    if (issues === undefined) return
+    setAdvancedPage(true)
   }, [issues])
   const set = (mutate: (draft: Writable<RobotSpec>) => void): void => {
     const next = structuredClone(spec)
     mutate(next)
     setSpec(next)
   }
-  const missing: readonly RobotSpecIssue[] = [
-    ...spec.name.trim() === '' || spec.name.trim() === NAME_STUB
-      ? [{ path: 'name', message: t('editor.required') }]
-      : [],
-    ...spec.goal.mission.trim() === '' || spec.goal.mission.trim() === MISSION_STUB
-      ? [{ path: 'goal.mission', message: t('editor.required') }]
-      : [],
-  ]
-  const shownIssues: readonly RobotSpecIssue[] = showRequired ? [...missing, ...issues ?? []] : issues ?? []
   const shownIssueFor = (path: string): string | undefined =>
-    shownIssues.find(issue => issue.path === path)?.message
+    (issues ?? []).find(issue => issue.path === path)?.message
   // The provider reports nested field paths (`goal.model.provider`), while the
   // model field is one control; show the first problem it names.
-  const modelIssue = shownIssues.find(issue => issue.path === 'goal.model' || issue.path.startsWith('goal.model.'))?.message
-  const heading = initial === undefined ? t('editor.create') : t('editor.edit')
+  const modelIssue = issues?.find(issue => issue.path === 'goal.model' || issue.path.startsWith('goal.model.'))?.message
+  const title = initial === undefined ? t('editor.create') : t('editor.titleNamed', { name: spec.name || t('editor.create') })
+  const capProblem = tokenLimitProblem(outputCap)
+  const canInstall = check.ready && capProblem === undefined
+  const permissionCards: PermissionCard[] = (presetOptions.length === 0
+    ? [
+      { value: 'readonly', label: t('editor.permReadonly'), description: t('editor.permReadonlyHint') },
+      { value: 'workspace-write', label: t('editor.permWorkspace'), description: t('editor.permWorkspaceHint') },
+      { value: 'unrestricted', label: t('editor.permUnrestricted'), description: t('editor.permUnrestrictedHint') },
+    ]
+    : presetOptions.map((option) => {
+      const meta = PRESET_LABELS[option.value]
+      return {
+        value: option.value,
+        label: meta === undefined ? option.label : t(meta.label),
+        description: meta === undefined ? '' : t(meta.description),
+      }
+    }))
+  const revealPending = (): void => {
+    const first = check.checks.find(candidate => !candidate.ok)
+    if (first === undefined) return
+    const target = document.getElementById(CHECK_ANCHORS[first.key])
+    if (target !== null && typeof target.scrollIntoView === 'function') {
+      target.scrollIntoView({ block: 'center', behavior: 'smooth' })
+    }
+  }
+  const submit = (install: boolean): void => {
+    if (nameIssue !== undefined || spec.goal.mission.trim() === ''
+      || spec.goal.mission.trim() === MISSION_STUB) {
+      setShowRequired(true)
+      revealPending()
+      return
+    }
+    if (capProblem !== undefined) {
+      setShowRequired(true)
+      return
+    }
+    if (install && !check.ready) {
+      setShowRequired(true)
+      revealPending()
+      return
+    }
+    const next = structuredClone(spec)
+    // Empty peer rows are unfinished entries, not records the provider may reject.
+    next.a2a.peers = next.a2a.peers.filter(peer => peer.peer.trim() !== '')
+    if (next.description !== undefined && next.description.trim() === '') delete next.description
+    onSubmit(next, install ? { install: true } : {})
+  }
 
   const text = (label: RobotKey, value: string, change: (next: string) => void, path?: string): ReactNode => (
     <div className={css.field}>
@@ -159,409 +266,583 @@ export function RobotConfigEditor({
       {...path === undefined ? {} : { issue: shownIssueFor(path) }}
     />
   )
-  const presetChoices: Choice<string>[] = [...new Map(
-    [...presetOptions, { value: spec.capability.permissionPreset, label: spec.capability.permissionPreset }]
-      .filter(option => option.value !== '')
-      .map(option => [option.value, option] as const),
-  ).values()]
-
-  const updateTrigger = (index: number, next: Trigger): void => {
-    set((draft) => { draft.goal.triggers[index] = next })
-  }
-  const updatePeer = (index: number, next: Partial<Peer>): void => {
-    set((draft) => {
-      const current = draft.a2a.peers[index]
-      if (current === undefined) return
-      Object.assign(current, next)
-    })
-  }
-
-  const submit = (): void => {
-    if (missing.length > 0) {
-      setShowRequired(true)
-      return
-    }
-    const next = structuredClone(spec)
-    // Empty peer rows are unfinished entries, not records the provider may reject.
-    next.a2a.peers = next.a2a.peers.filter(peer => peer.peer.trim() !== '')
-    if (next.description !== undefined && next.description.trim() === '') delete next.description
-    onSubmit(next)
-  }
 
   return (
     <div className={css.editor}>
-      <header className={css.header}>
-        <h2>{heading}</h2>
-        <p>{t('editor.subtitle')}</p>
-        <span className={css.notice}>{t('editor.storedOnly')}</span>
+      <header className={css.topbar}>
+        <button type="button" className={css.breadcrumb} aria-label={t('editor.back')} onClick={onCancel}>
+          {t(advancedPage ? 'editor.breadcrumbAdvanced' : 'editor.breadcrumb', { name: spec.name.trim() === '' ? NAME_STUB : spec.name })}
+        </button>
+        <span className={check.failed === 0 && capProblem === undefined ? css.statusOk : css.statusWarn}>
+          <span className={css.statusDot} aria-hidden="true" />
+          {capProblem !== undefined
+            ? t(capProblem === 'notInteger' ? 'editor.outputLimitInteger' : 'editor.outputLimitPositive')
+            : check.failed === 0
+              ? t('editor.preflightStatusReady', { total: String(check.checks.length) })
+              : t('editor.preflightStatus', { passed: String(check.passed), total: String(check.checks.length), failed: String(check.failed) })}
+        </span>
+        <div className={css.topActions}>
+          <Button variant="outline" className={css.secondaryAction} disabled={busy === true} onClick={() => { submit(false) }}>
+            {busy === true ? t('editor.saving') : t('editor.saveDraft')}
+          </Button>
+          <Button
+            variant="primary"
+            className={css.primaryAction}
+            disabled={busy === true || !canInstall}
+            onClick={() => { submit(true) }}
+          >
+            {installed === true ? t('editor.saveAndUpdate') : t('editor.installEnable')}
+          </Button>
+        </div>
       </header>
 
-      <SegmentedTabs<ConfigScope>
-        className={css.scopeTabs}
-        size="sm"
-        label={t('editor.scopeTabs')}
-        value={scope}
-        onChange={setScope}
-        items={[
-          { value: 'basic', label: t('editor.basicTab'), id: `${scopeId}-basic-tab`, panelId: `${scopeId}-basic-panel` },
-          { value: 'advanced', label: t('editor.advancedTab'), id: `${scopeId}-advanced-tab`, panelId: `${scopeId}-advanced-panel` },
-        ]}
-      />
+      <div className={css.body}>
+        <div className={css.mainView} hidden={advancedPage} role="region" aria-label={t('editor.mainRegion')}>
+          <div className={css.titleBlock}>
+            <h2 className={css.title}>{title}</h2>
+            <p className={css.subtitle}>{t('editor.subtitle')}</p>
+          </div>
 
-      <div
-        id={`${scopeId}-basic-panel`}
-        role="tabpanel"
-        aria-labelledby={`${scopeId}-basic-tab`}
-        className={css.panel}
-        hidden={scope !== 'basic'}
-        tabIndex={0}
-      >
-        <section className={css.card}>
-          <h3>{t('config.basicInfo')}</h3>
-          <div className={css.row}>
-            {text('field.name', spec.name, (value) => { set((draft) => { draft.name = value }) }, 'name')}
-            {text('field.description', spec.description ?? '', (value) => {
-              set((draft) => { if (value === '') delete draft.description; else draft.description = value })
-            }, 'description')}
-          </div>
-          {area('field.mission', spec.goal.mission, (value) => { set((draft) => { draft.goal.mission = value }) }, 'goal.mission', t('editor.missionPlaceholder'))}
-          {area('field.successCriteria', spec.goal.successCriteria.join('\n'), (value) => {
-            set((draft) => { draft.goal.successCriteria = lines(value) })
-          })}
-          <span className={css.notice}>{t('editor.basicDefaults')}</span>
-        </section>
-      </div>
-
-      <div
-        id={`${scopeId}-advanced-panel`}
-        role="tabpanel"
-        aria-labelledby={`${scopeId}-advanced-tab`}
-        className={css.panel}
-        hidden={scope !== 'advanced'}
-        tabIndex={0}
-      >
-        <span className={css.notice}>{t('editor.advancedDefaults')}</span>
-
-        <section className={css.card}>
-          <h3>{t('config.position')}</h3>
-          <div className={css.row}>
-            {text('field.owner', spec.position.owner, (value) => { set((draft) => { draft.position.owner = value }) }, 'position.owner')}
-            {text('field.reportsTo', spec.position.reportsTo ?? '', (value) => {
-              set((draft) => { if (value === '') delete draft.position.reportsTo; else draft.position.reportsTo = value })
-            })}
-          </div>
-          <div className={css.row}>
-            {tags('field.callers', spec.position.callers, (value) => { set((draft) => { draft.position.callers = value }) }, asOptions(robotNames))}
-            {tags('field.callees', spec.position.callees, (value) => { set((draft) => { draft.position.callees = value }) }, asOptions(robotNames))}
-            {tags('field.escalation', spec.position.escalation, (value) => { set((draft) => { draft.position.escalation = value }) }, asOptions(robotNames))}
-          </div>
-          <div className={css.row}>
-            <ChoiceRow
-              label={t('field.visibility')}
-              value={spec.position.visibility}
-              options={[
-                { value: 'private', label: t('field.private') },
-                { value: 'team', label: t('field.team') },
-                { value: 'organization', label: t('field.organization') },
-              ]}
-              onChange={(value) => { set((draft) => { draft.position.visibility = value }) }}
-            />
-          </div>
-        </section>
-
-        <section className={css.card}>
-          <h3>{t('config.goal')}</h3>
-          <div className={css.row}>
-            {area('field.stopConditions', spec.goal.stopConditions.join('\n'), (value) => {
-              set((draft) => { draft.goal.stopConditions = lines(value) })
-            })}
-          </div>
-          <div className={css.row}>
-            <ModelField
-              label={t('field.model')}
-              chooseLabel={t('editor.modelChoose')}
-              defaultLabel={models === undefined
-                ? t('editor.modelDefault')
-                : t('editor.modelDefaultNamed', { name: models.defaultLabel })}
-              groups={models?.groups ?? []}
-              value={spec.goal.model}
-              onChange={(next) => {
-                set((draft) => {
-                  if (next === undefined) delete draft.goal.model
-                  else draft.goal.model = next
-                })
-              }}
-              hint={t('editor.modelHint')}
-              emptyHint={t('editor.modelEmpty')}
-              {...models?.partial === true ? { partialHint: t('editor.modelPartial') } : {}}
-              issue={modelIssue}
-            />
-            <ChoiceRow
-              label={t('field.strategy')}
-              value={typeof spec.goal.strategy === 'string' ? spec.goal.strategy : 'plan'}
-              options={[{ value: 'plan', label: t('field.plan') }, { value: 'loop', label: t('field.loop') }]}
-              onChange={(value) => { set((draft) => { draft.goal.strategy = value }) }}
-            />
-            <ChoiceRow
-              label={t('field.failurePolicy')}
-              value={spec.goal.failurePolicy}
-              options={[
-                { value: 'retry', label: t('field.retry') },
-                { value: 'pause', label: t('field.pause') },
-                { value: 'fail', label: t('field.fail') },
-                { value: 'escalate', label: t('field.escalate') },
-              ]}
-              onChange={(value) => { set((draft) => { draft.goal.failurePolicy = value }) }}
-            />
-          </div>
-          <div className={css.row}>
-            {number('field.tokens', spec.goal.budget.tokens, (value) => { set((draft) => { draft.goal.budget.tokens = value }) })}
-            {number('field.millis', spec.goal.budget.millis, (value) => { set((draft) => { draft.goal.budget.millis = value }) })}
-            {number('field.cost', spec.goal.budget.cost, (value) => { set((draft) => { draft.goal.budget.cost = value }) })}
-            {number('field.toolCalls', spec.goal.budget.toolCalls, (value) => { set((draft) => { draft.goal.budget.toolCalls = value }) })}
-            {number('field.maxConcurrentRuns', spec.goal.maxConcurrentRuns, (value) => { set((draft) => { draft.goal.maxConcurrentRuns = value }) })}
-          </div>
-          <div className={css.triggerList}>
-            {spec.goal.triggers.map((trigger, index) => (
-              <div key={index} className={css.triggerRow}>
-                <ChoiceRow
-                  label={t('editor.triggerKind')}
-                  value={trigger.kind}
-                  options={[
-                    { value: 'manual', label: t('editor.manual') },
-                    { value: 'cron', label: t('editor.cron') },
-                    { value: 'event', label: t('editor.event') },
-                  ]}
-                  onChange={(kind) => {
-                    updateTrigger(index, kind === 'manual'
-                      ? { kind: 'manual' }
-                      : kind === 'cron' ? { kind: 'cron', expression: '0 9 * * *', timeZone: 'UTC' } : { kind: 'event', topic: '' })
-                  }}
-                />
-                {trigger.kind === 'cron' ? (
-                  <>
-                    {text('editor.expression', trigger.expression, (value) => { updateTrigger(index, { ...trigger, expression: value }) })}
-                    {text('editor.timeZone', trigger.timeZone, (value) => { updateTrigger(index, { ...trigger, timeZone: value }) })}
-                  </>
-                ) : null}
-                {trigger.kind === 'event'
-                  ? text('editor.topic', trigger.topic, (value) => { updateTrigger(index, { ...trigger, topic: value }) })
-                  : null}
-                <Button
-                  size="sm"
-                  variant="outline"
-                  className={css.iconButton}
-                  aria-label={`${t('editor.remove')} ${String(index + 1)}`}
-                  onClick={() => { set((draft) => { draft.goal.triggers.splice(index, 1) }) }}
-                >×</Button>
+          <section className={css.preflight} aria-label={t('preflight.title')}>
+            <div className={css.preflightHead}>
+              <div className={css.preflightText}>
+                <span className={css.preflightTitle}>{t('preflight.title')}</span>
+                <span className={css.preflightSummary}>
+                  {check.failed === 0
+                    ? t('preflight.allPassed')
+                    : t('preflight.summary', { total: String(check.checks.length), passed: String(check.passed), failed: String(check.failed) })}
+                </span>
               </div>
-            ))}
-            <Button
-              size="sm"
-              variant="outline"
-              className={css.addButton}
-              onClick={() => { set((draft) => { draft.goal.triggers.push({ kind: 'manual' }) }) }}
-            >{t('editor.addTrigger')}</Button>
-            {shownIssueFor('goal.triggers') === undefined ? null : <em className={css.issue}>{shownIssueFor('goal.triggers')}</em>}
-          </div>
-        </section>
-
-        <section className={css.card}>
-          <h3>{t('config.capability')}</h3>
-          <div className={css.row}>
-            {tags('field.toolsAllow', spec.capability.tools.allow, (value) => { set((draft) => { draft.capability.tools.allow = value }) }, capabilities?.tools ?? [], undefined, 'capability.tools')}
-            {tags('field.toolsDeny', spec.capability.tools.deny, (value) => { set((draft) => { draft.capability.tools.deny = value }) }, capabilities?.tools ?? [])}
-          </div>
-          <div className={css.row}>
-            {tags(
-              'field.plugins',
-              spec.capability.plugins,
-              (value) => { set((draft) => { draft.capability.plugins = value }) },
-              capabilities?.plugins ?? [],
-              'editor.pluginsHint',
-              undefined,
-              () => { setPicker('plugins') },
-            )}
-            {tags(
-              'field.skills',
-              spec.capability.skills,
-              (value) => { set((draft) => { draft.capability.skills = value }) },
-              capabilities?.skills ?? [],
-              'editor.skillsHint',
-              undefined,
-              () => { setPicker('skills') },
-            )}
-            {tags(
-              'field.mcpServers',
-              spec.capability.mcpServers,
-              (value) => { set((draft) => { draft.capability.mcpServers = value }) },
-              capabilities?.mcpServers ?? [],
-              'editor.mcpHint',
-              undefined,
-              () => { setPicker('mcp') },
-            )}
-          </div>
-          <div className={css.row}>
-            {tags(
-              'field.workspaceRoots',
-              spec.capability.workspaceRoots,
-              (value) => { set((draft) => { draft.capability.workspaceRoots = value }) },
-              capabilities?.workspaceRoots ?? [],
-              undefined,
-              undefined,
-              () => { setPicker('workspace') },
-            )}
-            {tags('field.credentials', spec.capability.credentials, (value) => { set((draft) => { draft.capability.credentials = value }) }, [])}
-          </div>
-          <div className={css.row}>
-            {tags('field.dataClasses', spec.capability.dataClasses, (value) => {
-              set((draft) => { draft.capability.dataClasses = value as Writable<RobotSpec['capability']['dataClasses']> })
-            }, asOptions(DATA_CLASSES))}
-            {presetChoices.length === 0
-              ? text('field.permissionPreset', spec.capability.permissionPreset, (value) => { set((draft) => { draft.capability.permissionPreset = value }) })
-              : (
-                <ChoiceRow
-                  label={t('field.permissionPreset')}
-                  value={spec.capability.permissionPreset}
-                  options={presetChoices}
-                  onChange={(value) => { set((draft) => { draft.capability.permissionPreset = value }) }}
-                  hint={t('editor.permissionsHint')}
-                />
+              {check.failed === 0 ? null : (
+                <button type="button" className={css.preflightLink} onClick={revealPending}>
+                  {t('preflight.view', { n: String(check.failed) })}
+                </button>
               )}
-          </div>
-          <div className={css.row}>
-            <ChoiceRow
-              label={t('field.sandbox')}
-              value={spec.capability.sandbox}
-              options={[
-                { value: 'none', label: t('field.sandboxNone') },
-                { value: 'workspace', label: t('field.sandboxWorkspace') },
-                { value: 'full', label: t('field.sandboxFull') },
-              ]}
-              onChange={(value) => { set((draft) => { draft.capability.sandbox = value }) }}
-            />
-            <ChoiceRow
-              label={t('field.network')}
-              value={spec.capability.network}
-              options={[
-                { value: 'none', label: t('field.networkNone') },
-                { value: 'allowlist', label: t('field.networkAllowlist') },
-                { value: 'any', label: t('field.networkAny') },
-              ]}
-              onChange={(value) => { set((draft) => { draft.capability.network = value }) }}
-            />
-          </div>
-        </section>
+            </div>
+            <div className={css.checks}>
+              {check.checks.map(candidate => (
+                <span key={candidate.key} className={candidate.ok ? css.checkOk : css.checkFail}>
+                  <span className={css.checkDot} aria-hidden="true" />
+                  {t(candidate.ok ? CHECK_LABELS[candidate.key] : CHECK_FAIL_LABELS[candidate.key])}
+                </span>
+              ))}
+            </div>
+          </section>
 
-        <section className={css.card}>
-          <h3>{t('config.io')}</h3>
-          <div className={css.row}>
-            {text('field.inputSchema', spec.io.input.schema, (value) => { set((draft) => { draft.io.input.schema = value }) })}
-            {number('field.inputVersion', spec.io.input.version, (value) => { set((draft) => { draft.io.input.version = value }) })}
-            {text('field.outputSchema', spec.io.output.schema, (value) => { set((draft) => { draft.io.output.schema = value }) })}
-          </div>
-          <div className={css.row}>
-            <ChoiceRow
-              label={t('field.outputFormat')}
-              value={spec.io.output.format}
-              options={[
-                { value: 'text', label: t('field.formatText') },
-                { value: 'markdown', label: t('field.formatMarkdown') },
-                { value: 'json', label: t('field.formatJson') },
-                { value: 'file', label: t('field.formatFile') },
-              ]}
-              onChange={(value) => { set((draft) => { draft.io.output.format = value }) }}
-            />
-            <ChoiceRow
-              label={t('field.delivery')}
-              value={spec.io.output.delivery}
-              options={[
-                { value: 'chat', label: t('field.deliveryChat') },
-                { value: 'task', label: t('field.deliveryTask') },
-                { value: 'artifact', label: t('field.deliveryArtifact') },
-                { value: 'webhook', label: t('field.deliveryWebhook') },
-              ]}
-              onChange={(value) => { set((draft) => { draft.io.output.delivery = value }) }}
-            />
-          </div>
-          {area('field.acceptance', spec.io.acceptance.join('\n'), (value) => { set((draft) => { draft.io.acceptance = lines(value) }) })}
-        </section>
-
-        <section className={css.card}>
-          <h3>{t('config.memory')}</h3>
-          <div className={css.row}>
-            {tags(
-              'field.memoryRead',
-              spec.memory.read,
-              (value) => { set((draft) => { draft.memory.read = value }) },
-              [],
-              capabilities?.memoryAvailable === false ? 'editor.memoryUnavailable' : 'editor.memoryHint',
-            )}
-            {tags('field.memoryWrite', spec.memory.write, (value) => { set((draft) => { draft.memory.write = value }) }, [])}
-          </div>
-          <div className={css.row}>
-            {number('field.retentionDays', spec.memory.retentionDays ?? 0, (value) => {
-              set((draft) => { if (value > 0) draft.memory.retentionDays = value; else delete draft.memory.retentionDays })
-            })}
-            <ChoiceRow
-              label={t('field.recall')}
-              value={spec.memory.recall}
-              options={[
-                { value: 'none', label: t('field.recallNone') },
-                { value: 'keyword', label: t('field.recallKeyword') },
-                { value: 'hybrid', label: t('field.recallHybrid') },
-              ]}
-              onChange={(value) => { set((draft) => { draft.memory.recall = value }) }}
-            />
-          </div>
-        </section>
-
-        <section className={css.card}>
-          <h3>{t('config.a2a')}</h3>
-          <div className={css.row}>
-            {tags('field.intents', spec.a2a.intents, (value) => {
-              set((draft) => { draft.a2a.intents = value as Writable<RobotSpec['a2a']['intents']> })
-            }, asOptions(INTENTS), 'editor.intentsHint')}
-          </div>
-          <div className={css.peerList}>
-            {spec.a2a.peers.map((peer, index) => (
-              <div key={index} className={css.peerRow}>
-                <Input
-                  className={css.peerInput}
-                  aria-label={t('editor.peerName')}
-                  placeholder={t('editor.peerName')}
-                  list="robot-peer-names"
-                  value={peer.peer}
-                  onChange={(event) => { updatePeer(index, { peer: event.target.value }) }}
-                />
-                <Checkbox
-                  checked={peer.requiresApproval}
-                  onChange={(next) => { updatePeer(index, { requiresApproval: next }) }}
-                  label={t('editor.peerApproval')}
-                />
-                <Button
-                  size="sm"
-                  variant="outline"
-                  className={css.iconButton}
-                  aria-label={`${t('editor.remove')} ${peer.peer === '' ? t('editor.peerName') : peer.peer}`}
-                  onClick={() => { set((draft) => { draft.a2a.peers.splice(index, 1) }) }}
-                >×</Button>
+          <section className={css.card}>
+            <header className={css.cardHead}>
+              <h3 className={css.cardTitle}>{t('config.identity')}</h3>
+              <p className={css.cardHint}>{t('config.identityHint')}</p>
+            </header>
+            <div className={css.rows}>
+              <div className={css.row} id={CHECK_ANCHORS.name}>
+                <span className={css.rowLabel}>{t('field.name')} *</span>
+                <div className={css.control}>
+                  <div className={nameIssue === undefined ? css.nameInput : `${css.nameInput} ${css.nameInputInvalid}`}>
+                    <input
+                      className={css.textInput}
+                      aria-label={t('field.name')}
+                      value={spec.name}
+                      onChange={(event) => { set((draft) => { draft.name = event.target.value }) }}
+                    />
+                    {nameIssue === undefined ? <span className={css.badgeOk}>{t('editor.nameAvailable')}</span> : null}
+                  </div>
+                  <p className={nameIssue === undefined ? css.hint : css.hintError}>
+                    {nameIssue === undefined ? t('editor.nameHint') : t(NAME_PROBLEMS[nameIssue])}
+                  </p>
+                </div>
               </div>
-            ))}
-            <datalist id="robot-peer-names">
-              {robotNames.map(name => <option key={name} value={name} />)}
-            </datalist>
-            <Button size="sm" variant="outline" className={css.addButton} onClick={() => {
-              set((draft) => {
-                draft.a2a.peers.push({
-                  peer: '',
-                  budget: { tokens: 10_000, millis: 60_000, cost: 0, toolCalls: 10 },
-                  requiresApproval: false,
-                })
-              })
-            }}>{t('editor.addPeer')}</Button>
+
+              <div className={css.row}>
+                <span className={css.rowLabel}>{t('field.description')}</span>
+                <div className={css.control}>
+                  <input
+                    className={css.textInput}
+                    aria-label={t('field.description')}
+                    value={spec.description ?? ''}
+                    onChange={(event) => {
+                      const value = event.target.value
+                      set((draft) => { if (value === '') delete draft.description; else draft.description = value })
+                    }}
+                  />
+                  <p className={css.hint}>{t('editor.descriptionHint')}</p>
+                  {shownIssueFor('description') === undefined ? null : <p className={css.hintError}>{shownIssueFor('description')}</p>}
+                </div>
+              </div>
+
+              <div className={css.row} id={CHECK_ANCHORS.mission}>
+                <span className={css.rowLabel}>{t('editor.missionLabel')}</span>
+                <div className={css.control}>
+                  <textarea
+                    className={css.textarea}
+                    aria-label={t('editor.missionLabel')}
+                    rows={3}
+                    value={spec.goal.mission}
+                    placeholder={t('editor.missionPlaceholder')}
+                    onChange={(event) => { set((draft) => { draft.goal.mission = event.target.value }) }}
+                  />
+                  <p className={css.hint}>{t('editor.missionHint')}</p>
+                  {showRequired && (spec.goal.mission.trim() === '' || spec.goal.mission.trim() === MISSION_STUB)
+                    ? <p className={css.hintError}>{t('editor.required')}</p>
+                    : null}
+                  {shownIssueFor('goal.mission') === undefined ? null : <p className={css.hintError}>{shownIssueFor('goal.mission')}</p>}
+                </div>
+              </div>
+
+              <div className={css.row} id={CHECK_ANCHORS.criteria}>
+                <span className={css.rowLabel}>{t('editor.criteriaLabel')}</span>
+                <div className={css.control}>
+                  <div className={css.criteriaList}>
+                    {spec.goal.successCriteria.map((criterion, index) => (
+                      <div key={index} className={css.criterionRow}>
+                        <span className={css.criterionIndex}>{index + 1}</span>
+                        <input
+                          className={css.criterionInput}
+                          aria-label={`${t('editor.criteriaLabel').replace(' *', '')} ${index + 1}`}
+                          value={criterion}
+                          onChange={(event) => {
+                            const value = event.target.value
+                            set((draft) => { draft.goal.successCriteria[index] = value })
+                          }}
+                        />
+                        <span className={judgeableCriterion(criterion) ? css.criterionOk : css.criterionWarn}>
+                          {t(judgeableCriterion(criterion) ? 'editor.criteriaJudgeable' : 'editor.criteriaVague')}
+                        </span>
+                        <button
+                          type="button"
+                          className={css.criterionRemove}
+                          aria-label={t('editor.criteriaRemove', { index: String(index + 1) })}
+                          onClick={() => { set((draft) => { draft.goal.successCriteria.splice(index, 1) }) }}
+                        >
+                          ×
+                        </button>
+                      </div>
+                    ))}
+                    <button
+                      type="button"
+                      className={css.addRow}
+                      onClick={() => { set((draft) => { draft.goal.successCriteria.push('') }) }}
+                    >
+                      +  {t('editor.criteriaAdd')}
+                    </button>
+                  </div>
+                  <p className={css.hint}>{t('editor.criteriaHint')}</p>
+                </div>
+              </div>
+            </div>
+          </section>
+
+          <section className={css.card}>
+            <header className={css.cardHead}>
+              <h3 className={css.cardTitle}>{t('config.capability')}</h3>
+              <p className={css.cardHint}>{t('config.capabilityHint')}</p>
+            </header>
+            <div className={css.rows}>
+              <div className={css.row} id={CHECK_ANCHORS.skills}>
+                <span className={css.rowLabel}>{t('editor.skillsRequired')}</span>
+                <div className={css.control}>
+                  <div className={css.chips}>
+                    {spec.capability.skills.map((value) => {
+                      const available = skillNames === undefined || skillNames.has(value)
+                      return (
+                        <span key={value} className={available ? css.chip : css.chipInvalid}>
+                          <span>{skillLabel(value)}{available ? '' : ` · ${t('editor.skillRetired')}`}</span>
+                          <button
+                            type="button"
+                            className={css.chipRemove}
+                            aria-label={`${t('editor.remove')} ${value}`}
+                            onClick={() => {
+                              set((draft) => {
+                                draft.capability.skills = draft.capability.skills.filter(candidate => candidate !== value)
+                              })
+                            }}
+                          >
+                            ×
+                          </button>
+                        </span>
+                      )
+                    })}
+                    <button type="button" className={css.chipAdd} onClick={() => { setPicker('skills') }}>
+                      +  {t('editor.skillsAdd')}
+                    </button>
+                  </div>
+                  {unavailableSkills.length === 0 ? null : (
+                    <p className={css.hintError}>
+                      {unavailableSkills.map((value) => {
+                        const replacement = skillReplacement(value)
+                        return replacement === undefined
+                          ? t('editor.skillRemovedOnly', { name: value })
+                          : t('editor.skillRemoved', { name: value, replacement })
+                      }).join(' ')}
+                    </p>
+                  )}
+                </div>
+              </div>
+
+              <div className={css.row}>
+                <span className={css.rowLabel}>{t('field.plugins')}</span>
+                <div className={css.control}>
+                  <div className={css.chips}>
+                    {spec.capability.plugins.map(value => (
+                      <span key={value} className={css.chip}>
+                        <span>{value}</span>
+                        <button
+                          type="button"
+                          className={css.chipRemove}
+                          aria-label={`${t('editor.remove')} ${value}`}
+                          onClick={() => {
+                            set((draft) => {
+                              draft.capability.plugins = draft.capability.plugins.filter(candidate => candidate !== value)
+                            })
+                          }}
+                        >
+                          ×
+                        </button>
+                      </span>
+                    ))}
+                    <button type="button" className={css.chipAdd} onClick={() => { setPicker('plugins') }}>
+                      +  {t('editor.pluginsAdd')}
+                    </button>
+                  </div>
+                </div>
+              </div>
+
+              <div className={css.row}>
+                <span className={css.rowLabel}>{t('field.mcpServers')}</span>
+                <div className={css.control}>
+                  <div className={css.chips}>
+                    {spec.capability.mcpServers.map(value => (
+                      <span key={value} className={css.chip}>
+                        <span>{value}</span>
+                        <button
+                          type="button"
+                          className={css.chipRemove}
+                          aria-label={`${t('editor.remove')} ${value}`}
+                          onClick={() => {
+                            set((draft) => {
+                              draft.capability.mcpServers = draft.capability.mcpServers.filter(candidate => candidate !== value)
+                            })
+                          }}
+                        >
+                          ×
+                        </button>
+                      </span>
+                    ))}
+                    <button type="button" className={css.chipAdd} onClick={() => { setPicker('mcp') }}>
+                      +  {t('editor.mcpAdd')}
+                    </button>
+                  </div>
+                  <p className={css.hint}>{t('editor.mcpHint2')}</p>
+                </div>
+              </div>
+            </div>
+          </section>
+
+          <section className={css.card}>
+            <header className={css.cardHead}>
+              <h3 className={css.cardTitle}>{t('config.environment')}</h3>
+              <p className={css.cardHint}>{t('config.environmentHint')}</p>
+            </header>
+            <div className={css.rows}>
+              <div className={css.row} id={CHECK_ANCHORS.workspace}>
+                <span className={css.rowLabel}>{t('editor.workspaceLabel')}</span>
+                <div className={css.control}>
+                  <div className={spec.capability.workspaceRoots.length === 0 ? `${css.workspaceBox} ${css.workspaceInvalid}` : css.workspaceBox}>
+                    <span className={css.dirIcon} aria-hidden="true" />
+                    <span className={spec.capability.workspaceRoots.length === 0 ? css.workspaceEmpty : css.workspacePath}>
+                      {spec.capability.workspaceRoots[0] ?? t('editor.workspaceNone')}
+                      {spec.capability.workspaceRoots.length > 1 ? `  +${String(spec.capability.workspaceRoots.length - 1)}` : ''}
+                    </span>
+                    <button type="button" className={css.chooseSmall} onClick={() => { setPicker('workspace') }}>
+                      {t('editor.workspaceChoose')}
+                    </button>
+                  </div>
+                  <p className={spec.capability.workspaceRoots.length === 0 ? css.hintError : css.hint}>
+                    {t('editor.workspaceHint')}
+                  </p>
+                </div>
+              </div>
+
+              <div className={css.row} id={CHECK_ANCHORS.permissions}>
+                <span className={css.rowLabel}>{t('field.permissionPreset')}</span>
+                <div className={css.control}>
+                  <div className={css.permissionGrid} role="radiogroup" aria-label={t('field.permissionPreset')}>
+                    {permissionCards.map((card) => {
+                      const selected = spec.capability.permissionPreset === card.value
+                      return (
+                        <button
+                          key={card.value}
+                          type="button"
+                          role="radio"
+                          aria-checked={selected}
+                          className={selected ? `${css.permissionCard} ${css.permissionCardSelected}` : css.permissionCard}
+                          onClick={() => { set((draft) => { draft.capability.permissionPreset = card.value }) }}
+                        >
+                          <span className={css.permissionTitle}>{card.label}</span>
+                          {card.description === '' ? null : <span className={css.permissionHint}>{card.description}</span>}
+                        </button>
+                      )
+                    })}
+                  </div>
+                  <p className={css.hint}>{t('editor.permHint')}</p>
+                </div>
+              </div>
+
+              <div className={css.row}>
+                <span className={css.rowLabel}>{t('field.sandbox')}</span>
+                <div className={css.control}>
+                  <div className={css.sandboxSeg} role="radiogroup" aria-label={t('field.sandbox')}>
+                    {[
+                      { value: 'none' as const, label: t('editor.sandboxNoneLabel') },
+                      { value: 'workspace' as const, label: t('editor.sandboxWorkspaceLabel') },
+                      { value: 'full' as const, label: t('editor.sandboxFullLabel') },
+                    ].map((option) => {
+                      const selected = spec.capability.sandbox === option.value
+                      return (
+                        <button
+                          key={option.value}
+                          type="button"
+                          role="radio"
+                          aria-checked={selected}
+                          className={selected ? `${css.sandboxOption} ${css.sandboxOptionSelected}` : css.sandboxOption}
+                          onClick={() => { set((draft) => { draft.capability.sandbox = option.value }) }}
+                        >
+                          {option.label}
+                        </button>
+                      )
+                    })}
+                  </div>
+                  <p className={css.hint}>{t('editor.sandboxHint')}</p>
+                </div>
+              </div>
+
+              <div className={css.row}>
+                <span className={css.rowLabel}>{t('field.model')}</span>
+                <div className={css.control}>
+                  <div className={css.modelControl}>
+                    <ModelField
+                      label={t('field.model')}
+                      hideLabel
+                      chooseLabel={t('editor.modelChoose')}
+                      defaultLabel={models === undefined
+                        ? t('editor.modelDefault')
+                        : t('editor.modelDefaultNamed', { name: models.defaultLabel })}
+                      groups={models?.groups ?? []}
+                      value={spec.goal.model}
+                      onChange={(next) => {
+                        set((draft) => {
+                          if (next === undefined) delete draft.goal.model
+                          else draft.goal.model = next
+                        })
+                      }}
+                      hint={t('editor.modelHint2')}
+                      emptyHint={t('editor.modelEmpty')}
+                      {...models?.partial === true ? { partialHint: t('editor.modelPartial') } : {}}
+                      issue={modelIssue}
+                    />
+                  </div>
+                </div>
+              </div>
+
+              <div className={css.row}>
+                <span className={css.rowLabel}>{t('editor.outputLimit')}</span>
+                <div className={css.control}>
+                  <input
+                    type="number"
+                    min="1"
+                    step="1"
+                    className={capProblem === undefined ? css.textInput : `${css.textInput} ${css.inputError}`}
+                    aria-label={t('editor.outputLimit')}
+                    aria-invalid={capProblem !== undefined}
+                    placeholder={t('editor.maxOutputTokensDefault')}
+                    value={outputCap}
+                    onChange={(event) => {
+                      const raw = event.target.value
+                      setOutputCap(raw)
+                      const parsed = raw.trim() === '' ? undefined : Number(raw)
+                      set((draft) => {
+                        if (parsed === undefined) delete draft.goal.maxOutputTokens
+                        else if (Number.isInteger(parsed) && parsed > 0) draft.goal.maxOutputTokens = parsed
+                      })
+                    }}
+                  />
+                  <p className={capProblem === undefined ? css.hint : css.hintError}>
+                    {capProblem === undefined
+                      ? t('editor.outputLimitHint')
+                      : t(capProblem === 'notInteger' ? 'editor.outputLimitInteger' : 'editor.outputLimitPositive')}
+                  </p>
+                </div>
+              </div>
+            </div>
+          </section>
+
+          <section className={css.advancedCard}>
+            <button
+              type="button"
+              className={css.advancedRow}
+              aria-controls={`${scopeId}-advanced`}
+              onClick={() => { setAdvancedPage(true) }}
+            >
+              <span className={css.advancedText}>
+                <span className={css.advancedTitle}>{t('config.advanced')}</span>
+                <span className={css.advancedHint}>{t('config.advancedHint')}</span>
+              </span>
+              <span className={css.advancedArrow}>{t('config.advancedOpen')}</span>
+            </button>
+          </section>
+        </div>
+
+        <div className={css.advancedView} hidden={!advancedPage} role="region" aria-label={t('editor.advancedPageTitle')}>
+          <div className={css.titleBlock}>
+            <button type="button" className={css.backLink} onClick={() => { setAdvancedPage(false) }}>
+              {t('editor.backToConfig')}
+            </button>
+            <h2 className={css.title}>{t('adv.title')}</h2>
+            <p className={css.subtitle}>{t('adv.subtitle')}</p>
           </div>
-        </section>
+          <div id={`${scopeId}-advanced`} className={css.advancedPanel}>
+            <RobotAdvancedSettings
+              t={t}
+              spec={spec}
+              update={set}
+              capabilities={capabilities}
+              robotNames={robotNames}
+              issueFor={shownIssueFor}
+            />
+
+            <section className={css.card}>
+              <h3>{t('adv.otherTitle')}</h3>
+              <p className={css.cardHint}>{t('adv.otherHint')}</p>
+            </section>
+
+            <section className={css.card}>
+              <h3>{t('config.position')}</h3>
+              <div className={css.row}>
+                {text('field.owner', spec.position.owner, (value) => { set((draft) => { draft.position.owner = value }) }, 'position.owner')}
+                {text('field.reportsTo', spec.position.reportsTo ?? '', (value) => {
+                  set((draft) => { if (value === '') delete draft.position.reportsTo; else draft.position.reportsTo = value })
+                })}
+              </div>
+              <div className={css.row}>
+                {tags('field.callers', spec.position.callers, (value) => { set((draft) => { draft.position.callers = value }) }, asOptions(robotNames))}
+                {tags('field.callees', spec.position.callees, (value) => { set((draft) => { draft.position.callees = value }) }, asOptions(robotNames))}
+                {tags('field.escalation', spec.position.escalation, (value) => { set((draft) => { draft.position.escalation = value }) }, asOptions(robotNames))}
+              </div>
+              <div className={css.row}>
+                <ChoiceRow
+                  label={t('field.visibility')}
+                  value={spec.position.visibility}
+                  options={[
+                    { value: 'private', label: t('field.private') },
+                    { value: 'team', label: t('field.team') },
+                    { value: 'organization', label: t('field.organization') },
+                  ]}
+                  onChange={(value) => { set((draft) => { draft.position.visibility = value }) }}
+                />
+              </div>
+            </section>
+
+            <section className={css.card}>
+              <h3>{t('config.goal')}</h3>
+              <div className={css.row}>
+                {area('field.stopConditions', spec.goal.stopConditions.join('\n'), (value) => {
+                  set((draft) => { draft.goal.stopConditions = lines(value) })
+                })}
+              </div>
+              <div className={css.row}>
+                <ChoiceRow
+                  label={t('field.strategy')}
+                  value={typeof spec.goal.strategy === 'string' ? spec.goal.strategy : 'plan'}
+                  options={[{ value: 'plan', label: t('field.plan') }, { value: 'loop', label: t('field.loop') }]}
+                  onChange={(value) => { set((draft) => { draft.goal.strategy = value }) }}
+                />
+                <ChoiceRow
+                  label={t('field.failurePolicy')}
+                  value={spec.goal.failurePolicy}
+                  options={[
+                    { value: 'retry', label: t('field.retry') },
+                    { value: 'pause', label: t('field.pause') },
+                    { value: 'fail', label: t('field.fail') },
+                    { value: 'escalate', label: t('field.escalate') },
+                  ]}
+                  onChange={(value) => { set((draft) => { draft.goal.failurePolicy = value }) }}
+                />
+              </div>
+              <div className={css.row}>
+                {number('field.maxConcurrentRuns', spec.goal.maxConcurrentRuns, (value) => { set((draft) => { draft.goal.maxConcurrentRuns = value }) })}
+              </div>
+            </section>
+
+            <section className={css.card}>
+              <h3>{t('config.capability')}</h3>
+              <div className={css.row}>
+                {tags('field.toolsAllow', spec.capability.tools.allow, (value) => { set((draft) => { draft.capability.tools.allow = value }) }, capabilities?.tools ?? [], undefined, 'capability.tools')}
+                {tags('field.toolsDeny', spec.capability.tools.deny, (value) => { set((draft) => { draft.capability.tools.deny = value }) }, capabilities?.tools ?? [])}
+              </div>
+              <div className={css.row}>
+                {tags('field.credentials', spec.capability.credentials, (value) => { set((draft) => { draft.capability.credentials = value }) }, [])}
+                {tags('field.dataClasses', spec.capability.dataClasses, (value) => {
+                  set((draft) => { draft.capability.dataClasses = value as Writable<RobotSpec['capability']['dataClasses']> })
+                }, asOptions(DATA_CLASSES))}
+                <ChoiceRow
+                  label={t('field.network')}
+                  value={spec.capability.network}
+                  options={[
+                    { value: 'none', label: t('field.networkNone') },
+                    { value: 'allowlist', label: t('field.networkAllowlist') },
+                    { value: 'any', label: t('field.networkAny') },
+                  ]}
+                  onChange={(value) => { set((draft) => { draft.capability.network = value }) }}
+                />
+              </div>
+            </section>
+
+            <section className={css.card}>
+              <h3>{t('config.io')}</h3>
+              <div className={css.row}>
+                {text('field.inputSchema', spec.io.input.schema, (value) => { set((draft) => { draft.io.input.schema = value }) })}
+                {number('field.inputVersion', spec.io.input.version, (value) => { set((draft) => { draft.io.input.version = value }) })}
+                {text('field.outputSchema', spec.io.output.schema, (value) => { set((draft) => { draft.io.output.schema = value }) })}
+              </div>
+              <div className={css.row}>
+                <ChoiceRow
+                  label={t('field.outputFormat')}
+                  value={spec.io.output.format}
+                  options={[
+                    { value: 'text', label: t('field.formatText') },
+                    { value: 'markdown', label: t('field.formatMarkdown') },
+                    { value: 'json', label: t('field.formatJson') },
+                    { value: 'file', label: t('field.formatFile') },
+                  ]}
+                  onChange={(value) => { set((draft) => { draft.io.output.format = value }) }}
+                />
+                <ChoiceRow
+                  label={t('field.delivery')}
+                  value={spec.io.output.delivery}
+                  options={[
+                    { value: 'chat', label: t('field.deliveryChat') },
+                    { value: 'task', label: t('field.deliveryTask') },
+                    { value: 'artifact', label: t('field.deliveryArtifact') },
+                    { value: 'webhook', label: t('field.deliveryWebhook') },
+                  ]}
+                  onChange={(value) => { set((draft) => { draft.io.output.delivery = value }) }}
+                />
+              </div>
+              {area('field.acceptance', spec.io.acceptance.join('\n'), (value) => { set((draft) => { draft.io.acceptance = lines(value) }) })}
+            </section>
+
+            <section className={css.card}>
+              <h3>{t('config.a2a')}</h3>
+              <div className={css.row}>
+                {tags('field.intents', spec.a2a.intents, (value) => {
+                  set((draft) => { draft.a2a.intents = value as Writable<RobotSpec['a2a']['intents']> })
+                }, asOptions(INTENTS), 'editor.intentsHint')}
+              </div>
+            </section>
+          </div>
+        </div>
+
+        <p className={css.footerNote}>{t('config.footerNote')}</p>
       </div>
 
       <ResourcePicker
@@ -623,7 +904,12 @@ export function RobotConfigEditor({
             pickDirectory={pickDirectory}
             onPicked={(path) => {
               set((draft) => {
-                if (!draft.capability.workspaceRoots.includes(path)) draft.capability.workspaceRoots.push(path)
+                // The robot works in the first root; a folder the person just
+                // browsed to must become that root, not an invisible tail entry.
+                draft.capability.workspaceRoots = [
+                  path,
+                  ...draft.capability.workspaceRoots.filter(root => root !== path),
+                ]
               })
               setFolderOpen(false)
             }}
@@ -631,10 +917,6 @@ export function RobotConfigEditor({
           />
         )}
 
-      <footer className={css.actions}>
-        <Button variant="outline" onClick={onCancel}>{t('roster.cancel')}</Button>
-        <Button variant="primary" disabled={busy === true} onClick={submit}>{t('roster.publish')}</Button>
-      </footer>
     </div>
   )
 }

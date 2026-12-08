@@ -23,7 +23,7 @@ const RetryPolicy = Schema.union([
     mode: Schema.const('normal').required(),
     maxRetries: Schema.number().step(1).min(0).max(Number.MAX_SAFE_INTEGER).default(5),
     retryableCodes: Schema.array(Schema.union([
-      ...['EMPTY_RESPONSE', 'RATE_LIMIT', 'SERVER', 'TIMEOUT', 'TRANSPORT', 'STREAM_CLOSED', 'MALFORMED_RESPONSE', 'QUOTA']
+      ...['CONTENT_FILTER', 'EMPTY_RESPONSE', 'RATE_LIMIT', 'SERVER', 'TIMEOUT', 'TRANSPORT', 'STREAM_CLOSED', 'MALFORMED_RESPONSE', 'QUOTA']
         .map(code => Schema.const(code)),
       Schema.string().min(1),
     ])).min(1).default(['EMPTY_RESPONSE', 'RATE_LIMIT', 'SERVER', 'TIMEOUT', 'TRANSPORT']),
@@ -77,6 +77,7 @@ function setup(namespace: SettingsNamespaceView, settingsPath: string[] = []) {
 const mode = () => screen.getByRole<HTMLSelectElement>('combobox', { name: en.retryPolicy })
 const input = (label: string) => screen.getByLabelText<HTMLInputElement>(label)
 const CODE_LABELS: Record<string, string> = {
+  CONTENT_FILTER: en.retryCodeContentFilter,
   EMPTY_RESPONSE: en.retryCodeEmptyResponse,
   RATE_LIMIT: en.retryCodeRateLimit,
   SERVER: en.retryCodeServer,
@@ -329,7 +330,7 @@ describe('retry policy fields', () => {
     fireEvent.change(customCode(), { target: { value: '   ' } })
     expect(addCode().disabled).toBe(true)
     fireEvent.keyDown(customCode(), { key: 'Enter' })
-    expect(screen.getAllByRole('checkbox')).toHaveLength(8)
+    expect(screen.getAllByRole('checkbox')).toHaveLength(9)
     fireEvent.change(customCode(), { target: { value: '  Overloaded_529 ' } })
     fireEvent.click(addCode())
     expect(customCode().value).toBe('')
@@ -404,5 +405,90 @@ describe('retry policy fields', () => {
     const namespace = deepSeekNamespace()
     setup({ ...namespace, schema: json(Schema.object({ baseURL: Schema.string() })) })
     expect(screen.queryByRole('group', { name: en.retryPolicy })).toBeNull()
+  })
+
+  it('edits contentFilterBehavior on pi-ai providers and resets back to inherited default', async () => {
+    const contentFilterSchema = Schema.union([
+      Schema.const('retry'),
+      Schema.const('truncate'),
+      Schema.const('error'),
+      Schema.const('custom-mode'),
+      Schema.const(42),
+      Schema.string(),
+    ]).default('retry')
+    const baseProviders = { openai: { apiKeyEnv: 'OPENAI_API_KEY', contentFilterBehavior: 'truncate', compat: { supportsDeveloperRole: false } } }
+    const userProviders = { openai: { apiKeyEnv: 'OPENAI_API_KEY' } }
+    const ns: SettingsNamespaceView = {
+      ns: 'llm-pi-ai',
+      schema: json(Schema.object({
+        providers: Schema.dict(Schema.object({
+          apiKeyEnv: Schema.string(),
+          contentFilterBehavior: contentFilterSchema,
+          retryPolicy: RetryPolicy,
+        })),
+      })),
+      value: { providers: baseProviders },
+      base: { providers: baseProviders },
+      user: { providers: userProviders },
+      autoGenerate: true, applies: 'live', secrets: [], revision: 0,
+    }
+    const { writeSettings } = setup(ns, ['providers', 'openai'])
+    const select = screen.getByRole<HTMLSelectElement>('combobox', { name: en.contentFilterBehavior })
+    expect(select.value).toBe('')
+    expect(select.options[0]?.textContent).toBe(
+      en.contentFilterBehaviorDefault.replace('{behavior}', en.contentFilterBehaviorTruncate),
+    )
+    expect([...select.options].map(option => option.value)).toEqual(['', 'retry', 'truncate', 'error', 'custom-mode'])
+    expect(select.options[4]?.textContent).toBe('custom-mode')
+
+    fireEvent.change(select, { target: { value: 'error' } })
+    fireEvent.click(apply())
+    await waitFor(() => { expect(writeSettings).toHaveBeenCalled() })
+    expect(writeSettings.mock.calls[0]?.[1]).toEqual([
+      { op: 'set', path: ['providers', 'openai', 'contentFilterBehavior'], value: 'error' },
+    ])
+
+    cleanup()
+    const nsWithoutDefault: SettingsNamespaceView = {
+      ...ns,
+      schema: json(Schema.object({
+        providers: Schema.dict(Schema.object({
+          apiKeyEnv: Schema.string(),
+          contentFilterBehavior: Schema.union([Schema.const('retry'), Schema.const('truncate')]).default('truncate'),
+          retryPolicy: RetryPolicy,
+        })),
+      })),
+      base: {},
+      user: { providers: { openai: { apiKeyEnv: 'OPENAI_API_KEY', contentFilterBehavior: 'truncate' } } },
+    }
+    const second = setup(nsWithoutDefault, ['providers', 'openai'])
+    const select2 = screen.getByRole<HTMLSelectElement>('combobox', { name: en.contentFilterBehavior })
+    expect(select2.value).toBe('truncate')
+    expect(select2.options[0]?.textContent).toBe(
+      en.contentFilterBehaviorDefault.replace('{behavior}', en.contentFilterBehaviorTruncate),
+    )
+    fireEvent.change(select2, { target: { value: '' } })
+    fireEvent.click(apply())
+    await waitFor(() => { expect(second.writeSettings).toHaveBeenCalled() })
+    expect(second.writeSettings.mock.calls[0]?.[1]).toEqual([
+      { op: 'unset', path: ['providers', 'openai', 'contentFilterBehavior'] },
+    ])
+
+    cleanup()
+    setup({
+      ...ns,
+      schema: json(Schema.object({
+        providers: Schema.dict(Schema.object({
+          apiKeyEnv: Schema.string(),
+          contentFilterBehavior: Schema.union([Schema.const('retry'), Schema.const('truncate')]),
+          retryPolicy: RetryPolicy,
+        })),
+      })),
+      base: {},
+      user: { providers: { openai: { apiKeyEnv: 'OPENAI_API_KEY' } } },
+    }, ['providers', 'openai'])
+    expect(screen.getByRole<HTMLSelectElement>('combobox', { name: en.contentFilterBehavior }).options[0]?.textContent).toBe(
+      en.contentFilterBehaviorDefault.replace('{behavior}', en.contentFilterBehaviorRetry),
+    )
   })
 })

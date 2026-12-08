@@ -480,7 +480,7 @@ describe('robot page', () => {
     fireEvent.click(screen.getByRole('button', { name: '编辑配置' }))
     rerender()
     expect(page.getSnapshot().view).toBe('config')
-    fireEvent.click(screen.getByRole('button', { name: '取消' }))
+    fireEvent.click(screen.getByRole('button', { name: '返回机器人' }))
     rerender()
     expect(page.getSnapshot().view).toBe('roster')
   })

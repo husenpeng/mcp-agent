@@ -12,9 +12,7 @@ import type { SessionId } from '@tomato/session/types'
 import type {} from '@tomato/client-ui-sidebar-right/client'
 import type {} from '@tomato/client-ui-sidebar-browser/client'
 import type {} from '@tomato/client-ui-input-trigger/client'
-// The `file` entry of `SidebarRightResourceParamsMap`, which types `{ params: { line } }` below.
-import type {} from '@tomato/client-ui-sidebar-documentpreview/client'
-import { fileAddressFor, resolveWorkspacePath } from '@tomato/util-workspace-path'
+import { openChatFile, type FileOpenServices } from './file-open.ts'
 // Type-only service and declaration merges used by the apply world.
 import type {} from '@tomato/client-locale/client'
 import type {} from '@tomato/client-ui-conversation/client'
@@ -255,31 +253,36 @@ export function apply(ctx: Context): void {
         if (binding === undefined) throw new Error(`ui-chat: unknown session "${sessionId}"`)
         const session = binding.session
         const chat = chatSource(binding)
+        // Files open in the right Sidebar, not in a desktop application: the
+        // content stays in the product, beside the conversation that produced
+        // it. The Sidebar acts on the Session it draws; a Chat it draws nowhere
+        // — the conversation the robots page hosts in a global panel — reveals
+        // its own Session first, and the file lands when that seat is drawn.
+        // A gesture that names no line passes no placement options at all.
+        const fileOpen: FileOpenServices = {
+          onScreenSession: () => ctx.sidebarRight.mounted.getSnapshot(),
+          revealSession: (target) => { ctx.uiWorkspace.openSession(target) },
+          openResource: (address, openOptions) => {
+            if (openOptions === undefined) ctx.sidebarRight.openResource(address)
+            else ctx.sidebarRight.openResource(address, openOptions)
+          },
+          openInSidebar: (target, address, openOptions) => {
+            if (openOptions === undefined) ctx.sidebarRight.openResourceWhenMounted(target, address)
+            else ctx.sidebarRight.openResourceWhenMounted(target, address, openOptions)
+          },
+        }
         return {
           ...nodeSources(binding),
           fileDrag: ctx.fileDrag.actions,
           hooks: { presentation, interactionIds: ctx.uiConversation.interactions },
           dispatchInteraction: gesture => ctx.uiConversation.interactions.dispatch(sessionId, gesture),
-          // Files open in the right Sidebar, not in a desktop application: the
-          // content stays in the product, beside the conversation that produced
-          // it. A relative path resolves from the Session's working directory
-          // at click time, which a directory change can move away from the
-          // workspace root; links from earlier Turns follow later changes. A
-          // path inside the workspace is addressed under this
-          // session's scope, `tomato-resource://file/session/<id>/<path>`; an
-          // absolute path elsewhere keeps its absolute spelling in the same
-          // Session's address. Which tab type claims the address is the
-          // Sidebar's decision, not this call site's.
-          // A line travels as a navigation parameter, not as part of the
-          // address: the file is one piece of content whether it is opened at
-          // its top or at line 400, so the same tab is revealed and told where
-          // to land.
           openFile: async (path, options) => {
             const cwd = ctx.sessions.list.getSnapshot().byId[sessionId]?.cwd
-            const current = session.projections.faceOf('workingDirectory').getSnapshot() as string | null | undefined
-            const url = fileAddressFor(sessionId, cwd, resolveWorkspacePath(current ?? undefined, path))
-            if (options?.line === undefined) ctx.sidebarRight.openResource(url)
-            else ctx.sidebarRight.openResource(url, { params: { line: options.line } })
+            const workingDirectory = session.projections.faceOf('workingDirectory').getSnapshot() as string | null | undefined
+            openChatFile(fileOpen, sessionId, path, {
+              ...(cwd === undefined ? {} : { cwd }),
+              ...(typeof workingDirectory === 'string' ? { workingDirectory } : {}),
+            }, options?.line)
             await Promise.resolve()
           },
           resolveFilePath: sessionFilePath(ctx, sessionId),

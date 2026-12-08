@@ -83,10 +83,26 @@ describe('SettingsFormModel', () => {
     subject.actions().edit('timeoutMs', '9000')
     host.mutate.mockRejectedValueOnce(new Error('disconnected'))
     await subject.save()
-    expect(subject.shell()).toMatchObject({ dirty: true, failed: true, saving: false })
+    expect(subject.shell()).toMatchObject({ dirty: true, failed: true, saving: false, failureDetail: 'disconnected' })
+    // Staging another edit drops the refusal text it belonged to.
+    subject.actions().edit('timeoutMs', '9001')
+    expect(subject.shell().failureDetail).toBeUndefined()
     acceptWrites(host)
     await subject.save()
     expect(subject.shell()).toMatchObject({ dirty: false, failed: false, saving: false })
+    expect(subject.shell().failureDetail).toBeUndefined()
+  })
+
+  it('keeps a non-Error refusal as text and drops it on discard', async () => {
+    const { host, subject } = form()
+    subject.actions().edit('timeoutMs', '9000')
+    host.mutate.mockRejectedValueOnce('refused by policy')
+    await subject.save()
+    expect(subject.shell()).toMatchObject({ failed: true, failureDetail: 'refused by policy' })
+
+    subject.actions().discard()
+    expect(subject.shell()).toMatchObject({ dirty: false, failed: false })
+    expect(subject.shell().failureDetail).toBeUndefined()
   })
 
   it('shows the effective value and stays clean until something is staged', () => {

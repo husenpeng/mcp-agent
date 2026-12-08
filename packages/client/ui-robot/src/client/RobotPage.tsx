@@ -14,6 +14,7 @@ import type { SessionId } from '@tomato/session/types'
 import type {} from '@tomato/experimental-robot/session'
 import { RobotAvatar } from './RobotAvatar.tsx'
 import { RobotConfigEditor } from './RobotConfigEditor.tsx'
+import type { RobotConfigSubmitOptions } from './RobotConfigEditor.tsx'
 import { RobotCreateFlow } from './RobotCreateFlow.tsx'
 import { RobotGallery } from './RobotGallery.tsx'
 import type { RobotConversationRow, RobotIdentity, RobotInjected, RobotReferenceData } from './types.ts'
@@ -213,7 +214,7 @@ export function RobotPage({
     return () => { registryActions.setComposerBlock(selectedSessionId, undefined) }
   }, [selectedSessionId, legacy, registryActions, t])
 
-  const submitSpec = (spec: RobotSpec): void => {
+  const submitSpec = (spec: RobotSpec, options: RobotConfigSubmitOptions = {}): void => {
     setBusy(true)
     setError(undefined)
     setIssues(undefined)
@@ -228,14 +229,23 @@ export function RobotPage({
       const target = robot === undefined
         ? await registryActions.instantiate({ ref: published.value.ref })
         : await registryActions.rebind({ robotId: robot.id, ref: published.value.ref })
-      setBusy(false)
       if (!target.ok) {
+        setBusy(false)
         setError(target.error.message)
         return
       }
       setCreated(target.value)
       setCreatedSpec(published.value)
       setPrepareNonce(value => value + 1)
+      if (options.install === true) {
+        try {
+          const installation = await registryActions.install({ robotId: target.value.id })
+          if (!installation.ok) setError(`${t('roster.installFailed')}: ${installation.error.message}`)
+        } catch (caught: unknown) {
+          setError(`${t('roster.installFailed')}: ${rejectionMessage(caught)}`)
+        }
+      }
+      setBusy(false)
       actions.selectRobot(target.value.id)
     })()
   }
@@ -316,10 +326,11 @@ export function RobotPage({
   if (page.view === 'config' && robot !== undefined) {
     return (
       <div className={css.page}>
-        <div className={css.main}>
+        <div className={css.configMain}>
           <RobotConfigEditor
             t={t}
             initial={edition?.spec}
+            installed={isInstalled(robot)}
             busy={busy}
             issues={issues}
             presetOptions={referenceOptions.presets}

@@ -101,5 +101,11 @@ declare module '@tomato/client-ui-slots' {
      * images are omitted.
      */
     'conversation.trajectory.images': { kind: 'single'; scope: 'session'; owner: MessageImagesOwnerProps }
+    /**
+     * Additive rows between the Trajectory toolbar and the trace overview. A
+     * registration renders one Session-bound block there; the owner supplies
+     * no props, and rows stack in `order` then registration order.
+     */
+    'conversation.trajectory.issues': { kind: 'list'; scope: 'session' }
   }
 }
