@@ -793,6 +793,12 @@
       "path": "./packages/experimental/evolve-detector"
     },
     {
+      "path": "./packages/experimental/evolve-curator"
+    },
+    {
+      "path": "./packages/experimental/client-ui-evolve-issues/tsconfig.host.json"
+    },
+    {
       "path": "./packages/experimental/tool-memory"
     },
     {

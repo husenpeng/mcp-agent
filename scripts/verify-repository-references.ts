@@ -58,20 +58,26 @@ export function findRepositoryReferences(
   return references
 }
 
-function readMaintainedFiles(repoRoot: string): Map<string, string> {
-  const files = execFileSync('git', ['ls-files', '--cached', '--others', '--exclude-standard', '-z'], {
+/** List the maintained files this gate scans, without reading their contents. */
+function listMaintainedFiles(repoRoot: string): string[] {
+  return execFileSync('git', ['ls-files', '--cached', '--others', '--exclude-standard', '-z'], {
     cwd: repoRoot,
     encoding: 'utf8',
     maxBuffer: gitOutputLimit,
   }).split('\0').filter(file => file !== '' && isMaintained(file))
-  const sources = new Map<string, string>()
-  for (const file of files) {
-    const path = resolve(repoRoot, file)
-    const stat = lstatSync(path, { throwIfNoEntry: false })
-    if (stat?.isSymbolicLink() === true) sources.set(file, readlinkSync(path))
-    else if (stat?.isFile() === true) sources.set(file, readFileSync(path, 'utf8'))
-  }
-  return sources
+}
+
+/** Read one maintained file's text, or a symlink's stored target. */
+function readSource(repoRoot: string, file: string): string {
+  const path = resolve(repoRoot, file)
+  const stat = lstatSync(path, { throwIfNoEntry: false })
+  if (stat?.isSymbolicLink() === true) return readlinkSync(path)
+  return stat?.isFile() === true ? readFileSync(path, 'utf8') : ''
+}
+
+/** Yield each maintained file's text once, so a caller can scan without holding every source. */
+function* readSources(repoRoot: string, files: readonly string[]): Generator<string> {
+  for (const file of files) yield readSource(repoRoot, file)
 }
 
 function gitLines(repoRoot: string, args: readonly string[], maxBuffer: number, input?: string): string[] {
@@ -112,8 +118,11 @@ export function uniquePrefixMatch(objects: readonly string[], prefix: string): s
  * @returns Lowercase candidates containing a hexadecimal letter that name exactly one available object, which is a commit.
  */
 export function repositoryCommits(repoRoot: string, sources: Iterable<string>): Set<string> {
-  const candidates = [...new Set([...sources].flatMap(source =>
-    [...source.matchAll(commitCandidate)].map(match => match[0].toLowerCase())))]
+  const found = new Set<string>()
+  for (const source of sources) {
+    for (const match of source.matchAll(commitCandidate)) found.add(match[0].toLowerCase())
+  }
+  const candidates = [...found]
   if (candidates.length === 0) return new Set()
   // Git resolves prefixes across all available objects, including unreachable and alternate ones;
   // one listing of those objects replaces one Git prefix lookup per candidate.
@@ -139,9 +148,11 @@ export function repositoryCommits(repoRoot: string, sources: Iterable<string>): 
  * @returns Prohibited references outside vendor and frozen Agent Notes; absent shallow-history objects cannot match.
  */
 export function scanRepositoryReferences(repoRoot: string): RepositoryReference[] {
-  const sources = readMaintainedFiles(repoRoot)
-  const commits = repositoryCommits(repoRoot, sources.values())
-  return [...sources].flatMap(([file, source]) => findRepositoryReferences(file, source, commits))
+  const files = listMaintainedFiles(repoRoot)
+  const commits = repositoryCommits(repoRoot, readSources(repoRoot, files))
+  const references: RepositoryReference[] = []
+  for (const file of files) references.push(...findRepositoryReferences(file, readSource(repoRoot, file), commits))
+  return references
 }
 
 const invokedPath = process.argv[1]

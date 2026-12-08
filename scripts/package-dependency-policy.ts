@@ -59,8 +59,29 @@ const SAFE_HOST_DEPENDENCY_EXPORTS = {
   '@tomato/computer-use/brand': ['ComputerUseProviderName'],
   '@tomato/credentials': ['credentialKey'],
   '@tomato/deque': ['Deque'],
+  // Identity, visibility, and rendering helpers over the caller's own storage domain; no module state.
+  '@tomato/evolve-detector': ['EVOLVE_DOMAIN_NAME', 'issueKey', 'issueVisible', 'renderFixPrompt', 'renderIssueLine'],
   '@tomato/experimental-embeddings-http': ['probeEmbeddingsEndpoint'],
+  // Wire-frame codecs, protocol constants, and identity helpers over the caller's own values; no module state.
+  '@tomato/experimental-liveshare-protocol': [
+    'LIVESHARE_CAPABILITIES',
+    'LIVESHARE_PROTOCOL_VERSION',
+    'identityFromKey',
+    'identityKeyOf',
+    'parseRelayFrame',
+    'parseShareAccessState',
+    'parseTunnelWorkerCommand',
+    'parseTunnelWorkerEvent',
+    'rawText',
+    'sendFrame',
+    'unsupportedFrameRefusal',
+    'viewerRequestFields',
+  ],
+  // Builds a dispatcher over the caller's own routes; the module keeps no route registry.
+  '@tomato/http-proxy': ['createRouteDispatcher'],
   '@tomato/llm': ['callConfigEquals'],
+  // Frozen profile template data read by the profile resolver.
+  '@tomato/official-bundles': ['PROFILE_TEMPLATES'],
   '@tomato/session': ['SessionId'],
   '@tomato/session-format': ['sessionFormatLogFilename'],
   '@tomato/storage-domain': ['defineDomain'],

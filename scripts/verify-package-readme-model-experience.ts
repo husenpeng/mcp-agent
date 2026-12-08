@@ -196,6 +196,7 @@ const SENTENCE_MODEL_EXPERIENCE: Readonly<Record<string, SentenceContract>> = {
   'packages/client/ui-settings-agent-loop': { kind: 'none', reason: 'Browser-side settings surface; registers no model surface.' },
   'packages/client/ui-settings-subagent': { kind: 'none', reason: 'Browser-side settings surface; registers no model surface.' },
   'packages/experimental/client-ui-settings-work-team': { kind: 'none', reason: 'Browser-side settings surface; registers no model surface.' },
+  'packages/experimental/client-ui-evolve-issues': { kind: 'indirect', reason: 'The Fix action queues the detector-rendered fix prompt as one user message; the list, the row copy, and Ignore stay client-side.' },
   'packages/client/ui-settings-marketing': { kind: 'none', reason: 'Browser-side settings surface; registers no model surface.' },
   'packages/client/ui-settings-remote': { kind: 'none', reason: 'Browser-side settings page that supervises the shell-owned phone tunnel and renders its pairing link; it registers no model input.' },
   'packages/client/ui-plan': { kind: 'indirect', reason: 'The chip dispatches /plan off; @tomato/plan-mode owns the model-visible policy, exit tool, and logged state.' },

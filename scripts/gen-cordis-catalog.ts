@@ -64,6 +64,7 @@ export const SERVICE_PAGE: Record<string, string> = {
   actionCards: 'boot.md',
   creatorFeedback: 'storage.md',
   memory: 'storage.md',
+  evolveCurator: 'skills.md',
   museInsights: 'storage.md',
   tomatoAccount: 'credentials.md',
   pluginRecommendations: 'boot.md',
@@ -1178,6 +1179,11 @@ export const TYPE_LINK_EXEMPTIONS: Readonly<Record<string, string>> = {
   EpisodeTimelineRequest: '../../packages/experimental/memory/README.md',
   AccountEntitlements: 'packages/credentials/account-service/README.md',
   Float32Array: '../../packages/experimental/memory/README.md',
+  CurateCursor: 'packages/experimental/evolve-curator/README.md',
+  CurateOutcome: 'packages/experimental/evolve-curator/README.md',
+  IssuesRunRecord: 'packages/experimental/evolve-curator/README.md',
+  SettleReport: 'packages/experimental/memory/README.md',
+  DirectoryEntry: 'packages/experimental/memory/README.md',
   RememberEpisodeRequest: '../../packages/experimental/memory/README.md',
   SessionRetractRequest: 'docs/subsystems/session.md',
   SessionRetractValue: 'docs/subsystems/session.md',
@@ -1322,6 +1328,9 @@ export const TYPE_LINK_EXEMPTIONS: Readonly<Record<string, string>> = {
   TerminalScreenPage: 'Browser terminal screen reads are owned by packages/api/terminal-controller/README.md',
   DreamCursor: 'Dream cursor state is owned by packages/experimental/memory-dream/src/types.ts',
   DreamOutcome: 'Dream consolidation outcome is owned by packages/experimental/memory-dream/src/types.ts',
+  DreamWorkspaceState: 'Dream per-workspace state is owned by packages/experimental/memory-dream/src/types.ts',
+  DreamGateStatus: 'Dream gate inspection snapshot is owned by packages/experimental/memory-dream/src/types.ts',
+  DreamRunOptions: 'Dream run options are owned by packages/experimental/memory-dream/src/types.ts',
 }
 
 /** Repository data policy consumed by the Cordis catalog projector. */

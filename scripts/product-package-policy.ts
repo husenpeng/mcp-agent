@@ -38,6 +38,7 @@ export const PRODUCT_PACKAGE_POLICY: Readonly<Record<string, ProductPackagePolic
   'packages/bundle/marketing-app': { category: 'optional', reason: 'Advertising and marketing bundle whose every provider stays off until configured.' },
   'packages/client/ui-settings-marketing': { category: 'optional', reason: 'Settings page mounted only with the optional marketing bundle.' },
   'packages/llm/image-evidence': { category: 'optional', reason: 'Opt-in text evidence bridge for pasted images; the default route keeps native vision input.' },
+  'packages/document/office-to-pdf': { category: 'optional', reason: 'Standalone Office-to-PDF provider; the shipped bundles mount `office-kit` instead, so only an explicit composition registers it.' },
   'packages/marketing/marketing': { category: 'optional', reason: 'Ad and marketing integration plugin whose MCP servers stay off until configured.' },
   'packages/client/ui-settings-account': { category: 'optional', reason: 'Tomato account UI replaces the account section; retained as a non-default upstream package.' },
   'packages/session/session-telemetry': { category: 'optional', reason: 'Tomato uses its own OTLP reporter; the upstream session telemetry seam stays off.' },

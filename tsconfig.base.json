@@ -25,7 +25,9 @@
     ],
     "paths": {
       // BEGIN generated package aliases — pnpm run gen-tsconfig-paths
+      "@tomato/client-ui-evolve-issues": ["./packages/experimental/client-ui-evolve-issues/src"],
       "@tomato/office-to-pdf": ["./packages/document/office-to-pdf/src"],
+      "@tomato/robot-crew-bundle": ["./packages/experimental/robot-crew-bundle/src"],
       // END generated package aliases
       "@tomato/client-ui-file-actions": [
         "./packages/client/ui-file-actions/src/index.ts"
@@ -146,6 +148,9 @@
       ],
       "@tomato/evolve-detector": [
         "./packages/experimental/evolve-detector/src/index.ts"
+      ],
+      "@tomato/evolve-curator": [
+        "./packages/experimental/evolve-curator/src/index.ts"
       ],
       "@tomato/experimental-focus": [
         "./packages/experimental/focus/src/index.ts"
@@ -1040,7 +1045,7 @@
         "./packages/tomato/account/src/client/index.ts"
       ],
       "@tomato/gateway": [
-        "./packages/tomato/gateway/src"
+        "./packages/tomato/gateway/src/index.ts"
       ],
       "@tomato/telemetry": [
         "./packages/tomato/telemetry/src"
@@ -1053,6 +1058,9 @@
       ],
       "@tomato/client-ui-chat": [
         "./packages/client/ui-chat/src"
+      ],
+      "@tomato/client-ui-evolve-issues/client": [
+        "./packages/experimental/client-ui-evolve-issues/src/client/index.ts"
       ],
       "@tomato/client-ui-chat/client": [
         "./packages/client/ui-chat/src/client/index.ts"
