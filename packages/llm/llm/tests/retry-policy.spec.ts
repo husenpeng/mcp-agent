@@ -133,7 +133,9 @@ describe('provider retry policy', () => {
     expect(() => restored({ mode: 'normal', retryableCodes: [''] })).toThrow()
     // Being a choice does not make a code retried by default.
     expect(RETRY_CODE_CHOICES).toContain('STREAM_CLOSED')
+    expect(RETRY_CODE_CHOICES).toContain('CONTENT_FILTER')
     const defaults = resolveRetryPolicy(undefined, 'provider.retryPolicy')
     expect(defaults.mode === 'normal' ? defaults.retryableCodes : []).not.toContain('STREAM_CLOSED')
+    expect(defaults.mode === 'normal' ? defaults.retryableCodes : []).not.toContain('CONTENT_FILTER')
   })
 })

@@ -66,6 +66,7 @@ function wire(url: string, desktopSessionId?: () => string | undefined) {
     requestTimeoutMs: 1000,
     maxRequestBodyBytes: 1024,
     stateTtlMs: 60_000,
+    sessionCookieMaxAgeMs: 60_000,
   }
   const auth = new AuthService(url, config.verifyTimeoutMs, config.requestTimeoutMs, (outcome) => { state.observe(outcome) })
   const routes = new AuthRoutes(config, auth, 'http://127.0.0.1', false, () => { state.signOut() }, desktopSessionId)

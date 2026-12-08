@@ -209,7 +209,9 @@ export class AuthRoutes {
       this.renderCallback(response, redeemed.kind === 'refused' ? 400 : 503, false, 'failed', undefined, url.searchParams.get('desktop') === '1')
       return
     }
-    this.renderCallback(response, 200, true, undefined, sessionCookie(redeemed.sessionId, this.secure), url.searchParams.get('desktop') === '1')
+    this.renderCallback(response, 200, true, undefined,
+      sessionCookie(redeemed.sessionId, this.secure, this.config.sessionCookieMaxAgeMs),
+      url.searchParams.get('desktop') === '1')
   }
 
   /** Render the small callback HTML page, optionally setting the session cookie. */

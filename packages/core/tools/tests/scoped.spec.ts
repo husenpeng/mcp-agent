@@ -252,6 +252,30 @@ describe('restrict() over an inherited scope layer', () => {
     expect(await run(ctx, 'report', child.key)).toBe('ran:report')
   })
 
+  it('preserves a preset\'s local tools through its own allow list while honoring descendant restrictions', async () => {
+    const ctx = await mount()
+    try {
+      ctx.tools.register(tool('read', 'global-read'))
+      ctx.tools.register(tool('external'))
+      const preset = await mintAgentScope(ctx, 'preset')
+      preset.scope.ctx.tools.register(tool('skill'))
+      preset.scope.ctx.tools.register(tool('read', 'preset-read'))
+      preset.scope.ctx.tools.restrict({ allow: ['external'] })
+      const child = await mintChild(ctx, preset.key, 'child')
+      ctx.tools.register(tool('late-global'))
+
+      expect(ctx.tools.schemas(child.key).map(t => t.name).sort()).toEqual(['external', 'read', 'skill'])
+      expect(await run(ctx, 'read', child.key)).toBe('preset-read')
+      expect(await run(ctx, 'skill', child.key)).toBe('ran:skill')
+      expect(await run(ctx, 'late-global', child.key)).toBe('Error: unknown tool "late-global"')
+      child.scope.ctx.tools.restrict({ deny: ['skill'] })
+      expect(await run(ctx, 'skill', child.key)).toBe('Error: unknown tool "skill"')
+      expect(await run(ctx, 'skill', preset.key)).toBe('ran:skill')
+    } finally {
+      await ctx.fiber.dispose()
+    }
+  })
+
   it('lets an ancestor\'s restriction reach every scope nested inside it', async () => {
     const ctx = await mount()
     ctx.tools.register(tool('web'))

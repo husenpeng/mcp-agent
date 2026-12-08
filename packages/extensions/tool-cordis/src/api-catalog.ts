@@ -1300,6 +1300,31 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
     ],
   },
   {
+    key: 'evolveCurator',
+    summary: 'Curation service.',
+    description: 'Curation service. Mount after `@tomato/evolve-detector` and `@tomato/llm`.',
+    methods: [
+      {
+        signature: 'getCursor(): CurateCursor',
+        description: 'Current run timestamps.',
+        parameters: [],
+        returns: 'a copy of the cursor.',
+      },
+      {
+        signature: 'async curate(session: Session, workspacePath: string, turn: number, signal: AbortSignal): Promise<CurateOutcome>',
+        description: 'Curate one workspace: gather its unresolved signatures from the detector\'s domain, ask for a plan, apply it, and record the run and its candidates.',
+        parameters: [{ name: 'session', description: 'Session the run is recorded under.' }, { name: 'workspacePath', description: 'workspace whose signatures are curated.' }, { name: 'turn', description: 'turn whose end triggered the run; the candidates record names it.' }, { name: 'signal', description: 'cancellation; a new turn aborts the call.' }],
+        returns: 'what the run did.',
+      },
+      {
+        signature: 'async curateIssues(session: Session, workspacePath: string, signal: AbortSignal): Promise<IssuesRunRecord | undefined>',
+        description: 'Write the model\'s narrative into the issue rows. Only signatures that arrived in the request are written; a stray signature is ignored.',
+        parameters: [{ name: 'session', description: 'Session the run is recorded under.' }, { name: 'workspacePath', description: 'workspace whose issues are narrated.' }, { name: 'signal', description: 'cancellation; a new turn aborts the call.' }],
+        returns: 'what the run did.',
+      },
+    ],
+  },
+  {
     key: 'fileReferences',
     summary: 'Host capability for cancellable file-reference discovery.',
     description: 'Host capability for cancellable file-reference discovery.',
@@ -2482,7 +2507,7 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
       },
       {
         signature: 'async recall(request: RecallRequest): Promise<readonly MemoryRecord[]>',
-        description: 'Rank the view\'s active records against free text. A mounted embedding provider blends vector similarity into the lexical score for the strongest candidates; without one, or when the provider fails, ranking stays lexical. Returned records count as used, which raises their value score.',
+        description: 'Rank the view\'s active records against free text. A mounted embedding provider blends vector similarity into the lexical score for the strongest candidates; without one, or when the provider fails, ranking stays lexical. Returned records are marked used (markUsed), which raises their value score.',
         parameters: [{ name: 'request', description: 'view, query text, optional alternative wordings, kind filter, and cancellation.' }],
         returns: 'at most `maxRecallResults` records, best match first.',
       },
@@ -2492,6 +2517,11 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
         parameters: [{ name: 'view', description: 'owner and optional workspace that bound the walk.' }, { name: 'id', description: 'starting record.' }, { name: 'depth', description: 'hops to follow, from 1 to {@link MAX_RELATION_DEPTH}; defaults to one.' }],
         returns: 'reached records in discovery order, at most `maxRecallResults`.',
         throws: ['TypeError when `depth` is not an integer in range.'],
+      },
+      {
+        signature: 'async markUsed(view: MemoryView, ids: readonly MemoryIdType[]): Promise<void>',
+        description: 'Count the records one search returned as used, so the next value score favors what this person actually reaches for. The count is durable: it survives a restart and reaches every Host process sharing the home. At most `maxRecallResults` records are written per call, and records the view does not see are skipped.',
+        parameters: [{ name: 'view', description: 'owner and optional workspace the search ran in.' }, { name: 'ids', description: 'identities of the returned records.' }],
       },
       {
         signature: 'rankCandidates(view: MemoryView, limit: number): readonly MemoryRecord[]',
@@ -2585,6 +2615,24 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
         returns: 'how many episodes this call newly marked.',
       },
       {
+        signature: 'async settle(view: MemoryView): Promise<SettleReport>',
+        description: 'Apply the lifecycle rules of one view and report what changed: a candidate stated at least twice becomes active unless a person dismissed it, an unconfirmed candidate older than `candidateRetentionDays` is deleted, and an unpinned active record neither used nor updated for `idleDemoteDays` becomes a candidate again. Workspace active records that exceed `maxActivePerWorkspace` are demoted, lowest value first. The report goes to the debug log and never reaches a model.',
+        parameters: [{ name: 'view', description: 'owner and optional workspace to settle.' }],
+        returns: 'how many records each rule changed.',
+      },
+      {
+        signature: 'directory(view: MemoryView, maxChars: number): DirectoryEntry[]',
+        description: 'Directory rows of a view\'s active records: pinned first, then by value, then newest. Rows are added while their lines fit `maxChars` UTF-8 bytes.',
+        parameters: [{ name: 'view', description: 'owner and optional workspace.' }, { name: 'maxChars', description: 'most UTF-8 bytes of line text; a non-positive or non-finite budget lists nothing.' }],
+        returns: 'the rows that fit.',
+      },
+      {
+        signature: 'exportDirectoryMarkdown(view: MemoryView): string',
+        description: 'Markdown export of a view\'s active records: a `# Memory directory` title, then a `## Profile` and a `## Workspace` section, each row carrying its line, record id, and update date. Writing the text to a file is the caller\'s job.',
+        parameters: [{ name: 'view', description: 'owner and optional workspace.' }],
+        returns: 'the Markdown text.',
+      },
+      {
         signature: 'episode(view: MemoryView, id: EpisodeIdType): EpisodeRecord | undefined',
         description: 'Read one episode the view can see.',
         parameters: [{ name: 'view', description: 'owner and optional project.' }, { name: 'id', description: 'episode identity.' }],
@@ -2598,7 +2646,7 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
       },
       {
         signature: 'async searchEpisodes(request: EpisodeSearchRequest): Promise<readonly EpisodeRecord[]>',
-        description: 'Search the view\'s episodes by lexical text and, when a provider is mounted, vector similarity. The same pool and fallback rules as record search apply. `excludeSession` keeps the caller\'s own work out of the result, and `minScore` drops weak single-word matches from recency-ordered pools. Returned episodes count as used, which raises their value score.',
+        description: 'Search the view\'s episodes by lexical text and, when a provider is mounted, vector similarity. The same pool and fallback rules as record search apply. `excludeSession` keeps the caller\'s own work out of the result, and `minScore` drops weak single-word matches from recency-ordered pools. Episodes keep no usage count; the ranking reads their stored fields alone.',
         parameters: [{ name: 'request', description: 'view, text, optional kinds, time bounds, session exclusion, match floor, limit, and cancellation.' }],
         returns: 'at most `limit` episodes, best match first.',
       },
@@ -2630,25 +2678,43 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
   },
   {
     key: 'memoryDream',
-    summary: 'Dream consolidation service: checks when a run is due and consolidates memory episodes.',
-    description: 'Dream consolidation service: checks when a run is due and consolidates memory episodes.',
+    summary: 'Background memory consolidation service.',
+    description: 'Background memory consolidation service. Evaluates per-workspace gates on `turn/end`, coordinates cross-process CAS locks, runs the sandboxed four-phase consolidation agent in the background, and records both full run diagnostics and lightweight user notices.',
     methods: [
       {
-        signature: 'getCursor(): DreamCursor',
-        description: 'Current cursor state.',
-        parameters: [],
-        returns: 'a copy of the cursor the next run starts from.',
-      },
-      {
-        signature: 'isDue(view: MemoryView): boolean',
-        description: 'Check whether a dream run is due based on time and episode count.',
+        signature: 'isRunningFor(view: MemoryView): boolean',
+        description: 'Whether a dream run is currently executing for the given workspace view.',
         parameters: [{ name: 'view', description: 'memory view to check.' }],
-        returns: 'whether a run should start.',
+        returns: '`true` if that workspace has an active consolidation in this process.',
       },
       {
-        signature: 'async run(session: Session, view: MemoryView, signal?: AbortSignal): Promise<DreamOutcome>',
-        description: 'Run one dream consolidation cycle. Manual runs may start at any time; an idle run passes the signal that a turn start aborts.',
-        parameters: [{ name: 'session', description: 'session that triggered this run (for logging).' }, { name: 'view', description: 'memory view to consolidate.' }, { name: 'signal', description: 'cancellation of the in-flight model call.' }],
+        signature: 'getWorkspaceState(view: MemoryView): DreamWorkspaceState',
+        description: 'Read the persisted consolidation state for one workspace view. Falls back to the legacy v1 global cursor when the workspace has not migrated yet.',
+        parameters: [{ name: 'view', description: 'memory view to inspect.' }],
+        returns: 'a detached copy of that workspace\'s consolidation state.',
+      },
+      {
+        signature: 'getCursor(): DreamCursor',
+        description: 'Legacy global cursor accessor kept for backward compatibility with callers reading v1 metadata.',
+        parameters: [],
+        returns: 'a copy of the legacy global cursor slot.',
+      },
+      {
+        signature: 'async getStatus( view: MemoryView, options: { readonly inspectFull?: boolean | undefined; readonly signal?: AbortSignal | undefined } = {}, ): Promise<DreamGateStatus>',
+        description: 'Evaluate the full per-workspace gate status for diagnostics (`/memory dream status`) or scheduling.',
+        parameters: [{ name: 'view', description: 'memory view to inspect.' }, { name: 'options', description: 'optional full inspection flag and cancellation signal.' }],
+        returns: 'the gate status snapshot for this workspace.',
+      },
+      {
+        signature: 'async isDue(view: MemoryView, signal?: AbortSignal): Promise<boolean>',
+        description: 'Check whether a dream run is currently due for `view` under the configured gates.',
+        parameters: [{ name: 'view', description: 'memory view to check.' }, { name: 'signal', description: 'optional cancellation signal.' }],
+        returns: '`true` when every gate passes.',
+      },
+      {
+        signature: 'async run( session: Session, view: MemoryView, options: DreamRunOptions = {}, ): Promise<DreamOutcome>',
+        description: 'Run one four-phase dream consolidation cycle for `view`. Manual runs bypass time/activity gates and may override `applyMode` (e.g. `report` for dry-run previews). Background runs acquire the per-workspace CAS lock and roll back the lock mtime on failure so the time gate is not lost.',
+        parameters: [{ name: 'session', description: 'Session that triggered or owns this run (receives the run record).' }, { name: 'view', description: 'memory view to consolidate.' }, { name: 'options', description: 'optional mode override, cancellation signal, and manual flag.' }],
         returns: 'the run outcome.',
       },
     ],
@@ -7110,6 +7176,10 @@ export const TYPE_API: readonly TypeApiEntry[] = [
     declaration: 'export type ApiSessionAgentResult = {\n    readonly agent: Agent;\n} | {\n    readonly error: ApiSessionAgentError;\n};',
   },
   {
+    name: 'ApplyMode',
+    declaration: 'export type ApplyMode = \'report\' | \'full\';',
+  },
+  {
     name: 'ApprovalOutcome',
     declaration: 'export type ApprovalOutcome = \'allowed-once\' | \'rejected\' | \'cancelled\' | \'unavailable\';',
   },
@@ -7878,6 +7948,10 @@ export const TYPE_API: readonly TypeApiEntry[] = [
     declaration: 'export type CuaSystemPermissionState = {\n    platform: \'darwin\';\n    accessibility: boolean;\n    screenRecording: boolean;\n    helper: CuaPermissionProcess;\n    parent: CuaPermissionProcess;\n    launchApplication?: {\n        name: string;\n        path: string;\n        icon?: string | undefined;\n    } | undefined;\n} | {\n    platform: \'windows\';\n    sessionLocked: boolean | null;\n    captureAvailable: boolean;\n    elevated: boolean;\n    helper: Omit<CuaPermissionProcess, \'pid\'>;\n};',
   },
   {
+    name: 'CurateOutcome',
+    declaration: 'export interface CurateOutcome {\n    readonly skipped?: string;\n    readonly results: readonly OpResult[];\n    readonly retiredNominations: readonly string[];\n}',
+  },
+  {
     name: 'CurrentAccount',
     declaration: 'export type CurrentAccount = {\n    readonly status: \'signed-in\';\n    readonly user: SessionUser;\n} | {\n    readonly status: \'signed-out\';\n} | {\n    readonly status: \'unknown\';\n};',
   },
@@ -7940,10 +8014,6 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   {
     name: 'DiffResultView',
     declaration: 'export interface DiffResultView {\n    card: \'diff\';\n    title?: string;\n    diffs: FileDiff[];\n}',
-  },
-  {
-    name: 'DirectoryEntry',
-    declaration: 'export interface DirectoryEntry {\n    name: string;\n    path: string;\n    hidden: boolean;\n}',
   },
   {
     name: 'DirectoryListing',
@@ -8022,16 +8092,24 @@ export const TYPE_API: readonly TypeApiEntry[] = [
     declaration: 'export interface DreamCursor {\n    readonly index: number;\n    readonly targetDigest: string;\n    readonly shrinkStreak: number;\n    readonly lastRunAt: number;\n    readonly watermark: number;\n}',
   },
   {
-    name: 'DreamOpResult',
-    declaration: 'export interface DreamOpResult {\n    readonly op: DreamPlanOp;\n    readonly status: \'applied\' | \'reported\' | \'rejected\' | \'failed\';\n    readonly detail?: string | undefined;\n}',
+    name: 'DreamGateStatus',
+    declaration: 'export interface DreamGateStatus {\n    readonly enabled: boolean;\n    readonly due: boolean;\n    readonly reason: \'due\' | \'disabled\' | \'running\' | \'interval\' | \'throttled\' | \'activity\' | \'locked\' | \'no-workspace\';\n    readonly lastRunAt: number;\n    readonly hoursSinceLastRun: number;\n    readonly newSessions: number;\n    readonly newEpisodes: number;\n    readonly locked: boolean;\n    readonly lastSummary?: string;\n    readonly lastMutations?: number;\n}',
+  },
+  {
+    name: 'DreamMutation',
+    declaration: 'export interface DreamMutation {\n    readonly kind: \'save\' | \'confirm\' | \'delete\' | \'pin\' | \'unpin\';\n    readonly recordId?: string;\n    readonly scope?: \'profile\' | \'workspace\';\n    readonly label?: string;\n    readonly status: \'applied\' | \'reported\' | \'rejected\' | \'failed\';\n    readonly detail: string;\n}',
   },
   {
     name: 'DreamOutcome',
-    declaration: 'export interface DreamOutcome {\n    readonly status: \'completed\' | \'empty-plan\' | \'failed\' | \'skipped\';\n    readonly reason?: string | undefined;\n    readonly chunksProcessed: number;\n    readonly chunksTotal: number;\n    readonly targetsCovered: number;\n    readonly targetsPending: number;\n    readonly opResults: readonly DreamOpResult[];\n    readonly notes: readonly string[];\n    readonly inputTokens: number;\n    readonly outputTokens: number;\n    readonly modelRoute: {\n        readonly provider: string;\n        readonly model: string;\n    };\n}',
+    declaration: 'export interface DreamOutcome {\n    readonly status: \'completed\' | \'failed\' | \'skipped\';\n    readonly reason?: string;\n    readonly applyMode: ApplyMode;\n    readonly steps: number;\n    readonly toolCalls: number;\n    readonly mutations: readonly DreamMutation[];\n    readonly summary: string;\n    readonly inputTokens: number;\n    readonly outputTokens: number;\n    readonly modelRoute: {\n        readonly provider: string;\n        readonly model: string;\n    };\n}',
   },
   {
-    name: 'DreamPlanOp',
-    declaration: 'export type DreamPlanOp = {\n    readonly kind: \'merge\';\n    readonly keepId: string;\n    readonly dropIds: readonly string[];\n    readonly reason: string;\n} | {\n    readonly kind: \'proposal\';\n    readonly targetId: string;\n    readonly value: string;\n    readonly reason: string;\n    readonly evidence: readonly string[];\n} | {\n    readonly kind: \'promote\';\n    readonly episodeIds: readonly string[];\n    readonly entity: string;\n    readonly key: string;\n    readonly value: string;\n    readonly reason: string;\n} | {\n    readonly kind: \'pin\';\n    readonly ids: readonly string[];\n} | {\n    readonly kind: \'unpin\';\n    readonly ids: readonly string[];\n} | {\n    readonly kind: \'prune\';\n    readonly ids: readonly string[];\n};',
+    name: 'DreamRunOptions',
+    declaration: 'export interface DreamRunOptions {\n    readonly applyMode?: ApplyMode;\n    readonly signal?: AbortSignal;\n    readonly manual?: boolean;\n}',
+  },
+  {
+    name: 'DreamWorkspaceState',
+    declaration: 'export interface DreamWorkspaceState {\n    readonly lastRunAt: number;\n    readonly watermark: number;\n    readonly lastStatus?: \'completed\' | \'failed\' | \'skipped\' | undefined;\n    readonly lastSummary?: string | undefined;\n    readonly lastMutations?: number | undefined;\n}',
   },
   {
     name: 'DuplicateMatch',
@@ -8535,7 +8613,7 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   },
   {
     name: 'GoalSpec',
-    declaration: 'export interface GoalSpec {\n    readonly mission: string;\n    readonly successCriteria: readonly string[];\n    readonly triggers: readonly Trigger[];\n    readonly model?: RobotModel;\n    readonly strategy: \'plan\' | \'loop\' | {\n        readonly workflow: string;\n    };\n    readonly stopConditions: readonly string[];\n    readonly failurePolicy: \'retry\' | \'pause\' | \'fail\' | \'escalate\';\n    readonly budget: Budget;\n    readonly maxConcurrentRuns: number;\n}',
+    declaration: 'export interface GoalSpec {\n    readonly mission: string;\n    readonly successCriteria: readonly string[];\n    readonly triggers: readonly Trigger[];\n    readonly model?: RobotModel;\n    readonly maxOutputTokens?: number;\n    readonly strategy: \'plan\' | \'loop\' | {\n        readonly workflow: string;\n    };\n    readonly stopConditions: readonly string[];\n    readonly failurePolicy: \'retry\' | \'pause\' | \'fail\' | \'escalate\';\n    readonly budget: Budget;\n    readonly maxConcurrentRuns: number;\n}',
   },
   {
     name: 'GoalView',
@@ -8684,6 +8762,10 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   {
     name: 'IoSpec',
     declaration: 'export interface IoSpec {\n    readonly input: InputContract;\n    readonly output: OutputContract;\n    readonly acceptance: readonly string[];\n}',
+  },
+  {
+    name: 'IssuesRunRecord',
+    declaration: 'export interface IssuesRunRecord {\n    readonly route: {\n        readonly provider: string;\n        readonly model: string;\n    };\n    readonly requested: number;\n    readonly reply: string;\n    readonly rewritten: number;\n    readonly skipped?: string;\n}',
   },
   {
     name: 'JobAppendOptions',
@@ -9371,7 +9453,7 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   },
   {
     name: 'MuseInsightsSnapshot',
-    declaration: 'export interface MuseInsightsSnapshot {\n    readonly available: boolean;\n    readonly day: string;\n    readonly recap: DailyRecap | null;\n    readonly unfinished: UnfinishedAnalysis;\n    readonly analyzing: boolean;\n    readonly noticeIntervalMs: number;\n}',
+    declaration: 'export interface MuseInsightsSnapshot {\n    readonly available: boolean;\n    readonly day: string;\n    readonly recap: DailyRecap | null;\n    readonly unfinished: UnfinishedAnalysis;\n    readonly analyzing: boolean;\n    readonly noticeIntervalMs: number;\n    readonly taskNoticeIntervalMs?: number;\n}',
   },
   {
     name: 'NativeFileApplication',
@@ -10399,7 +10481,7 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   },
   {
     name: 'RoomMemberSpec',
-    declaration: 'export interface RoomMemberSpec {\n    readonly id: RoomMemberId;\n    readonly robot: RoomRobotRef;\n    readonly displayName?: string;\n    readonly color?: string;\n    readonly role: MemberRole;\n    readonly wake: WakeRule;\n    readonly a2a: RoomMemberA2aSpec;\n    readonly budget: RoomMemberBudgetSpec;\n    readonly model?: RoomModel;\n    readonly fallbackModel?: RoomModel;\n    readonly enabled: boolean;\n}',
+    declaration: 'export interface RoomMemberSpec {\n    readonly id: RoomMemberId;\n    readonly robot: RoomRobotRef;\n    readonly displayName?: string;\n    readonly color?: string;\n    readonly role: MemberRole;\n    readonly wake: WakeRule;\n    readonly a2a: RoomMemberA2aSpec;\n    readonly budget: RoomMemberBudgetSpec;\n    readonly model?: RoomModel;\n    readonly workspaceRoot?: string;\n    readonly fallbackModel?: RoomModel;\n    readonly enabled: boolean;\n}',
   },
   {
     name: 'RoomMessage',
@@ -11400,6 +11482,10 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   {
     name: 'SettingsSecretView',
     declaration: 'export interface SettingsSecretView {\n    path: string[];\n    set: boolean;\n}',
+  },
+  {
+    name: 'SettleReport',
+    declaration: 'export interface SettleReport {\n    readonly activated: number;\n    readonly archived: number;\n    readonly demoted: number;\n}',
   },
   {
     name: 'ShareAccess',

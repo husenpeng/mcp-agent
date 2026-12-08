@@ -45,8 +45,9 @@ kind: "package-reference"
 | `requestTimeoutMs` | `30000` | 上游请求超时 |
 | `maxRequestBodyBytes` | `10485760` | body 注入时的缓冲上限 |
 | `stateTtlMs` | `600000` | 登录尝试有效期 |
+| `sessionCookieMaxAgeMs` | `2592000000` | 浏览器 `tomato_session` 有效期；镜像 auth_service 的 30 天绝对上限 |
 
-浏览器路由为 `/api/auth/start`、`/api/auth/callback`、`/api/auth/session`、`POST /api/auth/logout` 与 `/api/services/<service>/<path>`。auth 路由通过 Connection admission 只允许 owner；`/api/auth/callback` 例外，因为 BFF 回跳时没有 Host 会话，其 state/verifier/code 三元组就是授权依据。`auth` 不作为服务表条目，`/api/services/auth/*` 返回 404。
+浏览器路由为 `/api/auth/start`、`/api/auth/callback`、`/api/auth/session`、`POST /api/auth/logout` 与 `/api/services/<service>/<path>`。auth 路由通过 Connection admission 只允许 owner；`/api/auth/callback` 例外，因为 BFF 回跳时没有 Host 会话，其 state/verifier/code 三元组就是授权依据。回调按 `sessionCookieMaxAgeMs` 写 `tomato_session` 的 `Max-Age` 与 `Expires`，浏览器重启后登录仍在，直到 auth_service 不再认可该会话；吊销仍以服务端会话为准。`auth` 不作为服务表条目，`/api/services/auth/*` 返回 404。
 
 转发保留方法、query、JSON、SSE、multipart 与二进制 body；拒绝上游重定向，并在转发前剥离浏览器 cookie、authorization、forwarded 地址头与身份头，再加入 `X-Tomato-User-Id`。条目声明 `userIdInjection` 时，网关用已验证用户 id 覆盖对应 query 或 JSON body 字段。
 

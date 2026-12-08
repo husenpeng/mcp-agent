@@ -46,6 +46,7 @@ Each profile may set a `retryPolicy`; omission uses normal mode with five retrie
         baseURL: https://proxy.example.com:8443
         reasoning: high
         requestImagePixelBudget: 4194304 # total pixels; 2048 by 2048 default
+        requestImageMaxSide: 2000        # longest side a request image may keep
         requestImageMaxBytes: 1048576    # raw bytes before base64 expansion
         maxRequestImageBytes: 20971520   # accumulated base64 payload
         maxRequestImages: 50             # retained image occurrences
@@ -86,10 +87,12 @@ Each profile may set a `retryPolicy`; omission uses normal mode with five retrie
 | `defaultContextWindow` | `1,000,000` | Capacity fallback for undescribed models |
 | `defaultMaxTokens` | `128,000` | Output-cap fallback for undescribed models |
 | `requestImagePixelBudget` | `4,194,304` | Total-pixel budget for each deterministic request image |
+| `requestImageMaxSide` | `2000` | Longest side a request image may keep; a provider rejects an oversized image once one request carries many images, which the pixel budget alone cannot prevent |
 | `requestImageMaxBytes` | `1 MiB` | Encoded-byte target for each request image before base64 expansion |
 | `maxRequestImageBytes` | `20 MiB` | Aggregate base64 image-payload bound; a request whose retained images exceed it fails with `IMAGE_OFFLOAD_REQUIRED` |
 | `maxRequestImages` | `50` | Retained request-image count bound; a request whose retained images exceed it fails with `IMAGE_OFFLOAD_REQUIRED`. The default follows Azure OpenAI's 50-image limit; raise it on routes whose provider accepts more images |
 | `imageOffloadCountQuantum` | `10`, capped at `maxRequestImages` | Oldest images offloaded per count overflow |
+| `contentFilterBehavior` | `'retry'` | How provider content-filter stops are handled: `'retry'` emits `CONTENT_FILTER` and adds it to default normal retries, `'truncate'` preserves streamed non-tool text and ends the step with a notice, `'error'` fails with `CONTENT_FILTER` without default retry |
 | `retryPolicy` | normal, 5 retries | Provider-owned retry policy executed by `@tomato/llm-retry` |
 
 The generated [configuration catalog](../../../docs/config-catalog.md#tomatollm-pi-ai) is the exhaustive source for every accepted field and its JSDoc.

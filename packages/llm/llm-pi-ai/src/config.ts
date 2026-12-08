@@ -73,6 +73,36 @@ export const DEFAULT_IMAGE_OFFLOAD_COUNT_QUANTUM = 10
 export const DEFAULT_REQUEST_IMAGE_PIXEL_BUDGET = 2048 * 2048
 /** Default raw encoded-byte target before inline base64 expansion; the smallest quality-ladder output is used when no quality fits. */
 export const DEFAULT_REQUEST_IMAGE_MAX_BYTES = 1024 * 1024
+/**
+ * Default per-side pixel cap of one request image. The providers behind these
+ * routes reject a request whose image exceeds 2000 px on a side once the
+ * request carries many images, and the pixel budget alone cannot enforce that:
+ * a 390×8189 export fits the budget and still fails the provider check.
+ */
+export const DEFAULT_REQUEST_IMAGE_MAX_SIDE = 2000
+
+/**
+ * How a route handles a provider content-filter termination (`content_filter`,
+ * Gemini safety/recitation/prohibited-content stops, or Anthropic `refusal`):
+ * - `'retry'`: classify as `CONTENT_FILTER` and include `CONTENT_FILTER` in the
+ *   default normal retry policy so transient gateway/classifier false positives
+ *   retry through `@tomato/llm-retry`.
+ * - `'truncate'`: keep any already-streamed safe content (discarding tool calls)
+ *   and end the step with an explicit content-filter notice instead of throwing.
+ * - `'error'`: classify as `CONTENT_FILTER` and fail the step without automatic
+ *   retry unless `retryPolicy.retryableCodes` explicitly enables it.
+ */
+export type PiAiContentFilterBehavior = 'retry' | 'truncate' | 'error'
+
+/** Allowed values of {@link PiAiContentFilterBehavior}. */
+export const CONTENT_FILTER_BEHAVIORS: readonly PiAiContentFilterBehavior[] = Object.freeze([
+  'retry',
+  'truncate',
+  'error',
+])
+
+/** Default behavior when a provider stops a stream for content filtering. */
+export const DEFAULT_CONTENT_FILTER_BEHAVIOR: PiAiContentFilterBehavior = 'retry'
 
 /** Context capacity assumed for a model neither configuration nor the catalog sizes. */
 export const DEFAULT_CONTEXT_WINDOW = 1_000_000
@@ -198,18 +228,29 @@ export interface PiAiProviderProfile {
   imageOffloadCountQuantum?: number
   /** Total-pixel budget for each deterministic inline request version. */
   requestImagePixelBudget?: number
+  /** Per-side pixel cap for each inline request image (default 2000). */
+  requestImageMaxSide?: number
   /**
    * Raw encoded-byte target for each deterministic inline request version;
    * the smallest quality-ladder output is used when no quality fits.
    */
   requestImageMaxBytes?: number
+  /**
+   * How this route handles provider content-filter stops (default `'retry'`).
+   * `'retry'` emits `CONTENT_FILTER` and includes it in the route's default
+   * normal retry policy when `retryPolicy.retryableCodes` is not explicitly set;
+   * `'truncate'` preserves already-streamed non-tool content and closes the step
+   * with a notice instead of failing; `'error'` emits `CONTENT_FILTER` without
+   * adding it to default retries.
+   */
+  contentFilterBehavior?: PiAiContentFilterBehavior
   /** Provider-owned model-request retry policy; omission uses normal mode with five retries. */
   retryPolicy?: RetryPolicyConfig
 }
 
 /** Validated profile with its route stamped and every adapter-owned default resolved. */
 export interface ResolvedPiAiProviderProfile
-  extends Omit<PiAiProviderProfile, 'apiKeyEnv' | 'retryPolicy' | 'models' | 'displayName'> {
+  extends Omit<PiAiProviderProfile, 'apiKeyEnv' | 'retryPolicy' | 'models' | 'displayName' | 'contentFilterBehavior'> {
   /** Harness route key and the `Models` collection key (the configuration dict key). */
   provider: string
   /** Resolved display name for selectors and configuration surfaces. */
@@ -226,8 +267,12 @@ export interface ResolvedPiAiProviderProfile
   imageOffloadCountQuantum: number
   /** Positive total-pixel request-version budget after defaulting. */
   requestImagePixelBudget: number
+  /** Positive per-side request-image cap after defaulting. */
+  requestImageMaxSide: number
   /** Positive raw request-version byte target after defaulting; the smallest quality-ladder output is used when no quality fits. */
   requestImageMaxBytes: number
+  /** Resolved behavior when a provider stops a stream for content filtering. */
+  contentFilterBehavior: PiAiContentFilterBehavior
   /** Immutable retry policy captured with this provider route. */
   retryPolicy: ResolvedRetryPolicy
   /**
@@ -380,7 +425,9 @@ const profile = z.object({
   maxRequestImages: z.number().step(1).min(1).default(DEFAULT_MAX_REQUEST_IMAGES),
   imageOffloadCountQuantum: z.number().step(1).min(1),
   requestImagePixelBudget: z.number().step(1).min(1).default(DEFAULT_REQUEST_IMAGE_PIXEL_BUDGET),
+  requestImageMaxSide: z.number().step(1).min(1).default(DEFAULT_REQUEST_IMAGE_MAX_SIDE),
   requestImageMaxBytes: z.number().step(1).min(1).default(DEFAULT_REQUEST_IMAGE_MAX_BYTES),
+  contentFilterBehavior: z.union([...CONTENT_FILTER_BEHAVIORS]).default(DEFAULT_CONTENT_FILTER_BEHAVIOR),
   retryPolicy: RetryPolicySchema,
 })
 
@@ -486,9 +533,19 @@ export function resolveProfiles(
     if (!Number.isSafeInteger(requestImagePixelBudget) || requestImagePixelBudget <= 0) {
       throw new Error(`llm-pi-ai: provider "${provider}" requestImagePixelBudget must be a positive safe integer`)
     }
+    const requestImageMaxSide = source.requestImageMaxSide ?? DEFAULT_REQUEST_IMAGE_MAX_SIDE
+    if (!Number.isSafeInteger(requestImageMaxSide) || requestImageMaxSide <= 0) {
+      throw new Error(`llm-pi-ai: provider "${provider}" requestImageMaxSide must be a positive safe integer`)
+    }
     const requestImageMaxBytes = source.requestImageMaxBytes ?? DEFAULT_REQUEST_IMAGE_MAX_BYTES
     if (!Number.isSafeInteger(requestImageMaxBytes) || requestImageMaxBytes <= 0) {
       throw new Error(`llm-pi-ai: provider "${provider}" requestImageMaxBytes must be a positive safe integer`)
+    }
+    const contentFilterBehavior = source.contentFilterBehavior ?? DEFAULT_CONTENT_FILTER_BEHAVIOR
+    if (!CONTENT_FILTER_BEHAVIORS.includes(contentFilterBehavior)) {
+      throw new Error(
+        `llm-pi-ai: provider "${provider}" contentFilterBehavior must be one of ${CONTENT_FILTER_BEHAVIORS.join(', ')}`,
+      )
     }
     // Detached from the configuration object because pi-ai types `Model.input`
     // mutable. The schema's explicit default covers an absent key, so an empty
@@ -531,7 +588,25 @@ export function resolveProfiles(
       if (validation === 'strict' || !(error instanceof PiAiCatalogError)) throw error
       catalogError ??= error.message
     }
-    const { apiKeyEnv, retryPolicy, models: _models, displayName: _displayName, ...rest } = source
+    const { apiKeyEnv, retryPolicy, models: _models, displayName: _displayName, contentFilterBehavior: _cfb, ...rest } = source
+    const baseRetryPolicy = resolveRetryPolicy(retryPolicy, `llm-pi-ai: provider "${provider}" retryPolicy`)
+    // Schemastery materializes `retryableCodes` from its default even when the
+    // caller left it unset, so distinguish explicit custom lists from the
+    // untouched base default when `contentFilterBehavior` is `'retry'`.
+    const baseDefaults = resolveRetryPolicy(undefined, `llm-pi-ai: provider "${provider}" retryPolicy`)
+    const matchesBaseDefaultCodes = baseRetryPolicy.mode === 'normal'
+      && baseDefaults.mode === 'normal'
+      && deepEqualJson(baseRetryPolicy.retryableCodes, baseDefaults.retryableCodes)
+    const resolvedRetryPolicy: ResolvedRetryPolicy = (
+      contentFilterBehavior === 'retry'
+      && baseRetryPolicy.mode === 'normal'
+      && matchesBaseDefaultCodes
+    )
+      ? Object.freeze({
+        ...baseRetryPolicy,
+        retryableCodes: Object.freeze(['CONTENT_FILTER', ...baseRetryPolicy.retryableCodes]),
+      })
+      : baseRetryPolicy
     resolved.set(provider, {
       ...rest,
       provider,
@@ -542,8 +617,10 @@ export function resolveProfiles(
       maxRequestImages,
       imageOffloadCountQuantum,
       requestImagePixelBudget,
+      requestImageMaxSide,
       requestImageMaxBytes,
-      retryPolicy: resolveRetryPolicy(retryPolicy, `llm-pi-ai: provider "${provider}" retryPolicy`),
+      contentFilterBehavior,
+      retryPolicy: resolvedRetryPolicy,
       ...rest.headers === undefined ? {} : { headers: { ...rest.headers } },
       ...rest.thinkingBudgets === undefined ? {} : { thinkingBudgets: { ...rest.thinkingBudgets } },
       configuredMaxTokens: catalog?.configuredMaxTokens ?? new Map(),

@@ -43,7 +43,7 @@ describe('gen-tool-catalog collectToolCatalog', () => {
       'team_task_get', 'team_task_list', 'team_task_update', 'terminal_close', 'terminal_list',
       'terminal_open', 'terminal_read', 'terminal_send', 'terminal_signal', 'todo_write',
       'update_goal', 'user_terminal_list', 'user_terminal_read', 'wait_agent', 'web_fetch',
-      'web_search', 'workflow', 'working_directory', 'write', 'youtube_channel',
+      'web_search', 'work_team_agent_list', 'work_team_create', 'workflow', 'working_directory', 'write', 'youtube_channel',
     ])
     // Every tool carries a JSON-Schema `parameters` object (what the model sees).
     for (const entry of catalog) {

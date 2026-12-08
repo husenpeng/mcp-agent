@@ -83,6 +83,7 @@ export { Config } from './config.ts'
 export type {
   Options,
   PiAiCompatProfile,
+  PiAiContentFilterBehavior,
   PiAiModality,
   PiAiModelOverride,
   PiAiModelProfile,

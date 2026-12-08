@@ -1,5 +1,5 @@
 import { Context } from '@tomato/cordis'
-import { RoomSpecValidationError } from '@tomato/experimental-robot-room'
+import { RoomDeletionRefusedError, RoomSpecValidationError } from '@tomato/experimental-robot-room'
 import type {
   Room, RoomEpisodeId, RoomId, RoomMessage, RoomMessageId, RoomSpec, RoomWorkRecord,
 } from '@tomato/experimental-robot-room'
@@ -31,7 +31,7 @@ const message = {
   mentions: [], depth: 0, at: 1,
 } satisfies RoomMessage
 
-function boot(options: { publishError?: unknown } = {}) {
+function boot(options: { publishError?: unknown; removeError?: unknown } = {}) {
   const ctx = new Context()
   const rooms = {
     list: async () => [room],
@@ -48,6 +48,9 @@ function boot(options: { publishError?: unknown } = {}) {
     relaxOnce: async () => room,
     endEpisode: async () => room,
     approve: async () => room,
+    remove: async () => {
+      if (options.removeError !== undefined) throw options.removeError
+    },
   }
   ctx.provide('rooms', rooms as never)
   const controller = new RoomController(ctx)
@@ -80,6 +83,26 @@ describe('RoomController', () => {
       })
     } finally {
       await ctx.fiber.dispose()
+    }
+  })
+
+  it('deletes a room, and reports a provider refusal as a typed busy error', async () => {
+    const { ctx, controller } = boot({
+      removeError: new RoomDeletionRefusedError(room.id, 'running'),
+    })
+    try {
+      await expect(controller.delete({ room: room.id })).rejects.toMatchObject({
+        code: 'room/busy',
+        details: { room: room.id, reason: 'running' },
+      })
+    } finally {
+      await ctx.fiber.dispose()
+    }
+    const deleting = boot()
+    try {
+      await expect(deleting.controller.delete({ room: room.id })).resolves.toBeUndefined()
+    } finally {
+      await deleting.ctx.fiber.dispose()
     }
   })
 

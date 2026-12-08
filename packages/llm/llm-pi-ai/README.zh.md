@@ -46,6 +46,7 @@ kind: "package-reference"
         baseURL: https://proxy.example.com:8443
         reasoning: high
         requestImagePixelBudget: 4194304 # total pixels; 2048 by 2048 default
+        requestImageMaxSide: 2000        # longest side a request image may keep
         requestImageMaxBytes: 1048576    # raw bytes before base64 expansion
         maxRequestImageBytes: 20971520   # accumulated base64 payload
         maxRequestImages: 50             # retained image occurrences
@@ -86,10 +87,12 @@ kind: "package-reference"
 | `defaultContextWindow` | `1,000,000` | 未描述模型的容量回退 |
 | `defaultMaxTokens` | `128,000` | 未描述模型的输出上限回退 |
 | `requestImagePixelBudget` | `4,194,304` | 每张确定性请求图片的总像素预算 |
+| `requestImageMaxSide` | `2000` | 单张请求图片可保留的最长边；一次请求携带多张图片后提供方会拒绝超尺寸图片，仅靠像素预算无法拦住 |
 | `requestImageMaxBytes` | `1 MiB` | 每张请求图片在 base64 扩展前的编码字节目标 |
 | `maxRequestImageBytes` | `20 MiB` | base64 图片载荷总上限，保留图片超过时请求以 `IMAGE_OFFLOAD_REQUIRED` 失败 |
 | `maxRequestImages` | `50` | 保留请求图片数量上限，保留图片超过时请求以 `IMAGE_OFFLOAD_REQUIRED` 失败。默认值取 Azure OpenAI 的 50 张上限；提供方接受更多图片的路由应调高 |
 | `imageOffloadCountQuantum` | `10`，不超过 `maxRequestImages` | 每次数量超限时省略的最老图片数 |
+| `contentFilterBehavior` | `'retry'` | 提供方触发内容过滤时的处理方式：`'retry'` 上报 `CONTENT_FILTER` 并加入默认普通重试码；`'truncate'` 保留已流出的非工具文本并附带提示结束当前步骤；`'error'` 以 `CONTENT_FILTER` 失败且不加入默认重试 |
 | `retryPolicy` | normal，5 次重试 | 由 `@tomato/llm-retry` 执行的提供方自有重试策略 |
 
 生成的[配置目录](../../../docs/config-catalog.zh.md#tomatollm-pi-ai)是每个受支持字段及其 JSDoc 的穷尽式真源。

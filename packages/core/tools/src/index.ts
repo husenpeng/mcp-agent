@@ -190,8 +190,8 @@ export class ToolsService extends Service {
 
   /**
    * Resolve visible tools and pre-restriction names. Restrictions across the
-   * scope chain intersect over inherited global and ancestor tools; the viewing
-   * scope's own registrations remain exempt. Nearer registrations shadow
+   * scope chain intersect over inherited global and ancestor tools; each scope's
+   * own registrations are exempt from its mask, but not a descendant's. Nearer registrations shadow
    * farther ones. Pre-restriction names support restriction and prompt-order validation.
    * @param scope - the viewing scope (the agent), or undefined for the global view.
    * @returns the complete derived view for that scope.
@@ -204,25 +204,20 @@ export class ToolsService extends Service {
       if (layer === own) continue
       for (const [name, registration] of layer.tools.entries()) inherited.set(name, registration)
     }
-    const visible = new Map<string, ToolDefinition>()
-    const registrations = new Map<string, ToolRegistration>()
-    const knownNames = new Set<string>()
-    const restrictableNames = new Set<string>()
-    for (const [name, registration] of inherited) {
-      knownNames.add(name)
-      restrictableNames.add(name)
-      if (layers.every(layer => layer.admits(name))) {
-        visible.set(name, registration.definition)
-        registrations.set(name, registration)
+    const knownNames = new Set(inherited.keys())
+    const restrictableNames = new Set(inherited.keys())
+    const registrations = new Map(this.layers.global.tools.entries())
+    for (const layer of layers) {
+      for (const name of registrations.keys()) {
+        if (!layer.admits(name)) registrations.delete(name)
       }
-    }
-    if (own !== undefined) {
-      for (const [name, registration] of own.tools.entries()) {
+      for (const [name, registration] of layer.tools.entries()) {
         knownNames.add(name)
-        visible.set(name, registration.definition)
         registrations.set(name, registration)
       }
     }
+    const visible = new Map<string, ToolDefinition>()
+    for (const [name, registration] of registrations) visible.set(name, registration.definition)
     return { visible, registrations, knownNames, restrictableNames }
   }
 

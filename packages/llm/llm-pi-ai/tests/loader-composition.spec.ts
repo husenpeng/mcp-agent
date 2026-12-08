@@ -317,4 +317,54 @@ describe('llm-pi-ai real dormant composition', () => {
       ],
     })
   })
+
+  it('continues a session cleanly after a content-filtered response truncated under contentFilterBehavior: truncate', async () => {
+    vi.stubEnv('PI_COMPOSITION_KEY', '')
+    const contentFilteredEvents = [
+      '{"choices":[{"delta":{"role":"assistant","content":"partial safe text"},"index":0,"finish_reason":null}]}',
+      '{"choices":[{"delta":{"tool_calls":[{"index":0,"id":"call-1","type":"function","function":{"name":"echo","arguments":"{\\"text\\":"}}]},"index":0,"finish_reason":null}]}',
+      '{"choices":[{"delta":{},"index":0,"finish_reason":"content_filter"}],"usage":{"prompt_tokens":3,"completion_tokens":4}}',
+      '[DONE]',
+    ]
+    const server = await mockServer([{ events: contentFilteredEvents }, { events: textEvents }])
+    const { ctx, settingsPath } = await loadComposition()
+    await writeFile(settingsPath, [
+      '- id: llm-pi-ai',
+      '  config:',
+      '    providers:',
+      '      deepseek:',
+      '        apiKeyEnv: PI_COMPOSITION_KEY',
+      `        baseURL: ${server.url}`,
+      '        contentFilterBehavior: truncate',
+      '',
+    ].join('\n'))
+    await vi.waitFor(() => {
+      expect(ctx.llm.listProviders().map(provider => provider.id)).toEqual(['deepseek'])
+    }, { timeout: 5000 })
+
+    const filtered = await assemble(ctx, {
+      provider: 'deepseek',
+      model: 'deepseek-flash',
+      messages: [createUserMessage({ content: [{ type: 'text', text: 'first' }], source: { kind: 'user' } })],
+    })
+    expect(filtered.finish).toEqual({ kind: 'max-tokens' })
+    expect(filtered.message.content).toEqual([
+      { type: 'text', text: 'partial safe text' },
+      { type: 'text', text: '[Response truncated by provider content filter.]' },
+    ])
+
+    const continued = await assemble(ctx, {
+      provider: 'deepseek',
+      model: 'deepseek-flash',
+      messages: [
+        filtered.message,
+        createUserMessage({ content: [{ type: 'text', text: 'continue' }], source: { kind: 'user' } }),
+      ],
+    })
+    expect(continued.finish).toEqual({ kind: 'stop' })
+    expect(continued.message.content).toEqual([{ type: 'text', text: 'hello' }])
+    expect(server.requests).toHaveLength(2)
+    const followup = server.requests[1] as { messages?: unknown[] }
+    expect(followup.messages?.[0]).not.toHaveProperty('tool_calls')
+  })
 })

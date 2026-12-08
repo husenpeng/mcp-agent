@@ -203,6 +203,23 @@ export class RoomController extends TypertRemoteService {
   }
 
   /**
+   * Delete one room and every record it produced.
+   *
+   * A room that still owns work refuses: a running member turn, queued wakes, or
+   * the paused or tripped lifecycle. Member Sessions are untouched.
+   * @param request - room target and decision input.
+   * @returns nothing once the room's records are gone.
+   */
+  @Remote('delete')
+  async delete(request: RoomTargetRequest): Promise<void> {
+    try {
+      await this.ctx.rooms.remove(request.room)
+    } catch (error: unknown) {
+      throw this.deletionRefused(request.room, error) ?? this.conflict(request.room, error)
+    }
+  }
+
+  /**
    * Stream room frames: one on open, then one after each change.
    * @param signal - cancellation owned by the Remote stream carrier.
    * @returns the snapshot frames.
@@ -214,6 +231,19 @@ export class RoomController extends TypertRemoteService {
 
   private missing(id: string): RemoteError {
     return new RemoteError('room/not-found', `unknown room ${id}`, { id })
+  }
+
+  /**
+   * Read a provider's deletion refusal by name, so the Client can report the
+   * condition instead of the provider's own wording.
+   * @param room - room whose deletion was refused.
+   * @param error - value the provider rejected with.
+   * @returns the refusal as `room/busy`, or `undefined` for another failure.
+   */
+  private deletionRefused(room: RoomId, error: unknown): RemoteError | undefined {
+    if (!(error instanceof Error) || error.name !== 'RoomDeletionRefusedError' || !('reason' in error)) return undefined
+    const reason = typeof error.reason === 'string' ? error.reason : 'running'
+    return new RemoteError('room/busy', messageOf(error), { room: String(room), reason })
   }
 
   private conflict(room: RoomId, error: unknown): RemoteError {

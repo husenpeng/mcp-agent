@@ -31,7 +31,7 @@ kind: "package-reference"
 - name: '@tomato/client-ui-robot-room'
 ```
 
-Host 方法包括 `rooms`、`room`、`publish`、`post`、`messages`、`pause`、`resume`、`relaxOnce`、`endEpisode`、`approve` 与 `watch` 流。发布被拒绝时携带 `room/spec-invalid` 和全部字段问题；未知记录携带 `room/not-found`；群聊当前状态拒绝操作时携带 `room/conflict`。
+Host 方法包括 `rooms`、`room`、`publish`、`post`、`messages`、`pause`、`resume`、`relaxOnce`、`endEpisode`、`approve`、`remove` 与 `watch` 流。发布被拒绝时携带 `room/spec-invalid` 和全部字段问题；未知记录携带 `room/not-found`；群聊当前状态拒绝操作时携带 `room/conflict`；删除因群聊仍在占用而受阻时携带 `room/busy`，附带群聊与 `running`、`queued`、`paused` 或 `tripped` 原因。
 
 客户端服务暴露 `ctx.roomRuns.state`（`{ rooms }`）与同样的方法，每个方法返回 `RemoteResult`。
 

@@ -8,7 +8,14 @@ import { transformMessages } from '@earendil-works/pi-ai/api/transform-messages'
 import { getBuiltinModels } from '@earendil-works/pi-ai/providers/all'
 import { toPiContext } from '../src/context.ts'
 import { toPiReplayState } from '../src/replay.ts'
-import { mapStopReason, mapUsage, toStreamChunks } from '../src/stream.ts'
+import {
+  CONTENT_FILTER_EMPTY_NOTICE,
+  CONTENT_FILTER_TRUNCATED_NOTICE,
+  isContentFilterStop,
+  mapStopReason,
+  mapUsage,
+  toStreamChunks,
+} from '../src/stream.ts'
 
 function usage(input = 0, output = 0, cacheRead = 0, cacheWrite = 0): Usage {
   return {
@@ -1037,5 +1044,122 @@ describe('toStreamChunks defensive branches', () => {
       { type: 'done', reason: 'stop', message: assistant() },
     )))
     expect(chunks[0]).toEqual({ type: 'tool-call-delta', index: 0, id: '', argumentsDelta: '{}' })
+  })
+})
+
+describe('content filter handling', () => {
+  it.each([
+    ['raw content_filter', { rawStopReason: 'content_filter', errorMessage: 'Provider finish_reason: content_filter' }],
+    ['Gemini SAFETY', { rawStopReason: 'SAFETY', errorMessage: 'filtered' }],
+    ['Gemini RECITATION', { rawStopReason: 'RECITATION', errorMessage: 'filtered' }],
+    ['Anthropic refusal', { rawStopReason: 'refusal', errorMessage: 'The model refused to complete the request' }],
+    ['Responses incomplete content_filter wording', { errorMessage: 'Response incomplete: content_filter' }],
+    ['Anthropic refusal wording without rawStopReason', { errorMessage: 'The model refused to complete the request' }],
+  ] as const)('classifies %s as CONTENT_FILTER', (_label, overrides) => {
+    const message = assistant({ stopReason: 'error', ...overrides })
+    expect(isContentFilterStop(message)).toBe(true)
+    expect(mapStopReason(message)).toEqual({
+      kind: 'error',
+      failure: { message: overrides.errorMessage, code: 'CONTENT_FILTER' },
+    })
+  })
+
+  it('does not treat non-error stops or unrelated errors as content filter', () => {
+    expect(isContentFilterStop(assistant({ stopReason: 'stop', rawStopReason: 'content_filter' }))).toBe(false)
+    expect(isContentFilterStop(assistant({ stopReason: 'error' }))).toBe(false)
+    expect(isContentFilterStop(assistant({ stopReason: 'error', rawStopReason: 'network_error', errorMessage: 'Provider finish_reason: network_error' }))).toBe(false)
+  })
+
+  it('truncates streamed text with a notice and finishes cleanly when contentFilterBehavior is truncate', async () => {
+    const partial = assistant({ content: [{ type: 'text', text: 'partial answer' }] })
+    const filtered = assistant({
+      stopReason: 'error',
+      rawStopReason: 'content_filter',
+      errorMessage: 'Provider finish_reason: content_filter',
+      content: [{ type: 'text', text: 'partial answer' }],
+      usage: usage(10, 5),
+    })
+    const chunks = await collect(toStreamChunks(feed(
+      { type: 'text_start', contentIndex: 0, partial },
+      { type: 'text_delta', contentIndex: 0, delta: 'partial answer', partial },
+      { type: 'text_end', contentIndex: 0, content: 'partial answer', partial },
+      { type: 'error', reason: 'error', error: filtered },
+    ), undefined, undefined, undefined, undefined, 'truncate'))
+
+    expect(chunks).toEqual([
+      { type: 'block-start', index: 0, blockType: 'text' },
+      { type: 'text-delta', index: 0, text: 'partial answer' },
+      { type: 'block-end', index: 0, block: { type: 'text', text: 'partial answer' } },
+      { type: 'block-start', index: 1, blockType: 'text' },
+      { type: 'text-delta', index: 1, text: CONTENT_FILTER_TRUNCATED_NOTICE },
+      { type: 'block-end', index: 1, block: { type: 'text', text: CONTENT_FILTER_TRUNCATED_NOTICE } },
+      { type: 'usage', usage: { inputTokens: 10, outputTokens: 5, totalTokens: 15 } },
+      { type: 'finish', reason: { kind: 'stop' } },
+    ])
+  })
+
+  it('emits an empty-filter notice when truncate receives no streamed text', async () => {
+    const partial = assistant({ content: [{ type: 'text', text: '   ' }] })
+    const filtered = assistant({
+      stopReason: 'error',
+      rawStopReason: 'content_filter',
+      errorMessage: 'Provider finish_reason: content_filter',
+      usage: usage(4, 0),
+    })
+    const chunks = await collect(toStreamChunks(feed(
+      { type: 'text_start', contentIndex: 0, partial },
+      { type: 'text_delta', contentIndex: 0, delta: '   ', partial },
+      { type: 'text_end', contentIndex: 0, content: '   ', partial },
+      { type: 'error', reason: 'error', error: filtered },
+    ), undefined, undefined, undefined, undefined, 'truncate'))
+
+    expect(chunks.at(-2)).toEqual({ type: 'usage', usage: { inputTokens: 4, outputTokens: 0, totalTokens: 4 } })
+    expect(chunks.at(-1)).toEqual({ type: 'finish', reason: { kind: 'stop' } })
+    expect(chunks).toContainEqual({
+      type: 'block-end',
+      index: 1,
+      block: { type: 'text', text: CONTENT_FILTER_EMPTY_NOTICE },
+    })
+  })
+
+  it('finishes as max-tokens in truncate mode when a tool call was started before the filter stop', async () => {
+    const partial = assistant({ content: [{ type: 'toolCall', id: 'call-1', name: 'bash', arguments: {} }] })
+    const filtered = assistant({
+      stopReason: 'error',
+      rawStopReason: 'content_filter',
+      errorMessage: 'Provider finish_reason: content_filter',
+      content: partial.content,
+      usage: usage(6, 2),
+    })
+    const chunks = await collect(toStreamChunks(feed(
+      { type: 'toolcall_start', contentIndex: 0, partial },
+      { type: 'toolcall_delta', contentIndex: 0, delta: '{"cmd":', partial },
+      { type: 'error', reason: 'error', error: filtered },
+    ), undefined, undefined, undefined, undefined, 'truncate'))
+
+    expect(chunks.at(-1)).toEqual({ type: 'finish', reason: { kind: 'max-tokens' } })
+    expect(chunks).toContainEqual({
+      type: 'block-end',
+      index: 1,
+      block: { type: 'text', text: CONTENT_FILTER_EMPTY_NOTICE },
+    })
+  })
+
+  it('respects caller cancellation even when contentFilterBehavior is truncate', async () => {
+    const controller = new AbortController()
+    controller.abort()
+    const filtered = assistant({
+      stopReason: 'error',
+      rawStopReason: 'content_filter',
+      errorMessage: 'Provider finish_reason: content_filter',
+    })
+    const chunks = await collect(toStreamChunks(feed(
+      { type: 'error', reason: 'error', error: filtered },
+    ), undefined, controller.signal, undefined, undefined, 'truncate'))
+
+    expect(chunks.at(-1)).toMatchObject({
+      type: 'finish',
+      reason: { kind: 'aborted', failure: { code: 'ABORTED' } },
+    })
   })
 })

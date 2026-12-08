@@ -581,6 +581,11 @@ export class WebServer extends Service {
           socket.once('close', () => { this.tlsConnections.delete(socket) })
         })
       }
+      // Keep persistent HTTP connections open longer than reverse proxies and
+      // tunnels (such as cloudflared), which otherwise race Node's 5s default
+      // and surface transient 502s on reused sockets.
+      this.server.keepAliveTimeout = 65_000
+      this.server.headersTimeout = 66_000
       this.server.on('upgrade', (req, socket, head) => {
         const onError = (error: Error): void => {
           this.ctx.logger.warn(error)

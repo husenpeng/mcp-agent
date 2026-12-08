@@ -190,6 +190,7 @@ export type FsMoveOutcome =
 export const FS_ERROR_CODES = [
   'FS_NOT_FOUND',
   'FS_NOT_DIRECTORY',
+  'FS_OUT_OF_RANGE',
   'FS_NOT_TEXT',
   'FS_NOT_REGULAR_FILE',
   'FS_TOO_LARGE',

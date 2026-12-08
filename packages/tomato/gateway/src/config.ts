@@ -36,6 +36,8 @@ export interface Config {
   maxRequestBodyBytes: number
   /** Lifetime of one login attempt, in milliseconds. */
   stateTtlMs: number
+  /** Absolute lifetime of the browser session cookie, in milliseconds. */
+  sessionCookieMaxAgeMs: number
 }
 
 /** Validated configuration schema. */
@@ -59,4 +61,7 @@ export const Config: z<Config> = z.object({
   requestTimeoutMs: z.natural().min(100).default(30000),
   maxRequestBodyBytes: z.natural().min(1).default(10 * 1024 * 1024),
   stateTtlMs: z.natural().min(1000).default(10 * 60 * 1000),
+  // Mirrors auth_service's 30-day absolute cap for a Feishu session, so a browser
+  // restart keeps a login the server still honors; revocation stays server-side.
+  sessionCookieMaxAgeMs: z.natural().min(1000).default(30 * 24 * 60 * 60 * 1000),
 })

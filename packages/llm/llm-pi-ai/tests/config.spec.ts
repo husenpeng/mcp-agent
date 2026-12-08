@@ -89,6 +89,8 @@ describe('request image policy bounds', () => {
   it.each([
     ['requestImagePixelBudget', 0, /requestImagePixelBudget must be a positive safe integer/],
     ['requestImagePixelBudget', Number.MAX_SAFE_INTEGER + 1, /requestImagePixelBudget must be a positive safe integer/],
+    ['requestImageMaxSide', 0, /requestImageMaxSide must be a positive safe integer/],
+    ['requestImageMaxSide', Number.MAX_SAFE_INTEGER + 1, /requestImageMaxSide must be a positive safe integer/],
     ['requestImageMaxBytes', 0, /requestImageMaxBytes must be a positive safe integer/],
     ['requestImageMaxBytes', 1.5, /requestImageMaxBytes must be a positive safe integer/],
   ] as const)('rejects %s=%s at service resolution', (field, value, message) => {
@@ -105,5 +107,74 @@ describe('request image policy bounds', () => {
     expect(() => {
       assertServiceable(programmatic)
     }).toThrow(message)
+  })
+})
+
+describe('contentFilterBehavior resolution', () => {
+  it('defaults to retry and appends CONTENT_FILTER to default normal retryableCodes', () => {
+    const resolved = resolveProfiles({
+      'acme-gateway': {
+        api: 'openai-completions',
+        baseURL: 'https://acme.test',
+        models: [{ id: 'm' }],
+      },
+    }).get('acme-gateway')
+    expect(resolved?.contentFilterBehavior).toBe('retry')
+    expect(resolved?.retryPolicy).toMatchObject({
+      mode: 'normal',
+      retryableCodes: ['CONTENT_FILTER', 'EMPTY_RESPONSE', 'RATE_LIMIT', 'SERVER', 'TIMEOUT', 'TRANSPORT'],
+    })
+  })
+
+  it('respects explicit retryPolicy.retryableCodes and always mode when contentFilterBehavior is retry', () => {
+    const explicit = resolveProfiles({
+      'acme-gateway': {
+        api: 'openai-completions',
+        baseURL: 'https://acme.test',
+        models: [{ id: 'm' }],
+        retryPolicy: { mode: 'normal', retryableCodes: ['SERVER'] },
+      },
+    }).get('acme-gateway')
+    expect(explicit?.retryPolicy).toMatchObject({ mode: 'normal', retryableCodes: ['SERVER'] })
+
+    const always = resolveProfiles({
+      'acme-gateway': {
+        api: 'openai-completions',
+        baseURL: 'https://acme.test',
+        models: [{ id: 'm' }],
+        retryPolicy: { mode: 'always' },
+      },
+    }).get('acme-gateway')
+    expect(always?.retryPolicy).toMatchObject({ mode: 'always' })
+  })
+
+  it.each(['truncate', 'error'] as const)('keeps base default retryableCodes when contentFilterBehavior is %s', (behavior) => {
+    const resolved = resolveProfiles({
+      'acme-gateway': {
+        api: 'openai-completions',
+        baseURL: 'https://acme.test',
+        models: [{ id: 'm' }],
+        contentFilterBehavior: behavior,
+      },
+    }).get('acme-gateway')
+    expect(resolved?.contentFilterBehavior).toBe(behavior)
+    expect(resolved?.retryPolicy).toMatchObject({
+      mode: 'normal',
+      retryableCodes: ['EMPTY_RESPONSE', 'RATE_LIMIT', 'SERVER', 'TIMEOUT', 'TRANSPORT'],
+    })
+  })
+
+  it('rejects unknown contentFilterBehavior values at schema and resolution boundaries', () => {
+    expect(routeWith({ contentFilterBehavior: 'ignore' })).toThrow(/expected/)
+    expect(() => assertServiceable({
+      providers: {
+        'acme-gateway': {
+          api: 'openai-completions',
+          baseURL: 'https://acme.test',
+          models: [{ id: 'm' }],
+          contentFilterBehavior: 'ignore' as never,
+        },
+      },
+    })).toThrow(/contentFilterBehavior must be one of/)
   })
 })

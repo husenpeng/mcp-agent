@@ -20,13 +20,14 @@ afterEach(async () => {
 
 const ALICE: SessionUser = { id: 'u-alice', email: 'alice@example.com', name: 'Alice', avatarUrl: null, language: 'en' }
 
-/** auth_service that verifies every session as Alice. */
+/** auth_service that verifies every session as Alice and redeems every handoff code as `s1`. */
 async function authService(): Promise<string> {
   const server = createServer((request, response) => {
+    const redeem = request.url === '/api/v1/auth/handoff/redeem'
     request.resume()
     request.on('end', () => {
       response.writeHead(200, { 'content-type': 'application/json' })
-      response.end(JSON.stringify({ valid: true, user: ALICE }))
+      response.end(JSON.stringify(redeem ? { sessionId: 's1' } : { valid: true, user: ALICE }))
     })
   })
   servers.push(server)
@@ -40,7 +41,8 @@ async function authService(): Promise<string> {
  * @param companyWebUrl - company BFF origin the handoff starts on.
  * @param advertisedRoot - Web application root browsers use, when this deployment advertises one.
  */
-async function mount(authServiceUrl: string, companyWebUrl = '', advertisedRoot?: string) {
+async function mount(authServiceUrl: string, companyWebUrl = '', advertisedRoot?: string,
+  config: Partial<Gateway.GatewayConfig> = {}) {
   const ctx = new Context()
   contexts.push(ctx)
   const routes = new Map<string, WebRoute['handler']>()
@@ -61,7 +63,7 @@ async function mount(authServiceUrl: string, companyWebUrl = '', advertisedRoot?
     ctx.provide('webApp', { getAdvertisedUrl: () => advertisedRoot })
   }
   // The Loader passes partial YAML config through the same schema, which fills every default.
-  const fiber = await ctx.plugin(Gateway, Gateway.Config({ authServiceUrl, companyWebUrl } as Gateway.GatewayConfig))
+  const fiber = await ctx.plugin(Gateway, Gateway.Config({ authServiceUrl, companyWebUrl, ...config } as Gateway.GatewayConfig))
   return { ctx, fiber, routes }
 }
 
@@ -144,6 +146,38 @@ describe('gateway account service', () => {
     const location = await handoff(routes, 'hub.example')
     expect(location.searchParams.get('returnTo'))
       .toMatch(/^http:\/\/127\.0\.0\.1:4100\/api\/auth\/callback\?state=/)
+  })
+
+  /** Drive one `/api/auth/callback` request through the started attempt and return its response headers. */
+  async function callback(routes: Map<string, WebRoute['handler']>, host: string): Promise<Record<string, unknown>> {
+    const returnTo = new URL(String((await handoff(routes, host)).searchParams.get('returnTo')))
+    const request = new IncomingMessage(new Socket())
+    request.method = 'GET'
+    request.url = `/api/auth/callback?state=${encodeURIComponent(String(returnTo.searchParams.get('state')))}&code=handoff-code`
+    const response = new ServerResponse(new IncomingMessage(new Socket()))
+    const captured: Record<string, unknown> = {}
+    response.writeHead = ((_status: number, headers: Record<string, unknown>) => {
+      Object.assign(captured, headers)
+      return response
+    }) as typeof response.writeHead
+    response.end = (() => response) as typeof response.end
+    await routes.get('/api/auth/callback')?.(request, response)
+    return captured
+  }
+
+  it('keeps the session cookie past a browser restart for the absolute server cap', async () => {
+    const { routes } = await mount(await authService(), 'https://company.example')
+    const cookie = String((await callback(routes, '127.0.0.1:4100'))['set-cookie'])
+    expect(cookie).toContain('tomato_session=s1')
+    expect(cookie).toContain('Max-Age=2592000')
+    expect(cookie).toContain('HttpOnly')
+    expect(cookie).toContain('SameSite=Lax')
+  })
+
+  it('uses the configured session cookie lifetime', async () => {
+    const { routes } = await mount(await authService(), 'https://company.example', undefined,
+      { sessionCookieMaxAgeMs: 3_600_000 })
+    expect(String((await callback(routes, '127.0.0.1:4100'))['set-cookie'])).toContain('Max-Age=3600')
   })
 
   it('names no account when auth_service is not configured', async () => {

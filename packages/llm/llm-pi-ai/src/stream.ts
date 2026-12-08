@@ -13,7 +13,53 @@ import { CONTEXT_WINDOW_EXCEEDED_CODE, EMPTY_RESPONSE_CODE, isContextWindowExcee
 import type { BuiltinLlmFailureCode, FinishReason, StreamChunk, TokenUsage, ToolCallId } from '@tomato/llm'
 import { isContextOverflow } from '@earendil-works/pi-ai/utils/overflow'
 import type { AssistantMessage, AssistantMessageEvent, Usage as PiUsage } from '@earendil-works/pi-ai'
+import type { PiAiContentFilterBehavior } from './config.ts'
 import { toPiReplayState } from './replay.ts'
+
+/** Canonical failure code for a provider content-filter termination. */
+const CONTENT_FILTER_CODE: BuiltinLlmFailureCode = 'CONTENT_FILTER'
+
+/**
+ * Provider-native terminal stop reasons that signal content filtering or policy
+ * refusal across OpenAI, Gemini, Anthropic, and Bedrock wire protocols.
+ */
+const CONTENT_FILTER_RAW_REASONS: ReadonlySet<string> = new Set([
+  'content_filter',
+  'content_filtered',
+  'refusal',
+  'safety',
+  'recitation',
+  'blocklist',
+  'prohibited_content',
+  'spii',
+  'image_safety',
+  'image_prohibited_content',
+  'image_recitation',
+  'guardrail_intervened',
+])
+
+/**
+ * Detect whether a terminal pi-ai assistant error represents provider content
+ * filtering rather than an unclassified provider error.
+ * @param message - terminal pi-ai assistant message.
+ * @returns true when the raw stop reason or error text identifies content filtering.
+ */
+export function isContentFilterStop(message: AssistantMessage): boolean {
+  if (message.stopReason !== 'error') return false
+  if (message.rawStopReason !== undefined && CONTENT_FILTER_RAW_REASONS.has(message.rawStopReason.toLowerCase())) {
+    return true
+  }
+  const text = message.errorMessage
+  if (text === undefined) return false
+  return /\bcontent_filter(?:ed)?\b/i.test(text)
+    || /\bThe model refused to complete the request\b/i.test(text)
+}
+
+/** Notice appended when `contentFilterBehavior: 'truncate'` closes a filtered response safely. */
+export const CONTENT_FILTER_TRUNCATED_NOTICE = '[Response truncated by provider content filter.]'
+
+/** Notice emitted when `contentFilterBehavior: 'truncate'` receives a filter stop with no streamed text. */
+export const CONTENT_FILTER_EMPTY_NOTICE = '[Response blocked by provider content filter.]'
 
 /**
  * Map pi-ai usage (reasoning folded into output by pi-ai).
@@ -130,6 +176,9 @@ export function mapStopReason(message: AssistantMessage, contextWindow?: number)
     }
     case 'error': {
       const text = message.errorMessage ?? 'pi-ai stream error'
+      if (isContentFilterStop(message)) {
+        return { kind: 'error', failure: { message: text, code: CONTENT_FILTER_CODE } }
+      }
       return { kind: 'error', failure: { message: text, code: classifyPiAiError(text) } }
     }
   }
@@ -145,6 +194,8 @@ export function mapStopReason(message: AssistantMessage, contextWindow?: number)
  *   in-band terminal error an aborted finish.
  * @param requestedModel - request model identity recorded for durable replay.
  * @param prefixDigest - request-context digest recorded for durable replay.
+ * @param contentFilterBehavior - how to settle a provider content-filter stop;
+ *   `'truncate'` closes the turn with non-tool content and a notice instead of failing.
  * @returns the harness chunks, ending with `usage` then `finish`; throws
  *   `LlmError` (`STREAM_CLOSED`) if the source ends without a terminal event, or
  *   `MALFORMED_RESPONSE` when completed tool arguments are invalid. Length-limited
@@ -156,26 +207,34 @@ export async function* toStreamChunks(
   callerSignal?: AbortSignal,
   requestedModel?: string,
   prefixDigest?: string,
+  contentFilterBehavior: PiAiContentFilterBehavior = 'retry',
 ): AsyncGenerator<StreamChunk> {
   // pi-ai contentIndex ↔ our block index map 1:1 (both count blocks from 0
   // in stream order), but we track ids per index for tool calls.
   const toolIds = new Map<number, { id: string; name: string }>()
   let argumentsError: string | undefined
+  let nextBlockIndex = 0
+  let hasStreamedText = false
+  let hasStreamedToolCall = false
 
   for await (const event of events) {
     switch (event.type) {
       case 'start':
         break
       case 'text_start':
+        nextBlockIndex = Math.max(nextBlockIndex, event.contentIndex + 1)
         yield { type: 'block-start', index: event.contentIndex, blockType: 'text' }
         break
       case 'text_delta':
+        if (event.delta.trim().length > 0) hasStreamedText = true
         yield { type: 'text-delta', index: event.contentIndex, text: event.delta }
         break
       case 'text_end':
+        if (event.content.trim().length > 0) hasStreamedText = true
         yield { type: 'block-end', index: event.contentIndex, block: { type: 'text', text: event.content } }
         break
       case 'thinking_start':
+        nextBlockIndex = Math.max(nextBlockIndex, event.contentIndex + 1)
         yield { type: 'block-start', index: event.contentIndex, blockType: 'reasoning' }
         break
       case 'thinking_delta':
@@ -185,6 +244,8 @@ export async function* toStreamChunks(
         yield { type: 'block-end', index: event.contentIndex, block: { type: 'reasoning', text: event.content } }
         break
       case 'toolcall_start': {
+        nextBlockIndex = Math.max(nextBlockIndex, event.contentIndex + 1)
+        hasStreamedToolCall = true
         // The id/name live on the partial's content at this index.
         const partial = event.partial.content[event.contentIndex]
         const id = partial?.type === 'toolCall' ? partial.id : ''
@@ -194,6 +255,8 @@ export async function* toStreamChunks(
         break
       }
       case 'toolcall_delta': {
+        nextBlockIndex = Math.max(nextBlockIndex, event.contentIndex + 1)
+        hasStreamedToolCall = true
         const known = toolIds.get(event.contentIndex)
         yield {
           type: 'tool-call-delta',
@@ -205,6 +268,8 @@ export async function* toStreamChunks(
         break
       }
       case 'toolcall_end':
+        nextBlockIndex = Math.max(nextBlockIndex, event.contentIndex + 1)
+        hasStreamedToolCall = true
         if (event.toolCall.argumentsError !== undefined) {
           argumentsError ??= `Tool call "${event.toolCall.name}": ${event.toolCall.argumentsError}`
           break
@@ -233,18 +298,31 @@ export async function* toStreamChunks(
           replayState: toPiReplayState(event.message, requestedModel, prefixDigest),
         }
         return
-      case 'error':
+      case 'error': {
         // In-stream error delivery (pi-ai's style) → error finish chunk
         // (the harness's other sanctioned error path besides throwing).
-        yield { type: 'usage', usage: mapUsage(event.error.usage) }
+        const terminal = callerSignal?.aborted ? { ...event.error, stopReason: 'aborted' as const } : event.error
+        if (contentFilterBehavior === 'truncate' && isContentFilterStop(terminal)) {
+          const notice = hasStreamedText ? CONTENT_FILTER_TRUNCATED_NOTICE : CONTENT_FILTER_EMPTY_NOTICE
+          const noticeIndex = nextBlockIndex
+          yield { type: 'block-start', index: noticeIndex, blockType: 'text' }
+          yield { type: 'text-delta', index: noticeIndex, text: notice }
+          yield { type: 'block-end', index: noticeIndex, block: { type: 'text', text: notice } }
+          yield { type: 'usage', usage: mapUsage(terminal.usage) }
+          // When tool calls were started before the filter cut the stream,
+          // close as `max-tokens` so BlockAssembler drops every tool call
+          // instead of dispatching partial or filtered calls. Without tool
+          // calls, close as `stop` so the turn ends cleanly with the notice.
+          yield { type: 'finish', reason: hasStreamedToolCall ? { kind: 'max-tokens' } : { kind: 'stop' } }
+          return
+        }
+        yield { type: 'usage', usage: mapUsage(terminal.usage) }
         yield {
           type: 'finish',
-          reason: mapStopReason(
-            callerSignal?.aborted ? { ...event.error, stopReason: 'aborted' } : event.error,
-            contextWindow,
-          ),
+          reason: mapStopReason(terminal, contextWindow),
         }
         return
+      }
       // no default: AssistantMessageEvent is pi-ai's closed union; a new
       // event type should fail compilation here via tsc's exhaustiveness
       // when one is added (switch covers all current variants).

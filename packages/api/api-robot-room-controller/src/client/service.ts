@@ -87,6 +87,13 @@ export interface RoomRemote {
    * @returns the Remote result of the call.
    */
   approve(request: RoomApprovalRequest): Promise<RemoteResult<Room>>
+  /**
+   * Delete one room and every record it produced. The wire name is `delete`:
+   * the Gateway keeps `remove` for the namespace service's own unwinding.
+   * @param request - room target and request fields.
+   * @returns the Remote result of the call.
+   */
+  delete(request: RoomTargetRequest): Promise<RemoteResult<void>>
 }
 
 /** Remote faces the service drives: the Gateway stream factory and the `room` namespace. */
@@ -164,6 +171,12 @@ export interface IRoomRuns {
    * @returns the Remote result of the call.
    */
   approve(request: RoomApprovalRequest): Promise<RemoteResult<Room>>
+  /**
+   * Delete one room and every record it produced.
+   * @param request - room target and request fields.
+   * @returns the Remote result of the call.
+   */
+  remove(request: RoomTargetRequest): Promise<RemoteResult<void>>
 }
 
 declare module '@tomato/cordis' {
@@ -253,5 +266,9 @@ export class ClientRoomRuns extends Service implements IRoomRuns {
 
   approve(request: RoomApprovalRequest): Promise<RemoteResult<Room>> {
     return this.remote.room.approve(request)
+  }
+
+  remove(request: RoomTargetRequest): Promise<RemoteResult<void>> {
+    return this.remote.room.delete(request)
   }
 }

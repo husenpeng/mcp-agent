@@ -45,8 +45,9 @@ Mount it in a browser-facing Host with `webServer` and `connection` available:
 | `requestTimeoutMs` | `30000` | Upstream request timeout |
 | `maxRequestBodyBytes` | `10485760` | Buffered-body cap for body injection |
 | `stateTtlMs` | `600000` | Login-attempt lifetime |
+| `sessionCookieMaxAgeMs` | `2592000000` | Browser `tomato_session` lifetime; mirrors auth_service's 30-day absolute cap |
 
-The browser routes are `/api/auth/start`, `/api/auth/callback`, `/api/auth/session`, `POST /api/auth/logout`, and `/api/services/<service>/<path>`. Auth routes are owner-only through Connection admission; `/api/auth/callback` is exempt because the BFF redirects to it without a Host session, and its state/verifier/code pair is the authority. The `auth` service is not a table entry and `/api/services/auth/*` returns 404.
+The browser routes are `/api/auth/start`, `/api/auth/callback`, `/api/auth/session`, `POST /api/auth/logout`, and `/api/services/<service>/<path>`. Auth routes are owner-only through Connection admission; `/api/auth/callback` is exempt because the BFF redirects to it without a Host session, and its state/verifier/code pair is the authority. The callback writes `tomato_session` with `Max-Age` and `Expires` from `sessionCookieMaxAgeMs`, so a browser restart keeps the login until auth_service stops honoring the session; that session stays the authority for revocation. The `auth` service is not a table entry and `/api/services/auth/*` returns 404.
 
 Forwarding preserves methods, query, JSON, SSE, multipart, and binary bodies; it refuses upstream redirects and strips browser cookies, authorization, forwarded-address headers, and identity headers before adding `X-Tomato-User-Id`. When an entry declares `userIdInjection`, the gateway overwrites that query or JSON-body field with the verified user id.
 

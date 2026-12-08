@@ -46,6 +46,9 @@ export const RETIRED_BUNDLES: ReadonlySet<string> = new Set([
   // layer, and its pre-0.2.2 name, only double-mounted the host half.
   '@tomato/plugin-tomato-market',
   'tomato-market',
+  // Renamed from `@tomato/experimental-robot-crew-bundle`
+  // ([upgrade guide](../../../../docs/upgrade-guide/v0.2.2-rc.6/robot-crew-bundle-rename/guide.md)).
+  '@tomato/experimental-robot-crew-bundle',
 ])
 
 /** The bundle list a `tomato plugin` init uses for a name with no shipped template. */
@@ -78,7 +81,8 @@ export const OPTIONAL_BUNDLES: readonly string[] = [
   '@tomato/experimental-plugin-market-bundle',
   '@tomato/experimental-tool-worktree',
   '@tomato/experimental-browser-use-playwright-bundle',
-  '@tomato/experimental-robot-crew-bundle',
+  '@tomato/robot-crew-bundle',
+  '@tomato/e2e-eval-bundle',
   // Listed only once one of its rows runs: its client half surfaces a share action that a profile without the
   // bundle's own rows cannot use.
   '@tomato/experimental-liveshare',

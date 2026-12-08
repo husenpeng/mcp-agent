@@ -549,6 +549,11 @@
     - id: ui-model-selection
       name: '@tomato/client-ui-model-selection'
 
+    # Temporary 1017 release badge beside DeepSeek Flash labels; other providers
+    # and catalog names keep their plain text.
+    - id: ui-deepseek-model-label-1017
+      name: '@tomato/client-ui-deepseek-model-label-1017'
+
     - id: ui-permission
       name: '@tomato/client-ui-permission-presets'
 
@@ -645,7 +650,9 @@
 # merged catalog its scope chain selects. Only the per-agent rows move behind
 # presets: the base host `skill-filesystem` row is disabled here (presets own local
 # discovery), and `tool-skill` is what a preset mounts to give its agent the
-# catalog and loader at all.
+# catalog and loader at all. A bundle whose agents need project and user skills
+# in the host catalog — the robot bundle, for its install check and editor
+# choices — re-enables that host row in its own patch.
 
 - id: skill-filesystem
   disabled: true

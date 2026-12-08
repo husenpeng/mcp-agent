@@ -63,8 +63,8 @@ describe('buildWindow', () => {
     expect(result.totalLines).toBe(0)
   })
 
-  it('rejects an offset past EOF', async () => {
-    await expect(buildWindow(whole('one\ntwo'), { offset: 9, limit: 1, ...DEFAULT_CAPS }, 'f')).rejects.toMatchObject({ code: 'FS_NOT_FOUND' })
+  it('rejects an offset past EOF with its own code, distinct from a missing file', async () => {
+    await expect(buildWindow(whole('one\ntwo'), { offset: 9, limit: 1, ...DEFAULT_CAPS }, 'f')).rejects.toMatchObject({ code: 'FS_OUT_OF_RANGE' })
   })
 
   it('flushes a final line with no trailing newline', async () => {

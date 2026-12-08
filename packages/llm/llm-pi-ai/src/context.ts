@@ -18,7 +18,7 @@ import type { Context as PiContext, ImageContent, Message as PiMessage, SystemMe
 import { toPiAssistant } from './replay.ts'
 import type { PrefixDigests } from './prefix-binding.ts'
 import { requestImageDimensions } from '@tomato/attachment'
-import { DEFAULT_REQUEST_IMAGE_MAX_BYTES, DEFAULT_REQUEST_IMAGE_PIXEL_BUDGET } from './config.ts'
+import { DEFAULT_REQUEST_IMAGE_MAX_BYTES, DEFAULT_REQUEST_IMAGE_MAX_SIDE, DEFAULT_REQUEST_IMAGE_PIXEL_BUDGET } from './config.ts'
 
 /** Join the text blocks of a harness message. */
 function flattenText(message: RequestMessage): string {
@@ -294,6 +294,8 @@ export interface PiImageRequestBudget {
   maxPixels: number
   /** Encoded-byte target for one request image. */
   maxBytes: number
+  /** Longest side a request image may keep; a provider rejects more once a request carries many images. */
+  maxSide: number
 }
 
 /**
@@ -303,7 +305,23 @@ export interface PiImageRequestBudget {
  * @returns dimensions and byte target shared by serialization and screenshot coordinate mapping.
  */
 export function requestImageTarget(ref: ImageAttachmentRef, budget: PiImageRequestBudget): ImageRequestTarget {
-  return { ...requestImageDimensions(ref.width, ref.height, budget.maxPixels), maxBytes: budget.maxBytes }
+  const projected = requestImageDimensions(ref.width, ref.height, budget.maxPixels)
+  const longest = Math.max(projected.width, projected.height)
+  if (longest <= budget.maxSide) return { ...projected, maxBytes: budget.maxBytes }
+  // Clamp the long side exactly; the provider rejects an oversized request
+  // rather than scaling it, so rounding must never leave a side above the cap.
+  if (projected.width >= projected.height) {
+    return {
+      width: budget.maxSide,
+      height: Math.max(1, Math.round(budget.maxSide * projected.height / projected.width)),
+      maxBytes: budget.maxBytes,
+    }
+  }
+  return {
+    width: Math.max(1, Math.round(budget.maxSide * projected.width / projected.height)),
+    height: budget.maxSide,
+    maxBytes: budget.maxBytes,
+  }
 }
 
 /**
@@ -369,6 +387,7 @@ async function toPiContextWithImages(
   const requestImagePolicy = images.requestImagePolicy ?? {
     maxPixels: DEFAULT_REQUEST_IMAGE_PIXEL_BUDGET,
     maxBytes: DEFAULT_REQUEST_IMAGE_MAX_BYTES,
+    maxSide: DEFAULT_REQUEST_IMAGE_MAX_SIDE,
   }
   assertSupportedHistory(options.messages)
   const split = splitSystemPrompt(options)

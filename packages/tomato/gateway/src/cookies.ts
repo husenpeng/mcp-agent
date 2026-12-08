@@ -40,13 +40,18 @@ export function requestSessionId(request: Pick<IncomingMessage, 'headers'>): str
 }
 
 /**
- * Serialize the session cookie: HttpOnly, SameSite=Lax, session-scoped.
+ * Serialize the session cookie: HttpOnly, SameSite=Lax, persistent for the
+ * configured lifetime. The browser keeps the cookie across restarts while
+ * auth_service still honors the session; expiry and revocation stay server-side.
  * @param value - auth_service session id.
  * @param secure - whether this listener serves TLS.
+ * @param maxAgeMs - absolute cookie lifetime in milliseconds.
  * @returns one `Set-Cookie` value.
  */
-export function sessionCookie(value: string, secure: boolean): string {
-  return `${SESSION_COOKIE}=${value}; Path=/; HttpOnly; SameSite=Lax${secure ? '; Secure' : ''}`
+export function sessionCookie(value: string, secure: boolean, maxAgeMs: number): string {
+  const seconds = Math.floor(maxAgeMs / 1000)
+  const expires = new Date(Date.now() + maxAgeMs).toUTCString()
+  return `${SESSION_COOKIE}=${value}; Path=/; HttpOnly; SameSite=Lax; Max-Age=${String(seconds)}; Expires=${expires}${secure ? '; Secure' : ''}`
 }
 
 /**

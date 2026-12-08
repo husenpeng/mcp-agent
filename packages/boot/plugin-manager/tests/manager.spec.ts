@@ -1437,6 +1437,28 @@ it.each(OPTIONAL_BUNDLES)('offers %s switched off and never removable', async (o
   expect(await manager.removeBundle(offered)).toMatchObject({ changed: false, application: 'failed' })
 })
 
+it('offers an installation-carried runtime bundle that no profile declares, and hides an absent one', async () => {
+  const { manager, bundle, profile } = await fixture()
+  bundle('runtime-carried', [{ id: 'carried-row', name: './plugin.mjs' }], profile.home)
+  writeFileSync(profile.installAnchor, JSON.stringify({
+    name: 'installation',
+    dependencies: {},
+    tomato: { runtimePackages: ['runtime-carried', 'runtime-absent'] },
+  }))
+  const rows = await manager.listBundles()
+  expect(rows.find(row => row.name === 'runtime-carried')).toMatchObject({
+    official: false,
+    availability: 'installation',
+    installed: false,
+    enabled: false,
+    optional: false,
+    removable: false,
+    rows: [{ rowId: 'carried-row' }],
+  })
+  // An installation that names a package it does not carry leaves nothing to switch on.
+  expect(rows.some(row => row.name === 'runtime-absent')).toBe(false)
+})
+
 it('removes a selected bundle no dependency holds by deselecting it without pnpm', async () => {
   const { manager, dir } = await fixture()
   const manifest = readProfileManifest('test', dir)

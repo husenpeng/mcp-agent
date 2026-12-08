@@ -290,7 +290,11 @@ export class PiAiAdapter extends LlmAdapter {
     const snapshot = this.current()
     this.modelOf(snapshot, provider, model)
     const profile = this.profileOf(snapshot, provider)
-    return requestImageTarget(image, { maxPixels: profile.requestImagePixelBudget, maxBytes: profile.requestImageMaxBytes })
+    return requestImageTarget(image, {
+      maxPixels: profile.requestImagePixelBudget,
+      maxBytes: profile.requestImageMaxBytes,
+      maxSide: profile.requestImageMaxSide,
+    })
   }
 
   /**
@@ -472,6 +476,7 @@ export class PiAiAdapter extends LlmAdapter {
           requestImagePolicy: {
             maxPixels: profile.requestImagePixelBudget,
             maxBytes: profile.requestImageMaxBytes,
+            maxSide: profile.requestImageMaxSide,
           },
         }, onReplayDegrade, updates.systemPromptUpdate === 'in-history', prefixDigests)
       const manualThinking = model.reasoning && reasoning !== undefined && reasoning !== 'off'
@@ -487,7 +492,14 @@ export class PiAiAdapter extends LlmAdapter {
         signal: watchdog.signal,
         headers: requestHeaders(profile.headers, options, model.baseUrl, this.config.prepareHeaders),
       })
-      const iterator = toStreamChunks(events, model.contextWindow, options.signal, model.id, digest)[Symbol.asyncIterator]()
+      const iterator = toStreamChunks(
+        events,
+        model.contextWindow,
+        options.signal,
+        model.id,
+        digest,
+        profile.contentFilterBehavior,
+      )[Symbol.asyncIterator]()
       let exhausted = false
       try {
         while (true) {

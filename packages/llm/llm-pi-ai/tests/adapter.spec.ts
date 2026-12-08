@@ -546,6 +546,104 @@ describe('PiAiAdapter provider routing', () => {
     expect(server.paths).toEqual(['/chat/completions'])
     expect(server.closedResponses).toBe(1)
   })
+
+  it('classifies content_filter as CONTENT_FILTER under default retry behavior and exposes it in providerRetryPolicy', async () => {
+    const events = [
+      '{"choices":[{"delta":{"role":"assistant","content":"partial"},"index":0,"finish_reason":null}]}',
+      '{"choices":[{"delta":{},"index":0,"finish_reason":"content_filter"}],"usage":{"prompt_tokens":10,"completion_tokens":5}}',
+      '[DONE]',
+    ]
+    const server = await mockServer([{ events }])
+    const ctx = await harness(server.url)
+
+    const policy = ctx.llm.providerRetryPolicy('deepseek')
+    expect(policy?.mode === 'normal' ? policy.retryableCodes : []).toContain('CONTENT_FILTER')
+
+    const result = await assemble(ctx, { model: 'deepseek-flash', messages: [] })
+    expect(result.finish).toEqual({
+      kind: 'error',
+      failure: {
+        message: 'Provider finish_reason: content_filter',
+        code: 'CONTENT_FILTER',
+      },
+    })
+  })
+
+  it('truncates content_filter streams cleanly without dispatching partial tool calls when contentFilterBehavior is truncate', async () => {
+    const events = [
+      '{"choices":[{"delta":{"role":"assistant","content":"safe prefix"},"index":0,"finish_reason":null}]}',
+      '{"choices":[{"delta":{"tool_calls":[{"index":0,"id":"call-1","type":"function","function":{"name":"echo","arguments":"{\\"text\\":"}}]},"index":0,"finish_reason":null}]}',
+      '{"choices":[{"delta":{},"index":0,"finish_reason":"content_filter"}],"usage":{"prompt_tokens":10,"completion_tokens":5}}',
+      '[DONE]',
+    ]
+    const server = await mockServer([{ events }])
+    const ctx = await harness(server.url, { contentFilterBehavior: 'truncate' })
+
+    const policy = ctx.llm.providerRetryPolicy('deepseek')
+    expect(policy?.mode === 'normal' ? policy.retryableCodes : []).not.toContain('CONTENT_FILTER')
+
+    const result = await assemble(ctx, { model: 'deepseek-flash', messages: [] })
+    expect(result.finish).toEqual({ kind: 'max-tokens' })
+    expect(result.message.content).toEqual([
+      { type: 'text', text: 'safe prefix' },
+      { type: 'text', text: '[Response truncated by provider content filter.]' },
+    ])
+  })
+
+  it('retries content_filter in agent loop when request-error honors providerRetryPolicy', async () => {
+    const { mountAgentLoopTestDependencies, mountAgentLoopTestHarness } = await import('@tomato/agent-loop-testkit')
+    const { SessionId } = await import('@tomato/session')
+    const { createUserMessage } = await import('@tomato/llm')
+    const filteredEvents = [
+      '{"choices":[{"delta":{"role":"assistant","content":"blocked partial"},"index":0,"finish_reason":null}]}',
+      '{"choices":[{"delta":{},"index":0,"finish_reason":"content_filter"}],"usage":{"prompt_tokens":10,"completion_tokens":5}}',
+      '[DONE]',
+    ]
+    const server = await mockServer([{ events: filteredEvents }, { events: textEvents }])
+    vi.stubEnv('PI_TEST_KEY', 'test-key')
+    const ctx = new Context()
+    onTestFinished(() => ctx.fiber.dispose())
+    await mountAgentLoopTestDependencies(ctx)
+    const retriedCodes: string[] = []
+    ctx.on('agent/request-error', ({ failure, retryPolicy }, next) => {
+      if (retryPolicy?.mode === 'normal' && retryPolicy.retryableCodes.includes(failure.code)) {
+        retriedCodes.push(failure.code)
+        return Promise.resolve({ kind: 'retry' as const })
+      }
+      return next()
+    })
+    await ctx.plugin(LlmPiAi, {
+      providers: {
+        deepseek: {
+          apiKeyEnv: 'PI_TEST_KEY',
+          baseURL: server.url,
+          retryPolicy: { mode: 'normal', maxRetries: 2, backoff: { initialDelayMs: 1, maxDelayMs: 1, jitterRatio: 0 } },
+        },
+      },
+    })
+    const loop = await mountAgentLoopTestHarness(ctx)
+    const agent = await loop.create(SessionId('content-filter-retry'), {
+      provider: 'deepseek',
+      model: 'deepseek-flash',
+    })
+    const idle = new Promise<void>((resolve) => {
+      const dispose = ctx.on('agent/status', ({ agent: subject, status }) => {
+        if (subject === agent && status === 'idle') { dispose(); resolve() }
+      })
+    })
+    agent.followup(createUserMessage({ content: [{ type: 'text', text: 'hi' }], source: { kind: 'user' } }))
+    await idle
+
+    expect(server.requests).toHaveLength(2)
+    expect(retriedCodes).toEqual(['CONTENT_FILTER'])
+    expect(agent.session.snapshotEvents().at(-1)).toMatchObject({
+      type: 'turn/end',
+      data: { reason: { kind: 'completed' } },
+    })
+    const assistantEvent = agent.session.snapshotEvents().find(event => event.type === 'assistant/message')
+    expect(assistantEvent?.type === 'assistant/message' ? assistantEvent.data.message.content : [])
+      .toEqual([{ type: 'text', text: 'hello' }])
+  })
 })
 
 describe('provider profile lifecycle', () => {
@@ -1270,4 +1368,12 @@ it('resolves the exact pi-ai image budget for screenshot coordinates', () => {
   expect(adapter.imageRequestTarget('deepseek', 'deepseek-flash', { ...IMAGE_REF, width: 1000, height: 1000 }))
     .toEqual({ width: 100, height: 100, maxBytes: 50_000 })
   expect(() => adapter.imageRequestTarget('missing', 'deepseek-flash', IMAGE_REF)).toThrow('does not own provider')
+})
+
+it('clamps a tall image to the per-side cap the provider accepts', () => {
+  // A 390×8189 export fits the pixel budget (3.19 MP < 4.19 MP) and still failed
+  // a many-image request, so the side cap has to apply after the budget.
+  const adapter = adapterOf({ deepseek: { apiKeyEnv: 'PI_TEST_KEY', requestImagePixelBudget: 2048 * 2048, requestImageMaxBytes: 50_000, requestImageMaxSide: 2000 } })
+  expect(adapter.imageRequestTarget('deepseek', 'deepseek-flash', { ...IMAGE_REF, width: 390, height: 8189 }))
+    .toEqual({ width: 95, height: 2000, maxBytes: 50_000 })
 })

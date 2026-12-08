@@ -139,6 +139,8 @@ function stringField(manifest: object, field: string): string | undefined {
 /** The fields of the tomato installation's own manifest the manager reads. */
 interface InstallationManifest {
   dependencies?: Record<string, string>
+  /** Extra packages the installation ships beside its dependency graph, each resolved from the installation. */
+  tomato?: { runtimePackages?: readonly unknown[] }
 }
 
 /** What a package manifest says about the package: identity, one-liner, and whether it is a bundle. */
@@ -513,14 +515,28 @@ export class PluginManager extends TypertRemoteService {
     const dependencies = Object.keys(recorded)
     const installation = JSON.parse(readFileSync(this.profile.installAnchor, 'utf8')) as InstallationManifest
     const catalog = new Map(OFFICIAL_ON_DEMAND_CATALOG.map(entry => [entry.packageName, entry]))
-    const names = [...new Set([...selected, ...dependencies, ...Object.keys(installation.dependencies ?? {}), ...catalog.keys()])]
+    // The installation also ships packages beside its dependency graph, which no profile declares.
+    // One that resolves is a bundle this page can offer; one that an installation lacks stays unlisted
+    // rather than becoming a row that cannot be switched on.
+    const carried = (installation.tomato?.runtimePackages ?? []).filter((name): name is string => {
+      if (typeof name !== 'string' || name === '') return false
+      try {
+        resolveBundleDir('tomato', name, this.profile.installAnchor, this.profile.dir)
+        return true
+      } catch {
+        return false
+      }
+    })
+    const names = [...new Set([
+      ...selected, ...dependencies, ...Object.keys(installation.dependencies ?? {}), ...carried, ...catalog.keys(),
+    ])]
     const bundles: Omit<BundleInfo, 'update'>[] = []
     const runtimeVersion = getTomatoRuntimeVersion()
     for (const name of names) {
       const installed = dependencies.includes(name)
       const optional = OPTIONAL_BUNDLES.includes(name)
       const enabled = selected.includes(name)
-      const shipped = Object.hasOwn(installation.dependencies ?? {}, name)
+      const shipped = Object.hasOwn(installation.dependencies ?? {}, name) || carried.includes(name)
       const offered = catalog.get(name)
       const official = optional || offered !== undefined
       let target: Pick<BundleInfo, 'installTarget'> = {}

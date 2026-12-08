@@ -89,5 +89,7 @@ declare module '@tomato/typert-protocol' {
     'room/not-found': { readonly id: string }
     /** The room refused the operation in its current state. */
     'room/conflict': { readonly message: string }
+    /** The room still owns work, so its deletion was refused. */
+    'room/busy': { readonly room: string; readonly reason: string }
   }
 }

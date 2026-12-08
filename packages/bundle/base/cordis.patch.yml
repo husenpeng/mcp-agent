@@ -55,8 +55,12 @@
     - id: typert-loader
       name: '@tomato/typert-loader'
 
+    # Mobile clients cross Cloudflare tunnels where a 2s Ping window terminates
+    # healthy links on ordinary jitter; 15s gives a 30s grace window before drop.
     - id: typert-gateway
       name: '@tomato/api-gateway'
+      config:
+        websocketHeartbeatIntervalMs: 15000
 
     # Method-level access control for non-owner Peers; the Gateway requires it,
     # and its Client half publishes the standard access Hooks.

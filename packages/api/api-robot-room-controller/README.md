@@ -31,7 +31,7 @@ Mount the Host controller after `@tomato/experimental-robot-room-local`, and the
 - name: '@tomato/client-ui-robot-room'
 ```
 
-The Host methods are `rooms`, `room`, `publish`, `post`, `messages`, `pause`, `resume`, `relaxOnce`, `endEpisode`, `approve`, and the `watch` stream. A publication rejection carries `room/spec-invalid` with every field issue; unknown records carry `room/not-found`; a refusal from a room's current state carries `room/conflict`.
+The Host methods are `rooms`, `room`, `publish`, `post`, `messages`, `pause`, `resume`, `relaxOnce`, `endEpisode`, `approve`, `remove`, and the `watch` stream. A publication rejection carries `room/spec-invalid` with every field issue; unknown records carry `room/not-found`; a refusal from a room's current state carries `room/conflict`; a deletion the room still blocks operationally carries `room/busy` with the room and its `running`, `queued`, `paused`, or `tripped` reason.
 
 The client service exposes `ctx.roomRuns.state` with `{ rooms }` and the same methods, each returning `RemoteResult`.
 
