@@ -936,13 +936,63 @@ export interface Config extends CuaConfig {
 ```
 <!-- END GENERATED config-catalog:@tomato/cua-windows -->
 
+<!-- BEGIN GENERATED config-catalog:@tomato/evolve-curator -->
+<a id="tomatoevolve-curator"></a>
+
+## `@tomato/evolve-curator`
+
+- `inject`: `llm` · `sessionQuery` · `storageDomain` · `commands` · `systemPrompt`
+- `refs`: `Volatile` (`@tomato/cordis`)
+- `source`: [`packages/experimental/evolve-curator/src/index.ts:176`](../packages/experimental/evolve-curator/src/index.ts)
+
+```ts config-catalog
+/** The Loader-published form of {@link ConfigInput}, each field optionally a live reference. */
+export interface Config {
+  /** Whether idle runs may start. */
+  enabled?: boolean | Volatile<boolean | undefined>
+  /** Quiet time after the last turn ends before a run starts. */
+  idleDelayMs?: number | Volatile<number | undefined>
+  /** Hours between curation runs. */
+  minIntervalHours?: number | Volatile<number | undefined>
+  /** Hours between profile consolidations. */
+  profileIntervalHours?: number | Volatile<number | undefined>
+  /** Explicit route provider. */
+  provider?: string | Volatile<string | undefined>
+  /** Explicit route model. */
+  model?: string | Volatile<string | undefined>
+  /** Output-token cap per curation call. */
+  maxTokens?: number | Volatile<number | undefined>
+  /** Output-token cap per profile call. */
+  profileMaxTokens?: number | Volatile<number | undefined>
+  /** Deadline per model call. */
+  timeoutMs?: number | Volatile<number | undefined>
+  /** Most signatures one request carries. */
+  maxSignatures?: number | Volatile<number | undefined>
+  /** Most operations one reply may carry. */
+  maxPlanOps?: number | Volatile<number | undefined>
+  /** Most Sessions one profile window reads. */
+  profileSessions?: number | Volatile<number | undefined>
+  /** Most active and candidate skills the shared user root keeps. */
+  maxGeneralSkills?: number | Volatile<number | undefined>
+  /** Whether a run writes a new candidate as active without a person's decision. */
+  autoAccept?: boolean | Volatile<boolean | undefined>
+  /** Most open issues one narrative request carries. */
+  maxIssues?: number | Volatile<number | undefined>
+  /** Output-token cap per issue-narrative call. */
+  issueMaxTokens?: number | Volatile<number | undefined>
+  /** Most issue lines injected into the system prompt. */
+  issueSummaryLines?: number | Volatile<number | undefined>
+}
+```
+<!-- END GENERATED config-catalog:@tomato/evolve-curator -->
+
 <!-- BEGIN GENERATED config-catalog:@tomato/evolve-detector -->
 <a id="tomatoevolve-detector"></a>
 
 ## `@tomato/evolve-detector`
 
-- `inject`: `tools` · `agents` · `storageDomain` · `commands`
-- `source`: [`packages/experimental/evolve-detector/src/index.ts:62`](../packages/experimental/evolve-detector/src/index.ts)
+- `inject`: `tools` · `agents` · `storageDomain`
+- `source`: [`packages/experimental/evolve-detector/src/index.ts:89`](../packages/experimental/evolve-detector/src/index.ts)
 
 ```ts config-catalog
 /** Deployment-owned detector bounds. */
@@ -953,6 +1003,10 @@ export interface Config {
   maxUnresolvedPerSession?: number
   /** Most tool calls one turn buffers; a longer turn stops recording further calls. Defaults to 2000. */
   maxCallsPerTurn?: number
+  /** Hours a row's occurrence count stays current before the row starts over. Defaults to 336. */
+  issueWindowHours?: number
+  /** Most issue rows one turn writes; the rest are dropped newest-first. Defaults to 30. */
+  maxIssuesPerTurn?: number
 }
 ```
 <!-- END GENERATED config-catalog:@tomato/evolve-detector -->
@@ -998,7 +1052,7 @@ export type Config = BrowserMcpConfig
 
 - `inject`: `browserUse` · `agents` · `tools` · `systemPrompt` · `workingDirectory`
 - `refs`: `BrowserMcpConfig` (`@tomato/experimental-browser-use-runtime/mcp`)
-- `source`: [`packages/experimental/browser-use-playwright-mcp/src/index.ts:17`](../packages/experimental/browser-use-playwright-mcp/src/index.ts)
+- `source`: [`packages/experimental/browser-use-playwright-mcp/src/index.ts:18`](../packages/experimental/browser-use-playwright-mcp/src/index.ts)
 
 ```ts config-catalog
 /** Fixed Chromium launch or existing-browser attachment settings. */
@@ -1424,7 +1478,7 @@ export interface InspectorOptions {
 
 - `inject`: `storageDomain`
 - `refs`: `Volatile` (`@tomato/cordis`)
-- `source`: [`packages/experimental/memory/src/index.ts:126`](../packages/experimental/memory/src/index.ts)
+- `source`: [`packages/experimental/memory/src/index.ts:133`](../packages/experimental/memory/src/index.ts)
 
 ```ts config-catalog
 /** Deployment limits for stored and recalled memory; Loader publishes each as a live reference. */
@@ -1437,6 +1491,10 @@ export interface Config {
   maxValueBytes?: number | Volatile<number>
   /** Maximum stored records, including candidates, per owner and workspace. */
   maxRecordsPerWorkspace?: number | Volatile<number>
+  /** Maximum active records per owner and workspace; the lowest-value unpinned active record is demoted past it. */
+  maxActivePerWorkspace?: number | Volatile<number>
+  /** Maximum candidates per owner and workspace; the lowest-value candidate is deleted past it. */
+  maxCandidatesPerWorkspace?: number | Volatile<number>
   /** Maximum stored profile records, including candidates, per owner. */
   maxProfileRecords?: number | Volatile<number>
   /** Weight of vector similarity in a blended search score; `0` disables semantic ranking. */
@@ -1467,6 +1525,10 @@ export interface Config {
   candidateMinValue?: number | Volatile<number>
   /** Hours a candidate keeps its slot before a value below `candidateMinValue` may prune it. */
   candidateGraceHours?: number | Volatile<number>
+  /** Days an unconfirmed candidate is kept before it is deleted. */
+  candidateRetentionDays?: number | Volatile<number>
+  /** Days without use or update before an unpinned active record is demoted to a candidate. */
+  idleDemoteDays?: number | Volatile<number>
   /** Minimum milliseconds between medium change checks; `0` never re-reads another process's writes. */
   refreshIntervalMs?: number | Volatile<number>
   /** Milliseconds a write waits for another Host process's memory write lock. */
@@ -1503,6 +1565,8 @@ export interface Config {
 export interface Config {
   /** Minutes between recap popups; omission defaults to 240. */
   recapNoticeMinutes?: Volatile<number>
+  /** Minutes between unfinished-task reminders; omission defaults to 240. */
+  taskNoticeMinutes?: Volatile<number>
   /** Minutes between summary runs that refresh the day's recap and unfinished tasks; omission defaults to 120. */
   summaryIntervalMinutes?: Volatile<number>
   /** Seconds after activation before the first background run; omission defaults to 5. */
@@ -1670,13 +1734,15 @@ export interface Config {
 ## `@tomato/experimental-robot-room-local`
 
 - `inject`: `storageDomain`
-- `source`: [`packages/experimental/experimental-robot-room-local/src/index.ts:44`](../packages/experimental/experimental-robot-room-local/src/index.ts)
+- `source`: [`packages/experimental/experimental-robot-room-local/src/index.ts:46`](../packages/experimental/experimental-robot-room-local/src/index.ts)
 
 ```ts config-catalog
 /** Deployment limits for room execution. */
 export interface Config {
   /** Most members one room may run at the same time. */
   readonly maxConcurrentMembers?: number
+  /** Agent preset mounted into every member before its room tools; empty disables it. */
+  readonly memberPreset?: string
 }
 ```
 <!-- END GENERATED config-catalog:@tomato/experimental-robot-room-local -->
@@ -1814,19 +1880,26 @@ export interface Config {
 
 - `inject`: `memory` · `tools` · `agents` · `commands` · `sessionProjections` · `llm`
 - `refs`: `Volatile` (`@tomato/cordis`)
-- `source`: [`packages/experimental/tool-memory/src/index.ts:206`](../packages/experimental/tool-memory/src/index.ts)
+- `source`: [`packages/experimental/tool-memory/src/index.ts:211`](../packages/experimental/tool-memory/src/index.ts)
 
 ```ts config-catalog
-/** Snapshot, write-justification, and query-expansion policy; each field is live-editable. */
 export interface Config {
-  /** Maximum UTF-8 bytes of one rendered memory snapshot. */
+  /** Total UTF-8 bytes of one rendered memory snapshot; omitted, `maxDirectoryChars + maxRelevantBytes + 1024`. */
   maxSnapshotBytes?: number | Volatile<number | undefined>
-  /** Most active workspace memories the snapshot adds for relevance to the request; 0 disables the block. */
+  /** Most characters the memory directory block spends on one-line summaries. */
+  maxDirectoryChars?: number | Volatile<number | undefined>
+  /** Most active workspace memories the snapshot renders in full for relevance to the request; 0 disables the block. */
   maxRelevantRecords?: number | Volatile<number | undefined>
-  /** Lowest lexical match a saved memory needs to join the relevant block, from 0 to 1. */
-  minRelevantScore?: number | Volatile<number | undefined>
+  /** Most UTF-8 bytes the relevant-records block spends on full record lines. */
+  maxRelevantBytes?: number | Volatile<number | undefined>
   /** Whether the snapshot adds a subject index of this workspace's memories. */
   projectIndex?: boolean | Volatile<boolean | undefined>
+  /** Whether each rendered snapshot also writes the memory directory to a read-only Markdown file. */
+  directoryMirror?: boolean | Volatile<boolean | undefined>
+  /** Directory that receives the mirror files; omitted, `<harness home>/memory/directories`. */
+  directoryMirrorDir?: string | Volatile<string | undefined>
+  /** Lowest lexical match a saved memory needs to join the relevant block, from 0 to 1. */
+  minRelevantScore?: number | Volatile<number | undefined>
   /** Minimum user-perceived characters of a `user_quote` that can activate a write. */
   minQuoteChars?: number | Volatile<number | undefined>
   /** Whether `memory_search` asks a model for alternative wordings when the literal query matches too few records. */
@@ -1846,6 +1919,8 @@ export interface Config {
 
   /** Whether a quote-verified profile statement from capture becomes active immediately. */
   captureProfileActive?: boolean | Volatile<boolean | undefined>
+  /** Whether a quote-verified standing workspace rule (`constraint` / `decision`) becomes active immediately on new writes. */
+  captureWorkspaceRulesActive?: boolean | Volatile<boolean | undefined>
   /** Maximum UTF-8 bytes of the tool activity sent to one capture request. */
   captureMaxToolBytes?: number | Volatile<number | undefined>
   /** Explicit capture provider; omitted with `captureModel` uses the finished turn's model. */
@@ -2098,6 +2173,8 @@ export interface Config {
   maxRequestBodyBytes: number
   /** Lifetime of one login attempt, in milliseconds. */
   stateTtlMs: number
+  /** Absolute lifetime of the browser session cookie, in milliseconds. */
+  sessionCookieMaxAgeMs: number
 }
 
 /** One browser-facing service the gateway may forward to. */
@@ -2533,7 +2610,7 @@ export interface Config extends ProtocolConfig, ModelListingConfig {
 
 - `inject`: `llm`
 - `refs`: `Api` (`@earendil-works/pi-ai`) · `CacheRetention` (`@earendil-works/pi-ai`) · `Model` (`@earendil-works/pi-ai`) · `ModelThinkingLevel` (`@earendil-works/pi-ai`) · `OpenAICompletionsCompat` (`@earendil-works/pi-ai`) · [`RetryPolicyConfig`](../packages/llm/llm/src/index.ts) · `ThinkingBudgets` (`@earendil-works/pi-ai`) · `Transport` (`@earendil-works/pi-ai`) · `Volatile` (`@tomato/cordis`)
-- `source`: [`packages/llm/llm-pi-ai/src/config.ts:251`](../packages/llm/llm-pi-ai/src/config.ts)
+- `source`: [`packages/llm/llm-pi-ai/src/config.ts:296`](../packages/llm/llm-pi-ai/src/config.ts)
 
 ```ts config-catalog
 /** Plugin configuration: the provider routes this instance owns. */
@@ -2643,11 +2720,22 @@ export interface PiAiProviderProfile {
   imageOffloadCountQuantum?: number
   /** Total-pixel budget for each deterministic inline request version. */
   requestImagePixelBudget?: number
+  /** Per-side pixel cap for each inline request image (default 2000). */
+  requestImageMaxSide?: number
   /**
    * Raw encoded-byte target for each deterministic inline request version;
    * the smallest quality-ladder output is used when no quality fits.
    */
   requestImageMaxBytes?: number
+  /**
+   * How this route handles provider content-filter stops (default `'retry'`).
+   * `'retry'` emits `CONTENT_FILTER` and includes it in the route's default
+   * normal retry policy when `retryPolicy.retryableCodes` is not explicitly set;
+   * `'truncate'` preserves already-streamed non-tool content and closes the step
+   * with a notice instead of failing; `'error'` emits `CONTENT_FILTER` without
+   * adding it to default retries.
+   */
+  contentFilterBehavior?: PiAiContentFilterBehavior
   /** Provider-owned model-request retry policy; omission uses normal mode with five retries. */
   retryPolicy?: RetryPolicyConfig
 }
@@ -2801,6 +2889,19 @@ export interface PiAiCompatProfile {
 
 /** One request modality a pi-ai model may accept. */
 export type PiAiModality = Model<Api>['input'][number]
+
+/**
+ * How a route handles a provider content-filter termination (`content_filter`,
+ * Gemini safety/recitation/prohibited-content stops, or Anthropic `refusal`):
+ * - `'retry'`: classify as `CONTENT_FILTER` and include `CONTENT_FILTER` in the
+ *   default normal retry policy so transient gateway/classifier false positives
+ *   retry through `@tomato/llm-retry`.
+ * - `'truncate'`: keep any already-streamed safe content (discarding tool calls)
+ *   and end the step with an explicit content-filter notice instead of throwing.
+ * - `'error'`: classify as `CONTENT_FILTER` and fail the step without automatic
+ *   retry unless `retryPolicy.retryableCodes` explicitly enables it.
+ */
+export type PiAiContentFilterBehavior = 'retry' | 'truncate' | 'error'
 
 /**
  * Selectable reasoning efforts for one model: each key is a level the model
@@ -3154,47 +3255,45 @@ export interface McpManagedServerEntry {
 
 - `inject`: `memory` · `llm` · `sessionQuery` · `storageDomain`
 - `refs`: `Volatile` (`@tomato/cordis`)
-- `source`: [`packages/experimental/memory-dream/src/index.ts:98`](../packages/experimental/memory-dream/src/index.ts)
+- `source`: [`packages/experimental/memory-dream/src/index.ts:106`](../packages/experimental/memory-dream/src/index.ts)
 
 ```ts config-catalog
 /** Settings the Memory Dream bundle passes to this plugin. */
 export interface Config {
-  /** Whether automatic idle runs are enabled. */
+  /** Whether automatic background consolidation is enabled. */
   enabled?: boolean | Volatile<boolean | undefined>
-  /** Quiet time after the last turn ends before an automatic run starts. */
-  idleDelayMs?: number | Volatile<number | undefined>
-  /** How aggressively to apply plans. */
+  /** `full` commits consolidations directly; `report` records dry-run intents without mutating memory. */
   applyMode?: string | Volatile<string | undefined>
   /** Explicit provider; must be paired with `model`. */
   provider?: string | Volatile<string | undefined>
   /** Explicit model; must be paired with `provider`. */
   model?: string | Volatile<string | undefined>
-  /** Output-token cap per call. */
-  maxTokens?: number | Volatile<number | undefined>
-  /** Maximum estimated input tokens one chunk may carry. */
-  maxTokensPerChunk?: number | Volatile<number | undefined>
-  /** Deadline per call in milliseconds. */
-  timeoutMs?: number | Volatile<number | undefined>
-  /** Maximum targets per chunk. */
-  maxTargetsPerChunk?: number | Volatile<number | undefined>
-  /** Maximum plan operations per call. */
-  maxPlanOps?: number | Volatile<number | undefined>
-  /** Maximum chunks to process per run. */
-  maxChunksPerRun?: number | Volatile<number | undefined>
-  /** Hours between automatic runs. */
+  /** Optional adapter-owned reasoning effort for dream calls. */
+  reasoningEffort?: string | Volatile<string | undefined>
+  /** Minimum hours between successful consolidations of the same workspace. */
   minIntervalHours?: number | Volatile<number | undefined>
-  /** Minimum new episodes since last run to trigger. */
+  /** Minimum new workspace sessions since the last watermark to satisfy the activity gate. */
+  minNewSessions?: number | Volatile<number | undefined>
+  /** Minimum new workspace episodes since the last watermark to satisfy the activity gate. */
   minNewEpisodes?: number | Volatile<number | undefined>
-  /** Age in days after which a lone-evidence candidate becomes a worklist target. */
-  staleCandidateDays?: number | Volatile<number | undefined>
-  /** Repetitions across episodes before a fact becomes a promotion target. */
-  minRepeatedFactEvidence?: number | Volatile<number | undefined>
-  /** Pinned workspace records above which the pin list becomes a worklist target. */
+  /** Minimum milliseconds between activity scans when the time gate passed but activity did not. */
+  scanThrottleMs?: number | Volatile<number | undefined>
+  /** Milliseconds after which a held cross-process lock file is reclaimed as stale. */
+  lockStaleMs?: number | Volatile<number | undefined>
+  /** Optional directory for file-based CAS lock files; omitted derives `<tomatoHome>/memory/locks`. */
+  lockDir?: string | Volatile<string | undefined>
+  /** Maximum agent steps per consolidation run. */
+  maxSteps?: number | Volatile<number | undefined>
+  /** Maximum output tokens per model step. */
+  maxTokensPerStep?: number | Volatile<number | undefined>
+  /** Total prompt + output token budget across all steps in one run. */
+  maxTotalTokens?: number | Volatile<number | undefined>
+  /** Total token budget for one run over an agent namespace (one robot's memory). */
+  robotMaxTotalTokens?: number | Volatile<number | undefined>
+  /** Wall-clock deadline for one complete consolidation run in milliseconds. */
+  timeoutMs?: number | Volatile<number | undefined>
+  /** Target upper bound for pinned workspace records in the startup memory snapshot. */
   pinnedBudget?: number | Volatile<number | undefined>
-  /** Maximum characters a session summary chain can carry before backfill. */
-  maxChainChars?: number | Volatile<number | undefined>
-  /** Safety margin in tokens subtracted from the context window. */
-  safetyTokens?: number | Volatile<number | undefined>
 }
 ```
 <!-- END GENERATED config-catalog:@tomato/memory-dream -->
@@ -3702,7 +3801,7 @@ export interface Config {
 
 - `inject`: `systemPrompt` · `tools`
 - `refs`: [`NetworkPolicy`](../packages/experimental/robot/src/index.ts)
-- `source`: [`packages/experimental/robot-agent/src/index.ts:34`](../packages/experimental/robot-agent/src/index.ts)
+- `source`: [`packages/experimental/robot-agent/src/index.ts:37`](../packages/experimental/robot-agent/src/index.ts)
 
 ```ts config-catalog
 /** One robot's resolved composition. */
@@ -6040,6 +6139,7 @@ These load from a `cordis.yml` entry with no `config:` block; they declare no co
 | `@tomato/client-ui-directory-picker-browse` | — | [`packages/client/ui-directory-picker-browse/src/index.ts`](../packages/client/ui-directory-picker-browse/src/index.ts) |
 | `@tomato/client-ui-directory-picker-native` | — | [`packages/client/ui-directory-picker-native/src/index.ts`](../packages/client/ui-directory-picker-native/src/index.ts) |
 | `@tomato/client-ui-entry-customization` | — | [`packages/client/ui-entry-customization/src/index.ts`](../packages/client/ui-entry-customization/src/index.ts) |
+| `@tomato/client-ui-evolve-issues` | `typert` | [`packages/experimental/client-ui-evolve-issues/src/index.ts`](../packages/experimental/client-ui-evolve-issues/src/index.ts) |
 | `@tomato/client-ui-file-actions` | — | [`packages/client/ui-file-actions/src/index.ts`](../packages/client/ui-file-actions/src/index.ts) |
 | `@tomato/client-ui-file-drag` | — | [`packages/client/ui-file-drag/src/index.ts`](../packages/client/ui-file-drag/src/index.ts) |
 | `@tomato/client-ui-goal` | — | [`packages/client/ui-goal/src/index.ts`](../packages/client/ui-goal/src/index.ts) |
@@ -6219,7 +6319,6 @@ Imported as libraries by other packages; a `cordis.yml` cannot load them.
 | `@tomato/experimental-plugin-market-bundle` | — | [`packages/experimental/plugin-market-bundle/src/index.ts`](../packages/experimental/plugin-market-bundle/src/index.ts) |
 | `@tomato/experimental-ralph-bundle` | — | [`packages/experimental/ralph-bundle/src/index.ts`](../packages/experimental/ralph-bundle/src/index.ts) |
 | `@tomato/experimental-robot-crew` | — | [`packages/experimental/experimental-robot-crew/src/index.ts`](../packages/experimental/experimental-robot-crew/src/index.ts) |
-| `@tomato/experimental-robot-crew-bundle` | — | [`packages/experimental/robot-crew-bundle/src/index.ts`](../packages/experimental/robot-crew-bundle/src/index.ts) |
 | `@tomato/experimental-robot-room` | — | [`packages/experimental/experimental-robot-room/src/index.ts`](../packages/experimental/experimental-robot-room/src/index.ts) |
 | `@tomato/experimental-session-search` | — | [`packages/experimental/session-search/src/index.ts`](../packages/experimental/session-search/src/index.ts) |
 | `@tomato/experimental-session-titles-bundle` | — | [`packages/experimental/session-titles-bundle/src/index.ts`](../packages/experimental/session-titles-bundle/src/index.ts) |
@@ -6245,6 +6344,7 @@ Imported as libraries by other packages; a `cordis.yml` cannot load them.
 | `@tomato/plugin-detail` | — | [`packages/util/plugin-detail/src/index.ts`](../packages/util/plugin-detail/src/index.ts) |
 | `@tomato/plugin-market-index` | — | [`packages/util/plugin-market-index/src/index.ts`](../packages/util/plugin-market-index/src/index.ts) |
 | `@tomato/remote-mock` | — | [`packages/test-support/remote-mock/src/index.ts`](../packages/test-support/remote-mock/src/index.ts) |
+| `@tomato/robot-crew-bundle` | — | [`packages/experimental/robot-crew-bundle/src/index.ts`](../packages/experimental/robot-crew-bundle/src/index.ts) |
 | `@tomato/sandbox-windows-acl` | — | [`packages/sandbox/sandbox-windows-acl/src/index.ts`](../packages/sandbox/sandbox-windows-acl/src/index.ts) |
 | `@tomato/scope` | — | [`packages/core/scope/src/index.ts`](../packages/core/scope/src/index.ts) |
 | `@tomato/sdk-client` | — | [`packages/sdk/client/src/index.ts`](../packages/sdk/client/src/index.ts) |
