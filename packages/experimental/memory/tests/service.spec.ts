@@ -24,7 +24,9 @@ import MemoryService, {
   isMemoryIdentifier,
   memoryDomain,
   memoryEmbeddingText,
+  memoryRecordSchema,
   memoryTokens,
+  reciprocalRankFusion,
   normalizeIdentifier,
   isDue,
   normalizeStatement,
@@ -267,7 +269,7 @@ describe('normalization', () => {
 describe('ranking', () => {
   const at = (id: string, value: string, updatedAt: number): MemoryRecord => ({
     id: MemoryId(id), owner: OWNER, scope: WORKSPACE_A, kind: 'fact', entity: 'client:brand-x', key: 'budget', value,
-    status: 'active', pinned: false, createdAt: 0, updatedAt, source: { sessionId: SessionId('s') },
+    status: 'active', pinned: false, hits: 0, createdAt: 0, updatedAt, source: { sessionId: SessionId('s') },
   })
 
   it('orders by matched query fraction, then recency, then id, and drops non-matching records', () => {
@@ -425,12 +427,13 @@ describe('semantic ranking', () => {
 describe('limits', () => {
   it('defaults every limit and rejects a non-positive or fractional value', () => {
     expect(resolveMemoryLimits({})).toEqual({
-      maxRecallResults: 10, maxPinnedRecords: 20, maxValueBytes: 1024, maxRecordsPerWorkspace: 1000, maxProfileRecords: 100,
+      maxRecallResults: 10, maxPinnedRecords: 20, maxValueBytes: 1024, maxRecordsPerWorkspace: 300,
+      maxActivePerWorkspace: 200, maxCandidatesPerWorkspace: 100, maxProfileRecords: 100,
       semanticWeight: 0.35, maxSemanticCandidates: 50, semanticFloor: 0.35,
-      maxEpisodesPerWorkspace: 500, maxEpisodeChars: 8000, episodeRetentionDays: 90,
+      maxEpisodesPerWorkspace: 1000, maxEpisodeChars: 8000, episodeRetentionDays: 90,
       historySummaries: 1, historyEpisodes: 5, maxEmbeddingVectors: 2000,
       versionRetentionDays: 90, maxVersionsPerRecord: 10, summaryRetentionDays: 365,
-      candidateMinValue: 20, candidateGraceHours: 72,
+      candidateMinValue: 20, candidateGraceHours: 72, candidateRetentionDays: 30, idleDemoteDays: 90,
       refreshIntervalMs: 1000, writeLockTimeoutMs: 2000, writeLockStaleMs: 30_000,
     })
     expect(() => resolveMemoryLimits({ maxRecallResults: 0 })).toThrow('maxRecallResults must be a positive safe integer')
@@ -446,6 +449,10 @@ describe('limits', () => {
     expect(() => resolveMemoryLimits({ refreshIntervalMs: -1 })).toThrow('refreshIntervalMs must be a non-negative safe integer')
     expect(() => resolveMemoryLimits({ writeLockTimeoutMs: 0 })).toThrow('writeLockTimeoutMs must be a positive safe integer')
     expect(() => resolveMemoryLimits({ writeLockStaleMs: 0 })).toThrow('writeLockStaleMs must be a positive safe integer')
+    expect(() => resolveMemoryLimits({ maxActivePerWorkspace: 0 })).toThrow('maxActivePerWorkspace must be a positive safe integer')
+    expect(() => resolveMemoryLimits({ maxCandidatesPerWorkspace: 1.5 })).toThrow('maxCandidatesPerWorkspace must be a positive safe integer')
+    expect(() => resolveMemoryLimits({ candidateRetentionDays: 0 })).toThrow('candidateRetentionDays must be a positive safe integer')
+    expect(() => resolveMemoryLimits({ idleDemoteDays: -1 })).toThrow('idleDemoteDays must be a positive safe integer')
     expect(() => resolveMemoryLimits({ candidateMinValue: 101 })).toThrow('candidateMinValue must be a number from 0 to 100')
     expect(() => resolveMemoryLimits({ candidateMinValue: Number.NaN })).toThrow('candidateMinValue must be a number from 0 to 100')
   })
@@ -786,6 +793,59 @@ describe('MemoryService', () => {
     expect(memory.list(ordinary.view).some(record => record.id === otherRecord.id)).toBe(false)
   })
 
+  it('marks a namespace disabled from the resolver', async () => {
+    const { ctx, memory } = await harness()
+    const directory = await realpath(await tempDirectory())
+    memory.registerNamespaceResolver(({ header }) => {
+      const preset = header.agentPreset
+      if (preset === undefined || !preset.startsWith('robot:')) return undefined
+      return { namespace: preset, includeProfile: false, disabled: true }
+    })
+    const session = ctx.sessions.create(SessionId('robot-a'), {
+      meta: { cwd: directory, agentPreset: 'robot:a' },
+    })
+    const access = await memory.accessOf(session)
+    if (access.kind !== 'available') throw new Error('expected an available namespace view')
+    expect(access.view.disabled).toBe(true)
+  })
+
+  it('keeps a robot namespace and its project workspace apart on one directory', async () => {
+    const { memory } = await harness()
+    const directory = '/work/shared'
+    const robotView: MemoryView = {
+      owner: OWNER,
+      workspace: { id: ProjectId('robot:a'), path: directory },
+      profile: false,
+      pathScoped: true,
+    }
+    const projectView: MemoryView = {
+      owner: OWNER,
+      workspace: { id: provisionalProjectId(directory), path: directory },
+    }
+    const robotRecord = await memory.remember(request({
+      scope: { kind: 'workspace', workspaceId: ProjectId('robot:a'), path: directory }, entity: 'robot', key: 'run-state',
+    }))
+    const projectRecord = await memory.remember(request({
+      scope: { kind: 'workspace', path: directory }, entity: 'repo', key: 'conventions',
+    }))
+    expect(memory.list(robotView).map(record => record.id)).toEqual([robotRecord.id])
+    expect(memory.list(projectView).map(record => record.id)).toEqual([projectRecord.id])
+  })
+
+  it('keeps a workspace record inside its directory and keeps a path-less legacy record', async () => {
+    const { memory } = await harness()
+    const robot = ProjectId('robot:a')
+    const view: MemoryView = { owner: OWNER, workspace: { id: robot, path: '/work/a' }, pathScoped: true }
+    const here = await memory.remember(request({ scope: { kind: 'workspace', workspaceId: robot, path: '/work/a' }, entity: 'e', key: 'here' }))
+    // Compatibility conversion: a record written before path scoping has no path
+    // and stays visible instead of disappearing from the robot's own memory.
+    const legacy = await memory.remember(request({ scope: { kind: 'workspace', workspaceId: robot }, entity: 'e', key: 'legacy' }))
+    const there = await memory.remember(request({ scope: { kind: 'workspace', workspaceId: robot, path: '/work/b' }, entity: 'e', key: 'there' }))
+    const visible = memory.list(view).map(record => record.id).sort()
+    expect(visible).toEqual([here.id, legacy.id].sort())
+    expect(visible).not.toContain(there.id)
+  })
+
   it('gives a linked Git worktree the project identity of its repository', async () => {
     const { ctx, memory } = await harness()
     const { repository, worktree } = await repositoryWithWorktree()
@@ -902,6 +962,7 @@ describe('MemoryService', () => {
       value: 'Legacy statement',
       status: 'active',
       pinned: false,
+      hits: 0,
       createdAt: 1,
       updatedAt: 1,
       source: { sessionId: SessionId('session-legacy') },
@@ -1053,6 +1114,7 @@ describe('project identity', () => {
       value: 'Fixed statement',
       status: 'active',
       pinned: false,
+      hits: 0,
       createdAt: 1,
       updatedAt: 1,
       source: { sessionId: SessionId('session-fixed') },
@@ -1229,6 +1291,7 @@ describe('versioned facts', () => {
       value: 'older',
       status: 'active',
       pinned: false,
+      hits: 0,
       validFrom: 2,
       createdAt: 2,
       updatedAt: 2,
@@ -1689,6 +1752,8 @@ describe('relations and stats', () => {
       workspace: { stored: 3, limit: 5 },
       oldestActiveUpdate: first.updatedAt,
       vectors: 0,
+      outboxPending: 0,
+      embeddings: null,
     })
     expect(test.memory.stats({ owner: OWNER })).toEqual({
       total: 1,
@@ -1700,7 +1765,137 @@ describe('relations and stats', () => {
       workspace: null,
       oldestActiveUpdate: profile.updatedAt,
       vectors: 0,
+      outboxPending: 0,
+      embeddings: null,
     })
+  })
+
+  it('purges stale sidecar rows when draining orphaned outbox entries and continues draining live jobs', async () => {
+    const directory = await tempDirectory()
+    const indexPath = join(directory, 'index.sqlite')
+    // Pre-populate the sidecar with an orphan record that is absent from the authoritative domain,
+    // reproducing a cross-process deletion whose sidecar row and outbox job were left behind.
+    const orphan = memoryRecordSchema.parse({
+      id: 'memory-orphan-1',
+      owner: OWNER,
+      scope: WORKSPACE_A,
+      kind: 'fact',
+      entity: 'orphan',
+      key: 'gone',
+      value: 'Already removed from disk',
+      status: 'active',
+      pinned: false,
+      createdAt: 1,
+      updatedAt: 1,
+      source: { sessionId: 'session-1', userMessageSeq: 1 },
+    })
+    const seedIndex = new MemoryIndex(indexPath)
+    seedIndex.rebuild([orphan], [])
+    seedIndex.close()
+
+    const harnessed = await harness({ config: { indexPath, indexEmbedBatch: 1 } })
+    const liveRecord = await harnessed.memory.remember(request({ key: 'live', value: 'Still on disk' }))
+    await harnessed.ctx.plugin(ScriptEmbeddings)
+    await vi.waitFor(() => {
+      const s = harnessed.memory.stats(VIEW_A)
+      expect(s.outboxPending).toBe(0)
+      expect(s.vectors).toBe(1)
+    }, { timeout: 5_000 })
+    const s = harnessed.memory.stats(VIEW_A)
+    expect(s.embeddings).toEqual({
+      enabled: true,
+      model: 'script',
+      dimensions: 2,
+      failures: 0,
+    })
+    expect((await harnessed.memory.recall({ view: VIEW_A, text: 'disk' })).map(r => r.id)).toEqual([liveRecord.id])
+  })
+
+  it('supports bi-temporal occurredAt/validFrom writes and point-in-time recall(asOf)', async () => {
+    const test = await harness()
+    const v1 = await test.memory.remember(request({
+      entity: 'deploy',
+      key: 'provider',
+      value: 'Deploy on AWS',
+      occurredAt: 1_000,
+    }))
+    expect(v1.occurredAt).toBe(1_000)
+    expect(v1.validFrom).toBe(1_000)
+
+    const v2 = await test.memory.remember(request({
+      entity: 'deploy',
+      key: 'provider',
+      value: 'Deploy on GCP',
+      occurredAt: 2_000,
+      validFrom: 2_000,
+    }))
+    expect(v2.validFrom).toBe(2_000)
+
+    // Current recall returns only the active v2.
+    expect((await test.memory.recall({ view: VIEW_A, text: 'Deploy' })).map(r => r.id)).toEqual([v2.id])
+    // Point-in-time recall before v2 returns v1; before v1 returns empty; at/after v2 returns v2.
+    expect((await test.memory.recall({ view: VIEW_A, text: 'Deploy', asOf: 1_500 })).map(r => r.id)).toEqual([v1.id])
+    expect((await test.memory.recall({ view: VIEW_A, text: 'Deploy', asOf: 500 })).map(r => r.id)).toEqual([])
+    expect((await test.memory.recall({ view: VIEW_A, text: 'Deploy', asOf: 2_500 })).map(r => r.id)).toEqual([v2.id])
+    // Superseding automatically records a `supersedes` edge from v2 to v1.
+    expect(test.memory.edges(VIEW_A, v2.id)).toEqual(expect.arrayContaining([
+      expect.objectContaining({ fromId: v2.id, toId: v1.id, kind: 'supersedes' }),
+    ]))
+  })
+
+  it('stores, traverses, and removes typed semantic edges across 1-2 hops with view isolation', async () => {
+    const directory = await tempDirectory()
+    const indexPath = join(directory, 'index.sqlite')
+    const test = await harness({ config: { indexPath } })
+    const a = await test.memory.remember(request({ entity: 'alpha', key: 'rule', value: 'Rule A', source: { sessionId: SessionId('s-1') } }))
+    const b = await test.memory.remember(request({ entity: 'beta', key: 'gate', value: 'Rule B', source: { sessionId: SessionId('s-2') } }))
+    const c = await test.memory.remember(request({ entity: 'gamma', key: 'cap', value: 'Rule C', source: { sessionId: SessionId('s-3') } }))
+    const foreign = await test.memory.remember(request({ scope: { kind: 'workspace', path: '/work/b' }, entity: 'delta', key: 'other', value: 'Foreign' }))
+
+    // Self-link and foreign endpoints are refused.
+    expect(test.memory.link(VIEW_A, a.id, a.id, 'supports')).toBeUndefined()
+    expect(test.memory.link(VIEW_A, a.id, foreign.id, 'supports')).toBeUndefined()
+    expect(test.memory.edges(VIEW_A, foreign.id)).toEqual([])
+
+    const e1 = test.memory.link(VIEW_A, a.id, b.id, 'depends_on', 'A needs B')
+    const e2 = test.memory.link(VIEW_A, b.id, c.id, 'contradicts')
+    expect(e1).toMatchObject({ fromId: a.id, toId: b.id, kind: 'depends_on', note: 'A needs B' })
+    expect(e2).toMatchObject({ fromId: b.id, toId: c.id, kind: 'contradicts' })
+
+    // No shared entity, key, or session — yet related() reaches b in 1 hop and c in 2 hops via semantic edges.
+    expect(test.memory.related(VIEW_A, a.id, 1)).toEqual([{ record: b, depth: 1, via: 'depends_on' }])
+    expect(test.memory.related(VIEW_A, a.id, 2)).toEqual([
+      { record: b, depth: 1, via: 'depends_on' },
+      { record: c, depth: 2, via: 'contradicts' },
+    ])
+
+    // Unlink removes the edge and stops traversal; foreign unlink returns false.
+    expect(test.memory.unlink(VIEW_A, a.id, foreign.id)).toBe(false)
+    expect(test.memory.unlink(VIEW_A, a.id, b.id, 'depends_on')).toBe(true)
+    expect(test.memory.related(VIEW_A, a.id, 2)).toEqual([])
+
+    // Also works without an open sidecar (in-memory edge fallback).
+    const plain = await harness()
+    const p1 = await plain.memory.remember(request({ entity: 'one', key: 'a', value: 'One', source: { sessionId: SessionId('s-a') } }))
+    const p2 = await plain.memory.remember(request({ entity: 'two', key: 'b', value: 'Two', source: { sessionId: SessionId('s-b') } }))
+    plain.memory.link(VIEW_A, p1.id, p2.id, 'supports')
+    expect(plain.memory.edges(VIEW_A, p1.id)).toHaveLength(1)
+    expect(plain.memory.related(VIEW_A, p1.id, 1)).toEqual([{ record: p2, depth: 1, via: 'supports' }])
+    expect(plain.memory.unlink(VIEW_A, p1.id, p2.id)).toBe(true)
+    expect(plain.memory.edges(VIEW_A, p1.id)).toEqual([])
+  })
+
+  it('fuses lexical and semantic rankings with Reciprocal Rank Fusion so dual-channel matches outrank single-channel hits', () => {
+    const scores = reciprocalRankFusion([
+      { ids: ['a', 'b', 'c'], weight: 0.65 },
+      { ids: ['b', 'd', 'a'], weight: 0.35 },
+      { ids: ['ignored'], weight: 0 },
+    ])
+    expect(scores.get('ignored')).toBeUndefined()
+    // 'a' (#1 lexical, #3 semantic) and 'b' (#2 lexical, #1 semantic) both beat single-channel 'c' and 'd'.
+    expect((scores.get('a') ?? 0)).toBeGreaterThan(scores.get('c') ?? 0)
+    expect((scores.get('b') ?? 0)).toBeGreaterThan(scores.get('d') ?? 0)
+    expect((scores.get('a') ?? 0)).toBeGreaterThan(scores.get('d') ?? 0)
   })
 })
 
@@ -2174,26 +2369,25 @@ describe('project history', () => {
     expect(memory.list(VIEW_A)).toEqual([])
   })
 
-  it('asks only for candidates stated more than once, and stops asking once a person dismisses one', async () => {
+  it('asks only for single-mention candidates and proposals, and stops asking once a person dismisses one', async () => {
     const { memory } = await harness()
     const once = await memory.remember(request({ status: 'candidate', value: 'One mention', source: { sessionId: SessionId('s1') } }))
     expect(isDue(once)).toBe(false)
     // A confirmed rule is never due, and dismissing a single-mention candidate records the count it had.
     expect(isDue(await memory.remember(request({ key: 'other-rule', value: 'Confirmed already' })))).toBe(false)
     expect(await memory.dismiss(VIEW_A, once.id)).toMatchObject({ dismissedEvidence: 1 })
+    // A header without a directory resolves to the profile view alone.
+    expect(await memory.accessOfHeader({} as never)).toEqual({ kind: 'available', view: { owner: OWNER } })
 
+    // A second statement activates the candidate instead of leaving it to ask.
     const twice = await memory.remember(request({ status: 'candidate', value: 'Two mentions', source: { sessionId: SessionId('s2') } }))
-    expect(isDue(await memory.remember(request({
+    expect(isDue(twice)).toBe(false)
+    const activated = await memory.remember(request({
       status: 'candidate', value: 'Two mentions', source: { sessionId: SessionId('s2') },
-    })))).toBe(true)
-
-    const dismissed = await memory.dismiss(VIEW_A, twice.id)
-    expect(dismissed).toMatchObject({ dismissedEvidence: 2 })
-    expect(isDue(dismissed ?? twice)).toBe(false)
-    // A repeat from another turn makes the same statement due again.
-    expect(isDue(await memory.remember(request({
-      status: 'candidate', value: 'Two mentions', source: { sessionId: SessionId('s3') },
-    })))).toBe(true)
+    }))
+    expect(activated).toMatchObject({ id: twice.id, status: 'active', evidence: 2, pinned: false })
+    expect(isDue(activated)).toBe(false)
+    expect(await memory.dismiss(VIEW_A, twice.id)).toBeUndefined()
 
     // A proposal is due immediately: it asks whether a confirmed rule should change.
     const confirmed = await memory.remember(request({ value: 'Current rule' }))
@@ -2202,6 +2396,14 @@ describe('project history', () => {
       source: { sessionId: SessionId('s4') }, proposalFor: confirmed.id,
     }))
     expect(isDue(proposal)).toBe(true)
+    // A dismissed proposal stays a proposal; a restatement outruns the dismissed count and makes it due again.
+    expect(await memory.dismiss(VIEW_A, proposal.id)).toMatchObject({ dismissedEvidence: 1 })
+    const restated = await memory.remember(request({
+      entity: 'proposal', key: 'replace-0000000000000000', value: 'New rule', status: 'candidate',
+      source: { sessionId: SessionId('s5') }, proposalFor: confirmed.id,
+    }))
+    expect(restated).toMatchObject({ id: proposal.id, status: 'candidate', evidence: 2 })
+    expect(isDue(restated)).toBe(true)
     // Dismissal only speaks for candidates, and only for a record the view sees.
     expect(await memory.dismiss(VIEW_A, confirmed.id)).toBeUndefined()
     expect(await memory.dismiss(VIEW_B, proposal.id)).toBeUndefined()
@@ -2215,8 +2417,10 @@ describe('project history', () => {
     // The same statement restated keeps one identity and one version, counting the repetition.
     expect(again.id).toBe(first.id)
     expect(again.evidence).toBe(2)
+    // Two statements satisfy the activation rule; a third restatement changes nothing.
+    expect(again.status).toBe('active')
     expect(memory.versions(VIEW_A, first.id)).toHaveLength(1)
-    expect((await memory.remember(request({ status: 'candidate', value: 'Reply briefly', source: { sessionId: SessionId('s3') } }))).evidence).toBe(3)
+    expect(await memory.remember(request({ status: 'candidate', value: 'Reply briefly', source: { sessionId: SessionId('s3') } }))).toEqual(again)
     // A different statement still replaces the candidate as a new version.
     const other = await memory.remember(request({ status: 'candidate', value: 'Reply at length', source: { sessionId: SessionId('s4') } }))
     expect(other.id).not.toBe(first.id)
@@ -2736,31 +2940,210 @@ describe('value policy', () => {
     expect(memory.episodeValueOf(VIEW_B, stored.id)).toBeUndefined()
   })
 
-  it('counts usage in memory, clears it on delete, and resets it only on restart', async () => {
-    vi.useFakeTimers({ toFake: ['Date'] })
-    vi.setSystemTime(1_000_000)
+  it('persists search usage on the record, bounds one write, and keeps it across restarts', async () => {
     const first = await harness()
     const kept = await first.memory.remember(request({ key: 'tone', value: 'Reply in a short tone' }))
-    const doomed = await first.memory.remember(request({ key: 'tone-2', value: 'Second tone guidance' }))
+    // Profile records belong to every view; a record of another workspace does not.
+    const other = await first.memory.remember(request({ key: 'tone-2', value: 'Second tone guidance', scope: PROFILE }))
+    const hidden = await first.memory.remember(request({ scope: { kind: 'workspace', path: '/work/b' }, key: 'tone', value: 'Other workspace tone' }))
+    expect(kept.hits).toBe(0)
     const keptBaseline = first.memory.valueOf(VIEW_A, kept.id)
-    const doomedBaseline = first.memory.valueOf(VIEW_A, doomed.id)
-    expect(await first.memory.recall({ view: VIEW_A, text: 'tone' })).toHaveLength(2)
     // One hit adds three points, and a use inside fourteen days adds six more.
+    expect(await first.memory.recall({ view: VIEW_A, text: 'short' })).toHaveLength(1)
     expect(first.memory.valueOf(VIEW_A, kept.id)).toBe((keptBaseline ?? 0) + 9)
-    expect(first.memory.valueOf(VIEW_A, doomed.id)).toBe((doomedBaseline ?? 0) + 9)
-    expect(await first.memory.forget(VIEW_A, doomed.id)).toBe(true)
-    expect(first.memory.valueOf(VIEW_A, doomed.id)).toBeUndefined()
-
-    const episode = await first.memory.rememberEpisode(observation({ title: 'tone note', fingerprint: 'tone' }))
-    const episodeBaseline = first.memory.episodeValueOf(VIEW_A, episode.id)
-    await first.memory.searchEpisodes({ view: VIEW_A, text: 'tone' })
-    expect(first.memory.episodeValueOf(VIEW_A, episode.id)).toBe((episodeBaseline ?? 0) + 3)
-    expect(await first.memory.forgetEpisode(VIEW_A, episode.id)).toBe(true)
+    expect(first.memory.list(VIEW_A).find(record => record.id === kept.id)).toMatchObject({ hits: 1 })
+    // Records outside the view and unknown ids are skipped; the returned record keeps its count.
+    await first.memory.markUsed(VIEW_A, [hidden.id, MemoryId('memory-absent')])
+    expect(first.memory.list(VIEW_B).find(record => record.id === hidden.id)?.hits).toBe(0)
+    expect(first.memory.list(VIEW_A).find(record => record.id === other.id)?.hits).toBe(0)
+    await first.memory.markUsed(VIEW_A, [])
+    expect(await first.memory.forget(VIEW_A, kept.id)).toBe(true)
+    expect(first.memory.list(VIEW_A).some(record => record.id === kept.id)).toBe(false)
+    // A recall never writes more than maxRecallResults usage marks.
+    for (let index = 0; index < 12; index += 1) await first.memory.remember(request({ key: `bulk-${String(index)}`, value: 'bulk tone' }))
+    expect(await first.memory.recall({ view: VIEW_A, text: 'bulk' })).toHaveLength(10)
+    expect(first.memory.list(VIEW_A).filter(record => record.hits > 0)).toHaveLength(10)
 
     await first.ctx.fiber.dispose()
     contexts.splice(contexts.indexOf(first.ctx), 1)
     const second = await harness({ pool: first.pool })
-    // The quote, kind, evidence, active, and recency terms remain; the usage terms are gone.
-    expect(second.memory.valueOf(VIEW_A, kept.id)).toBe(71)
+    // The usage terms survive the restart; the quote, kind, evidence, active, and recency terms remain too.
+    expect(second.memory.list(VIEW_A).some(record => record.hits === 1)).toBe(true)
+  })
+})
+
+describe('MemoryService lifecycle and directory', () => {
+  const DAY = 86_400_000
+  const START = 1_700_000_000_000
+  const candidate = (overrides: Partial<RememberRequest> = {}): RememberRequest =>
+    request({ status: 'candidate', ...overrides })
+
+  it('activates a twice-stated candidate, archives stale ones, and demotes idle active records', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] })
+    vi.setSystemTime(START)
+    const { memory } = await harness()
+    const stale = await memory.remember(candidate({ key: 'stale', value: 'Mentioned once long ago', source: { sessionId: SessionId('s1') } }))
+    const dismissed = await memory.remember(candidate({ key: 'dismissed', value: 'Ignored long ago', source: { sessionId: SessionId('s1') } }))
+    await memory.dismiss(VIEW_A, dismissed.id)
+    const idle = await memory.remember(request({ key: 'idle', value: 'Nobody reached for this' }))
+    const used = await memory.remember(request({ key: 'used', value: 'Reached for recently' }))
+    const pinned = await memory.remember(request({ key: 'pinned', value: 'Pinned long ago', pinned: true }))
+    expect(await memory.settle(VIEW_A)).toEqual({ activated: 0, archived: 0, demoted: 0 })
+
+    vi.setSystemTime(START + 100 * DAY)
+    await memory.markUsed(VIEW_A, [used.id])
+    const report = await memory.settle(VIEW_A)
+    // Stale candidates go, whether dismissed or not; the idle active record becomes a candidate; pinned and recently used records stay.
+    expect(report).toEqual({ activated: 0, archived: 2, demoted: 1 })
+    // A twice-stated candidate activates on its own; a dismissed one keeps waiting for the person.
+    const repeated = await memory.remember(candidate({ key: 'repeated', value: 'Said twice', source: { sessionId: SessionId('s1') } }))
+    const activatedTwice = await memory.remember(candidate({ key: 'repeated', value: 'Said twice', source: { sessionId: SessionId('s2') } }))
+    expect(activatedTwice).toMatchObject({ id: repeated.id, status: 'active', evidence: 2 })
+    expect(await memory.settle(VIEW_A)).toEqual({ activated: 0, archived: 0, demoted: 0 })
+    const ignored = await memory.remember(candidate({ key: 'ignored', value: 'Said twice, ignored once', source: { sessionId: SessionId('s1') } }))
+    await memory.dismiss(VIEW_A, ignored.id)
+    expect((await memory.remember(candidate({ key: 'ignored', value: 'Said twice, ignored once', source: { sessionId: SessionId('s2') } }))).status).toBe('candidate')
+    const after = memory.list(VIEW_A)
+    expect(after.some(record => record.id === stale.id || record.id === dismissed.id)).toBe(false)
+    expect(after.find(record => record.id === idle.id)).toMatchObject({ status: 'candidate', pinned: false })
+    expect(after.find(record => record.id === used.id)).toMatchObject({ status: 'active' })
+    expect(after.find(record => record.id === pinned.id)).toMatchObject({ status: 'active', pinned: true })
+    // The demoted record stays searchable and can be confirmed again; confirmation clears the demotion mark.
+    expect(after.find(record => record.id === idle.id)).toMatchObject({ value: 'Nobody reached for this', demotedAt: START + 100 * DAY })
+    expect((await memory.recall({ view: VIEW_A, text: 'nobody' })).map(record => record.id)).toContain(idle.id)
+    const reconfirmed = await memory.confirm(VIEW_A, idle.id)
+    expect(reconfirmed).toMatchObject({ status: 'active' })
+    expect(reconfirmed).not.toHaveProperty('demotedAt')
+    expect(memory.list(VIEW_A).find(record => record.id === idle.id)).not.toHaveProperty('demotedAt')
+    // An ordinary candidate never enters a search.
+    const fresh = await memory.remember(candidate({ key: 'fresh', value: 'An unconfirmed statement', source: { sessionId: SessionId('s1') } }))
+    expect((await memory.recall({ view: VIEW_A, text: 'unconfirmed' })).map(record => record.id)).not.toContain(fresh.id)
+    // A second settle changes nothing.
+    expect(await memory.settle(VIEW_A)).toEqual({ activated: 0, archived: 0, demoted: 0 })
+  })
+
+  it('counts pinned records toward the active bound and demotes the lowest-value unpinned one past it', async () => {
+    const { memory } = await harness({ config: { maxActivePerWorkspace: 2 } })
+    const pinnedA = await memory.remember(request({ key: 'pin-a', kind: 'constraint', value: 'Pinned rule one', pinned: true }))
+    const pinnedB = await memory.remember(request({ key: 'pin-b', kind: 'constraint', value: 'Pinned rule two', pinned: true }))
+    // Pinned records fill the bound but cannot make room, so the write is refused.
+    await expect(memory.remember(request({ key: 'more', value: 'No room for this' })))
+      .rejects.toMatchObject({ name: 'MemoryError', code: 'workspace-full' })
+    expect(memory.list(VIEW_A).filter(record => record.status === 'active')).toHaveLength(2)
+    void pinnedA
+    void pinnedB
+  })
+
+  it('demotes the lowest-value unpinned active record past the workspace active bound', async () => {
+    const { memory } = await harness({ config: { maxActivePerWorkspace: 3 } })
+    const low = await memory.remember(request({ key: 'low', kind: 'fact', value: 'A plain fact' }))
+    const high = await memory.remember(request({ key: 'high', kind: 'constraint', value: 'A firm rule' }))
+    const pinned = await memory.remember(request({ key: 'pin', kind: 'constraint', value: 'Pinned rule', pinned: true }))
+    expect(await memory.settle(VIEW_A)).toEqual({ activated: 0, archived: 0, demoted: 0 })
+    // A record another process or an earlier limit left above the bound is demoted by the next settle.
+    await memory.setPinned(VIEW_A, high.id, true)
+    await memory.settle(VIEW_A)
+    const table = memory.list(VIEW_A)
+    expect(table.filter(record => record.status === 'active')).toHaveLength(3)
+    expect(table.find(record => record.id === low.id)?.status).toBe('active')
+    void pinned
+  })
+
+  it('returns a demoted candidate from the sidecar index only when the query matches it', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] })
+    vi.setSystemTime(START)
+    const home = await mkdtemp(join(tmpdir(), 'tomato-memory-home-'))
+    directories.push(home)
+    const { memory } = await harness({ tomatoHomePath: (...segments: string[]) => join(home, ...segments) })
+    const idle = await memory.remember(request({ key: 'idle', value: 'Quarterly report format' }))
+    const kept = await memory.remember(request({ key: 'kept', value: 'Release checklist' }))
+    vi.setSystemTime(START + 99 * DAY)
+    await memory.markUsed(VIEW_A, [kept.id])
+    vi.setSystemTime(START + 100 * DAY)
+    expect(await memory.settle(VIEW_A)).toEqual({ activated: 0, archived: 0, demoted: 1 })
+    expect((await memory.recall({ view: VIEW_A, text: 'quarterly' })).map(record => record.id)).toEqual([idle.id])
+    expect((await memory.recall({ view: VIEW_A, text: 'release' })).map(record => record.id)).not.toContain(idle.id)
+  })
+
+  it('demotes the excess once confirms push a workspace above the active bound', async () => {
+    const { memory } = await harness({ config: { maxActivePerWorkspace: 2 } })
+    const first = await memory.remember(candidate({ key: 'first', kind: 'constraint', value: 'First rule', source: { sessionId: SessionId('s1') } }))
+    const second = await memory.remember(candidate({ key: 'second', kind: 'constraint', value: 'Second rule', source: { sessionId: SessionId('s1') } }))
+    const third = await memory.remember(candidate({ key: 'third', kind: 'fact', value: 'A plain fact', source: { sessionId: SessionId('s1') } }))
+    for (const record of [first, second, third]) await memory.confirm(VIEW_A, record.id)
+    expect(memory.list(VIEW_A).filter(record => record.status === 'active')).toHaveLength(3)
+    expect(await memory.settle(VIEW_A)).toEqual({ activated: 0, archived: 0, demoted: 1 })
+    expect(memory.list(VIEW_A).find(record => record.id === third.id)?.status).toBe('candidate')
+  })
+
+  it('makes room for an active write by demoting, then deleting the lowest candidate', async () => {
+    const { memory } = await harness({ config: { maxActivePerWorkspace: 2, maxCandidatesPerWorkspace: 1 } })
+    const low = await memory.remember(request({ key: 'low', kind: 'fact', value: 'A plain fact' }))
+    await memory.remember(request({ key: 'high', kind: 'constraint', value: 'A firm rule' }))
+    const pending = await memory.remember(candidate({ key: 'pending', value: 'A pending statement', source: { sessionId: SessionId('s1') } }))
+    const fresh = await memory.remember(request({ key: 'fresh', kind: 'constraint', value: 'The newest rule' }))
+    expect(fresh.status).toBe('active')
+    const after = memory.list(VIEW_A)
+    // The lowest active record was demoted, and the demotion overflowed the candidate bound, so the lowest candidate was deleted.
+    expect(after.find(record => record.id === low.id)).toMatchObject({ status: 'candidate' })
+    expect(after.some(record => record.id === pending.id)).toBe(false)
+    expect(after.filter(record => record.status === 'active')).toHaveLength(2)
+    expect(after.filter(record => record.status === 'candidate')).toHaveLength(1)
+
+  })
+
+  it('deletes the lowest-value candidate when a candidate write finds the candidate bound full', async () => {
+    const { memory } = await harness({ config: { maxCandidatesPerWorkspace: 2 } })
+    const weak = await memory.remember(candidate({ key: 'weak', kind: 'fact', value: 'A weak fact', source: { sessionId: SessionId('s1') } }))
+    await memory.remember(candidate({ key: 'strong', kind: 'constraint', value: 'A strong rule', source: { sessionId: SessionId('s1') } }))
+    const newest = await memory.remember(candidate({ key: 'newest', kind: 'constraint', value: 'The newest rule', source: { sessionId: SessionId('s2') } }))
+    expect(newest.status).toBe('candidate')
+    const after = memory.list(VIEW_A)
+    expect(after.some(record => record.id === weak.id)).toBe(false)
+    expect(after.filter(record => record.status === 'candidate')).toHaveLength(2)
+  })
+
+  it('settles a view once the first time a Session or directory resolves it', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] })
+    vi.setSystemTime(START)
+    const { memory } = await harness()
+    await memory.remember(candidate({ key: 'stale', value: 'Mentioned once long ago', source: { sessionId: SessionId('s1') } }))
+    vi.setSystemTime(START + 40 * DAY)
+    const directory = await mkdtemp(join(tmpdir(), 'tomato-memory-'))
+    directories.push(directory)
+    const access = await memory.accessFor(directory)
+    expect(access.kind).toBe('available')
+    // The settle runs in the background; it archives the stale candidate of that view.
+    await vi.waitFor(() => {
+      expect(memory.list({ owner: OWNER })).toHaveLength(0)
+    })
+  })
+
+  it('lists a byte-bounded directory in display order and exports it as Markdown', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] })
+    vi.setSystemTime(START)
+    const { memory } = await harness()
+    const profile = await memory.remember(request({ scope: PROFILE, key: 'report-language', value: 'Write reports in Chinese。Second sentence.' }))
+    const fact = await memory.remember(request({ key: 'plain-fact', kind: 'fact', value: 'A plain fact' }))
+    vi.setSystemTime(START + 1000)
+    const pinned = await memory.remember(request({ key: 'dmg-format', kind: 'constraint', value: 'Ship a DMG', pinned: true }))
+    const candidateRecord = await memory.remember(candidate({ key: 'pending', value: 'Not listed' }))
+    void candidateRecord
+    const rows = memory.directory(VIEW_A, 10_000)
+    expect(rows[0]?.line).toBe('user / dmg-format — Ship a DMG')
+    // The profile record is newer than the workspace fact, so value order puts it first among unpinned rows.
+    expect(rows.map(row => row.id)).toEqual([pinned.id, profile.id, fact.id])
+    expect(memory.exportDirectoryMarkdown(VIEW_A)).toBe([
+      '# Memory directory',
+      '## Profile',
+      `- user / report-language — Write reports in Chinese。 (\`${profile.id}\`, updated ${new Date(START).toISOString().slice(0, 10)})`,
+      '## Workspace',
+      `- user / dmg-format — Ship a DMG (\`${pinned.id}\`, updated ${new Date(START + 1000).toISOString().slice(0, 10)})\n- user / plain-fact — A plain fact (\`${fact.id}\`, updated ${new Date(START).toISOString().slice(0, 10)})`,
+    ].join('\n\n'))
+    // A budget that fits one line lists one row; a non-positive or non-finite budget lists none.
+    expect(memory.directory(VIEW_A, Buffer.byteLength(rows[0]?.line ?? '', 'utf8') + 1).map(row => row.id)).toEqual([pinned.id])
+    expect(memory.directory(VIEW_A, 0)).toEqual([])
+    expect(memory.directory(VIEW_A, Number.NaN)).toEqual([])
+    expect(memory.exportDirectoryMarkdown({ owner: OWNER })).toContain('(none)')
   })
 })

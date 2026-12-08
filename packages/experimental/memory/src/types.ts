@@ -74,6 +74,17 @@ export interface MemoryView {
    * sets `false` so neither reads nor the injected snapshot reach them.
    */
   readonly profile?: boolean
+  /** Whether the memory is disabled for this session (robot memory off). */
+  readonly disabled?: boolean
+  /**
+   * Whether workspace records are additionally scoped to their directory. A
+   * registered workspace keeps one identity across a moved directory, so only a
+   * namespace whose id is not a project identity (one robot's memory) turns
+   * this on; a record without a path stays visible either way.
+   */
+  readonly pathScoped?: boolean
+  /** What the owner of this namespace exists to do, when the namespace names an agent. */
+  readonly purpose?: string
 }
 
 /**
@@ -93,6 +104,12 @@ export interface MemoryNamespace {
   readonly namespace: string
   /** Whether the owner's profile records stay visible in this namespace. */
   readonly includeProfile: boolean
+  /** Whether the memory is disabled for this namespace (robot memory off). */
+  readonly disabled?: boolean
+  /** Whether workspace records are additionally scoped to the directory this namespace resolves. */
+  readonly pathScoped?: boolean
+  /** What the owner of this namespace exists to do, when the namespace names an agent. */
+  readonly purpose?: string
 }
 
 /**
@@ -268,6 +285,16 @@ export interface RememberRequest {
    * until a person accepts the proposal.
    */
   readonly proposalFor?: MemoryId
+  /**
+   * When the stated event, preference, or decision actually took effect in the
+   * world (epoch milliseconds). Omitted defaults `validFrom` to ingestion time.
+   */
+  readonly occurredAt?: number
+  /**
+   * Explicit start of this version's validity (epoch milliseconds). Omitted
+   * falls back to `occurredAt`, then ingestion time.
+   */
+  readonly validFrom?: number
 }
 
 /** Input of `ctx.memory.recall()`. */
@@ -280,8 +307,33 @@ export interface RecallRequest {
   readonly alternatives?: readonly string[]
   /** Optional kind filter. */
   readonly kind?: MemoryKind
+  /**
+   * Optional point-in-time query (epoch milliseconds). When set, recall reads
+   * the version valid at `asOf` (`validFrom <= asOf` and `validTo > asOf` or
+   * absent) instead of only the current version.
+   */
+  readonly asOf?: number
+  /** When `false`, skip updating `hits`/`lastUsedAt` (for internal pre-capture lookups). Defaults to `true`. */
+  readonly recordUsage?: boolean
   /** Cancellation of the caller's operation, forwarded to an embedding provider. */
   readonly signal?: AbortSignal
+}
+
+/** Typed semantic edge between two memory records. */
+export type SemanticEdgeKind = 'supersedes' | 'contradicts' | 'supports' | 'depends_on'
+
+/** One stored typed semantic edge between two memory records. */
+export interface MemoryEdge {
+  /** Source record identity. */
+  readonly fromId: MemoryId
+  /** Target record identity. */
+  readonly toId: MemoryId
+  /** Semantic relationship from `fromId` to `toId`. */
+  readonly kind: SemanticEdgeKind
+  /** Optional short explanation recorded by the producer. */
+  readonly note?: string
+  /** Epoch milliseconds when this edge was created. */
+  readonly createdAt: number
 }
 
 declare module '@tomato/llm' {

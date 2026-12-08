@@ -29,10 +29,13 @@ import { resolveVecExtensionPath } from './sqlite-vec.ts'
 import type { EmbeddingJob } from './search-index.ts'
 import { decodeVector, encodeVector } from './vector.ts'
 import {
-  cosineSimilarity, episodeEmbeddingText, memoryEmbeddingText, memoryTokens, scoreEpisodes, scoreMemories, tokenContainment,
+  RRF_K, cosineSimilarity, episodeEmbeddingText, memoryEmbeddingText, memoryTokens, reciprocalRankFusion,
+  scoreEpisodes, scoreMemories, tokenContainment,
 } from './retrieval.ts'
 import { boundStatement, normalizeIdentifier, normalizeStatement } from './normalize.ts'
 import { WriteLockTimeoutError, withWriteLock } from './write-lock.ts'
+import { directoryEntries, orderDirectory, renderDirectoryMarkdown } from './directory.ts'
+import type { DirectoryEntry } from './directory.ts'
 import { MIN_ACTIVE_EVICTION_VALUE, RELATED_COUNT_CAP, episodeValue, recordValue } from './value.ts'
 import {
   EPISODE_BOUNDS, EpisodeId, LOCAL_MEMORY_OWNER, MAX_EPISODE_TYPE_LENGTH, MemoryId, VectorId, accountMemoryOwner,
@@ -43,6 +46,7 @@ import type {
   EpisodeId as EpisodeIdType, EpisodeScope, EpisodeSearchRequest, EpisodeTimelineRequest,
   VectorId as VectorIdType, VectorTarget,
   MemoryAccess,
+  MemoryEdge,
   MemoryId as MemoryIdType,
   MemoryKind,
   MemoryNamespace,
@@ -57,6 +61,7 @@ import type {
   RecallRequest,
   RememberEpisodeRequest,
   RememberRequest,
+  SemanticEdgeKind,
 } from './types.ts'
 
 export type * from './types.ts'
@@ -88,8 +93,8 @@ export {
 } from './storage.ts'
 export type { EpisodeRecord, MemoryRecord, VectorRecord } from './storage.ts'
 export {
-  ALTERNATIVE_WEIGHT, cosineSimilarity, episodeEmbeddingText, memoryEmbeddingText, memoryTokens, rankMemories,
-  scoreEpisodes, scoreMemories, tokenContainment,
+  ALTERNATIVE_WEIGHT, RRF_K, cosineSimilarity, episodeEmbeddingText, memoryEmbeddingText, memoryTokens, rankMemories,
+  reciprocalRankFusion, scoreEpisodes, scoreMemories, tokenContainment,
 } from './retrieval.ts'
 export type { ScoredEpisode, ScoredMemory } from './retrieval.ts'
 export { boundStatement, normalizeIdentifier, normalizeStatement } from './normalize.ts'
@@ -110,6 +115,8 @@ export {
   recordValue,
 } from './value.ts'
 export type { EpisodeValueInput, RecordValueInput } from './value.ts'
+export { DIRECTORY_SUMMARY_CHARS, directoryEntries, orderDirectory, renderDirectoryLine, renderDirectoryMarkdown } from './directory.ts'
+export type { DirectoryEntry, DirectorySection } from './directory.ts'
 export { WriteLockTimeoutError, withWriteLock } from './write-lock.ts'
 export type { WriteLockOptions } from './write-lock.ts'
 
@@ -132,6 +139,10 @@ export interface Config {
   maxValueBytes?: number | Volatile<number>
   /** Maximum stored records, including candidates, per owner and workspace. */
   maxRecordsPerWorkspace?: number | Volatile<number>
+  /** Maximum active records per owner and workspace; the lowest-value unpinned active record is demoted past it. */
+  maxActivePerWorkspace?: number | Volatile<number>
+  /** Maximum candidates per owner and workspace; the lowest-value candidate is deleted past it. */
+  maxCandidatesPerWorkspace?: number | Volatile<number>
   /** Maximum stored profile records, including candidates, per owner. */
   maxProfileRecords?: number | Volatile<number>
   /** Weight of vector similarity in a blended search score; `0` disables semantic ranking. */
@@ -162,6 +173,10 @@ export interface Config {
   candidateMinValue?: number | Volatile<number>
   /** Hours a candidate keeps its slot before a value below `candidateMinValue` may prune it. */
   candidateGraceHours?: number | Volatile<number>
+  /** Days an unconfirmed candidate is kept before it is deleted. */
+  candidateRetentionDays?: number | Volatile<number>
+  /** Days without use or update before an unpinned active record is demoted to a candidate. */
+  idleDemoteDays?: number | Volatile<number>
   /** Minimum milliseconds between medium change checks; `0` never re-reads another process's writes. */
   refreshIntervalMs?: number | Volatile<number>
   /** Milliseconds a write waits for another Host process's memory write lock. */
@@ -192,6 +207,10 @@ export interface MemoryLimits {
   readonly maxValueBytes: number
   /** Maximum stored records, including candidates, per owner and workspace. */
   readonly maxRecordsPerWorkspace: number
+  /** Maximum active records per owner and workspace; the lowest-value unpinned active record is demoted past it. */
+  readonly maxActivePerWorkspace: number
+  /** Maximum candidates per owner and workspace; the lowest-value candidate is deleted past it. */
+  readonly maxCandidatesPerWorkspace: number
   /** Maximum stored profile records, including candidates, per owner. */
   readonly maxProfileRecords: number
   /** Weight of vector similarity in a blended search score; `0` disables semantic ranking. */
@@ -222,6 +241,10 @@ export interface MemoryLimits {
   readonly candidateMinValue: number
   /** Hours a candidate keeps its slot before a value below `candidateMinValue` may prune it. */
   readonly candidateGraceHours: number
+  /** Days an unconfirmed candidate is kept before it is deleted. */
+  readonly candidateRetentionDays: number
+  /** Days without use or update before an unpinned active record is demoted to a candidate. */
+  readonly idleDemoteDays: number
   /** Minimum milliseconds between medium change checks; `0` never re-reads another process's writes. */
   readonly refreshIntervalMs: number
   /** Milliseconds a write waits for another Host process's memory write lock. */
@@ -253,13 +276,16 @@ function fieldList(values: readonly string[] | undefined, maxEntry: number, maxE
 }
 
 /** How a related record connects to the record one hop before it. */
-export type MemoryRelation = 'same-entity' | 'same-session' | 'same-key'
+export type MemoryRelation = 'same-entity' | 'same-session' | 'same-key' | SemanticEdgeKind
 
-/** Every edge a relation walk follows, in traversal order. */
-export const MEMORY_RELATIONS: readonly MemoryRelation[] = ['same-entity', 'same-session', 'same-key']
+/** Every structural edge a relation walk follows, in traversal order. */
+export const MEMORY_RELATIONS: readonly ('same-entity' | 'same-session' | 'same-key')[] = ['same-entity', 'same-session', 'same-key']
+
+/** Every typed semantic edge kind stored between memory records. */
+export const SEMANTIC_EDGE_KINDS: readonly SemanticEdgeKind[] = ['supersedes', 'contradicts', 'supports', 'depends_on']
 
 /** Whether another record of the view connects to the node the walk expands. */
-const RELATION_EDGES: Readonly<Record<MemoryRelation, (node: MemoryRecord, other: MemoryRecord) => boolean>> = {
+const RELATION_EDGES: Readonly<Record<'same-entity' | 'same-session' | 'same-key', (node: MemoryRecord, other: MemoryRecord) => boolean>> = {
   'same-entity': (node, other) => other.entity === node.entity,
   'same-session': (node, other) => other.source.sessionId === node.source.sessionId,
   'same-key': (node, other) => other.key === node.key,
@@ -305,12 +331,14 @@ export interface DuplicateMatch {
   readonly coverage: number
 }
 
-/** How often one stored object reached a search result in this Host run. */
-interface UsageCounter {
-  /** Times a search returned the object. */
-  readonly hits: number
-  /** Epoch milliseconds of the last such search; `0` before the first. */
-  readonly lastUsedAt: number
+/** What one lifecycle pass changed in a view; it is logged, never shown to a model. */
+export interface SettleReport {
+  /** Candidates stated at least twice that became active. */
+  readonly activated: number
+  /** Unconfirmed candidates older than `candidateRetentionDays` that were deleted. */
+  readonly archived: number
+  /** Unpinned active records idle longer than `idleDemoteDays` that became candidates. */
+  readonly demoted: number
 }
 
 /** Stored counts and capacity of one view, for human inspection. */
@@ -333,6 +361,18 @@ export interface MemoryStats {
   readonly oldestActiveUpdate: number | null
   /** Stored embedding vectors across owners and projects. */
   readonly vectors: number
+  /** Pending embedding jobs in the sidecar outbox; `0` when no sidecar is open. */
+  readonly outboxPending: number
+  /** Mounted embedding provider status, or `null` when no provider is mounted. */
+  readonly embeddings: {
+    readonly enabled: boolean
+    readonly model: string
+    readonly dimensions: number
+    readonly baseUrl?: string
+    readonly failures: number
+    readonly lastError?: string
+    readonly retryInMs?: number
+  } | null
 }
 
 /** Stable failure classes of {@link MemoryError}. */
@@ -349,6 +389,12 @@ export class MemoryError extends Error {
     super(message)
     this.name = 'MemoryError'
   }
+}
+
+/** The active form of a current record: confirmed now, and no longer marked as an idle demotion. */
+function activate(current: MemoryRecord, now: number): MemoryRecord {
+  const { demotedAt: _demotedAt, ...rest } = current
+  return { ...rest, status: 'active', updatedAt: now }
 }
 
 /** Newest first, then by identity, for a total order. */
@@ -395,10 +441,27 @@ function sameScope(left: MemoryScope, right: MemoryScope): boolean {
 
 /** Whether a view sees a record. */
 function visibleIn(view: MemoryView, record: MemoryRecord): boolean {
-  return record.owner === view.owner
-    && (record.scope.kind === 'profile'
-      ? view.profile !== false
-      : scopeProjectId(record.scope) === view.workspace?.id)
+  if (record.owner !== view.owner) return false
+  if (record.scope.kind === 'profile') return view.profile !== false
+  return inWorkspace(view, record)
+}
+
+/**
+ * Whether one workspace record belongs to the view's project directory.
+ *
+ * A record written before path-scoped identities carries no path and stays
+ * visible, so existing memory survives the tightening (compatibility
+ * conversion); a record with a path reaches only the directory it names.
+ * @param view - owner and optional project.
+ * @param record - record to place in the project.
+ * @returns whether the record is visible in this workspace.
+ */
+function inWorkspace(view: MemoryView, record: MemoryRecord): boolean {
+  const workspace = view.workspace
+  if (workspace === undefined || record.scope.kind !== 'workspace') return false
+  if (scopeProjectId(record.scope) !== workspace.id) return false
+  if (view.pathScoped !== true) return true
+  return record.scope.path === undefined || record.scope.path === workspace.path
 }
 
 /**
@@ -420,8 +483,19 @@ export function isDue(record: MemoryRecord): boolean {
 }
 
 /** Whether one record version is the current one. */
+/** Whether `recall()` may return a current record: an active one, or a candidate an idle demotion produced. */
+function searchable(record: MemoryRecord): boolean {
+  return record.status === 'active' || record.demotedAt !== undefined
+}
+
 function isCurrent(record: MemoryRecord): boolean {
   return record.validTo === undefined
+}
+
+/** Whether a record version was valid at `asOf` (epoch milliseconds). */
+function isValidAt(record: MemoryRecord, asOf: number): boolean {
+  const start = record.validFrom ?? record.occurredAt ?? record.createdAt
+  return start <= asOf && (record.validTo === undefined || record.validTo > asOf)
 }
 
 /** The account owner in force, or the reason no owner may be used. */
@@ -462,12 +536,14 @@ export function resolveMemoryLimits(config: Config): MemoryLimits {
     maxRecallResults: current(config.maxRecallResults) ?? 10,
     maxPinnedRecords: current(config.maxPinnedRecords) ?? 20,
     maxValueBytes: current(config.maxValueBytes) ?? 1024,
-    maxRecordsPerWorkspace: current(config.maxRecordsPerWorkspace) ?? 1000,
+    maxRecordsPerWorkspace: current(config.maxRecordsPerWorkspace) ?? 300,
+    maxActivePerWorkspace: current(config.maxActivePerWorkspace) ?? 200,
+    maxCandidatesPerWorkspace: current(config.maxCandidatesPerWorkspace) ?? 100,
     maxProfileRecords: current(config.maxProfileRecords) ?? 100,
     semanticWeight: current(config.semanticWeight) ?? 0.35,
     maxSemanticCandidates: current(config.maxSemanticCandidates) ?? 50,
     semanticFloor: current(config.semanticFloor) ?? 0.35,
-    maxEpisodesPerWorkspace: current(config.maxEpisodesPerWorkspace) ?? 500,
+    maxEpisodesPerWorkspace: current(config.maxEpisodesPerWorkspace) ?? 1000,
     maxEpisodeChars: current(config.maxEpisodeChars) ?? 8000,
     episodeRetentionDays: current(config.episodeRetentionDays) ?? 90,
     historySummaries: current(config.historySummaries) ?? 1,
@@ -478,11 +554,13 @@ export function resolveMemoryLimits(config: Config): MemoryLimits {
     summaryRetentionDays: current(config.summaryRetentionDays) ?? 365,
     candidateMinValue: current(config.candidateMinValue) ?? 20,
     candidateGraceHours: current(config.candidateGraceHours) ?? 72,
+    candidateRetentionDays: current(config.candidateRetentionDays) ?? 30,
+    idleDemoteDays: current(config.idleDemoteDays) ?? 90,
     refreshIntervalMs: current(config.refreshIntervalMs) ?? 1000,
     writeLockTimeoutMs: current(config.writeLockTimeoutMs) ?? 2000,
     writeLockStaleMs: current(config.writeLockStaleMs) ?? 30_000,
   }
-  for (const field of ['maxRecallResults', 'maxPinnedRecords', 'maxValueBytes', 'maxRecordsPerWorkspace', 'maxProfileRecords', 'maxSemanticCandidates', 'maxEpisodesPerWorkspace', 'maxEpisodeChars', 'episodeRetentionDays', 'maxVersionsPerRecord', 'summaryRetentionDays', 'candidateGraceHours', 'writeLockTimeoutMs', 'writeLockStaleMs'] as const) {
+  for (const field of ['maxRecallResults', 'maxPinnedRecords', 'maxValueBytes', 'maxRecordsPerWorkspace', 'maxActivePerWorkspace', 'maxCandidatesPerWorkspace', 'maxProfileRecords', 'maxSemanticCandidates', 'maxEpisodesPerWorkspace', 'maxEpisodeChars', 'episodeRetentionDays', 'maxVersionsPerRecord', 'summaryRetentionDays', 'candidateGraceHours', 'candidateRetentionDays', 'idleDemoteDays', 'writeLockTimeoutMs', 'writeLockStaleMs'] as const) {
     const value = limits[field]
     if (!Number.isSafeInteger(value) || value < 1) {
       throw new TypeError(`experimental-memory: ${field} must be a positive safe integer`)
@@ -518,12 +596,14 @@ export class MemoryService extends Service {
     maxRecallResults: z.number().step(1).min(1).max(50).default(10).volatile(),
     maxPinnedRecords: z.number().step(1).min(1).max(100).default(20).volatile(),
     maxValueBytes: z.number().step(1).min(16).max(16_384).default(1024).volatile(),
-    maxRecordsPerWorkspace: z.number().step(1).min(1).max(100_000).default(1000).volatile(),
+    maxRecordsPerWorkspace: z.number().step(1).min(1).max(100_000).default(300).volatile(),
+    maxActivePerWorkspace: z.number().step(1).min(1).max(100_000).default(200).volatile(),
+    maxCandidatesPerWorkspace: z.number().step(1).min(1).max(100_000).default(100).volatile(),
     maxProfileRecords: z.number().step(1).min(1).max(10_000).default(100).volatile(),
     semanticWeight: z.number().min(0).max(1).default(0.35).volatile(),
     maxSemanticCandidates: z.number().step(1).min(1).max(500).default(50).volatile(),
     semanticFloor: z.number().min(0).max(1).default(0.35).volatile(),
-    maxEpisodesPerWorkspace: z.number().step(1).min(1).max(10_000).default(500).volatile(),
+    maxEpisodesPerWorkspace: z.number().step(1).min(1).max(10_000).default(1000).volatile(),
     maxEpisodeChars: z.number().step(1).min(1).max(65_536).default(8000).volatile(),
     episodeRetentionDays: z.number().step(1).min(1).max(3650).default(90).volatile(),
     historySummaries: z.number().step(1).min(0).max(10).default(1).volatile(),
@@ -534,6 +614,8 @@ export class MemoryService extends Service {
     summaryRetentionDays: z.number().step(1).min(1).max(36_500).default(365).volatile(),
     candidateMinValue: z.number().min(0).max(100).default(20).volatile(),
     candidateGraceHours: z.number().step(1).min(1).max(720).default(72).volatile(),
+    candidateRetentionDays: z.number().step(1).min(1).max(3650).default(30).volatile(),
+    idleDemoteDays: z.number().step(1).min(1).max(3650).default(90).volatile(),
     refreshIntervalMs: z.number().step(1).min(0).max(3_600_000).default(1000).volatile(),
     writeLockTimeoutMs: z.number().step(1).min(1).max(600_000).default(2000).volatile(),
     writeLockStaleMs: z.number().step(1).min(1000).max(3_600_000).default(30_000).volatile(),
@@ -566,8 +648,10 @@ export class MemoryService extends Service {
   private readonly workspaces = new WeakMap<Session, Promise<string | undefined>>()
   /** Namespace resolvers in registration order; the first defined answer wins. */
   private readonly namespaceResolvers: MemoryNamespaceResolver[] = []
-  /** Search usage of this Host run, keyed by record or episode id; it never persists. */
-  private readonly usage = new Map<string, UsageCounter>()
+  /** Views this process already settled once after activation, keyed by owner and project identity. */
+  private readonly settledViews = new Set<string>()
+  /** In-memory semantic edges used when no SQLite sidecar is open. */
+  private readonly memoryEdges = new Map<string, MemoryEdge>()
 
   /**
    * @param ctx - Host context owning the storage domain.
@@ -721,10 +805,13 @@ export class MemoryService extends Service {
   }
 
   /**
-   * Remove one record from the sidecar.
+   * Remove one record from the sidecar and drop its in-memory semantic edges.
    * @param id - stored record identity.
    */
   private unindexRecord(id: MemoryIdType): void {
+    for (const [edgeKey, edge] of this.memoryEdges) {
+      if (edge.fromId === id || edge.toId === id) this.memoryEdges.delete(edgeKey)
+    }
     if (this.index === undefined) return
     try {
       this.index.deleteRecord(id)
@@ -732,6 +819,40 @@ export class MemoryService extends Service {
       /* v8 ignore next -- contained by disableIndex */
       this.disableIndex(error)
     }
+  }
+
+  /** Store one typed semantic edge in the sidecar when open, otherwise in memory. */
+  private storeEdge(edge: MemoryEdge): void {
+    const key = `${edge.fromId}\u0000${edge.toId}\u0000${edge.kind}`
+    this.memoryEdges.set(key, edge)
+    if (this.index === undefined) return
+    try {
+      this.index.putEdge(edge)
+    } catch (error: unknown) {
+      /* v8 ignore next -- contained by disableIndex */
+      this.disableIndex(error)
+    }
+  }
+
+  /** Read every semantic edge incident on one record from the sidecar or in-memory map. */
+  private incidentEdges(id: MemoryIdType): readonly MemoryEdge[] {
+    if (this.index !== undefined) {
+      try {
+        return this.index.edgesOf(id)
+      } catch (error: unknown) {
+        /* v8 ignore next -- contained by disableIndex */
+        this.disableIndex(error)
+      }
+    }
+    const list: MemoryEdge[] = []
+    for (const edge of this.memoryEdges.values()) {
+      if (edge.fromId === id || edge.toId === id) list.push(edge)
+    }
+    list.sort((left, right) => right.createdAt - left.createdAt
+      || left.fromId.localeCompare(right.fromId)
+      || left.toId.localeCompare(right.toId)
+      || left.kind.localeCompare(right.kind))
+    return list
   }
 
   /**
@@ -822,9 +943,10 @@ export class MemoryService extends Service {
       for (const job of pending) {
         const record = job.target === 'record' ? this.records.get(MemoryId(job.objectId)) : undefined
         const episode = job.target === 'episode' ? this.episodes.get(EpisodeId(job.objectId)) : undefined
-        /* v8 ignore next 4 -- a queued object removed before its drain needs storage fault injection. */
+        /* v8 ignore next 5 -- a queued object removed before its drain needs storage fault injection. */
         if (record === undefined && episode === undefined) {
-          index.completeEmbedding(job.seq)
+          if (job.target === 'record') index.deleteRecord(job.objectId)
+          else index.deleteEpisode(job.objectId)
           continue
         }
         jobs.push({
@@ -832,8 +954,11 @@ export class MemoryService extends Service {
           text: record === undefined ? episodeEmbeddingText(episode as EpisodeRecord) : memoryEmbeddingText(record),
         })
       }
-      /* v8 ignore next -- every queued object was removed before its drain. */
-      if (jobs.length === 0) return
+      /* v8 ignore next 4 -- every queued object was removed before its drain. */
+      if (jobs.length === 0) {
+        if (index.outboxCount() > 0) this.scheduleEmbedding(0)
+        return
+      }
       const controller = new AbortController()
       this.embeddingAbort = controller
       const vectors = await embeddings.embed({ texts: jobs.map(entry => entry.text), signal: controller.signal })
@@ -874,7 +999,9 @@ export class MemoryService extends Service {
     const workspace = view.workspace
     if (workspace === undefined) return []
     return this.allEpisodes()
-      .filter(record => record.owner === view.owner && scopeProjectId(record.scope) === workspace.id)
+      .filter(record => record.owner === view.owner
+        && scopeProjectId(record.scope) === workspace.id
+        && (view.pathScoped !== true || record.scope.path === undefined || record.scope.path === workspace.path))
       .sort((left, right) => right.createdAt - left.createdAt || left.id.localeCompare(right.id))
   }
 
@@ -893,31 +1020,48 @@ export class MemoryService extends Service {
     text: string,
     alternatives: readonly string[] | undefined,
     kind: MemoryKind | undefined,
-  ): Promise<MemoryRecord[]> {
+    asOf: number | undefined,
+  ): Promise<{
+    readonly records: MemoryRecord[]
+    readonly ftsIds: readonly string[]
+    readonly vecIds: readonly string[]
+    readonly queryVector?: Float32Array
+  }> {
     const index = this.index
-    if (index === undefined) {
-      return this.all().filter(record => visibleIn(view, record)
-        && isCurrent(record) && record.status === 'active' && (kind === undefined || record.kind === kind))
+    // Point-in-time queries read historical versions that the live sidecar does not hold.
+    if (index === undefined || asOf !== undefined) {
+      const records = this.all().filter(record => visibleIn(view, record)
+        && (asOf === undefined ? isCurrent(record) : isValidAt(record, asOf))
+        && searchable(record)
+        && (kind === undefined || record.kind === kind))
+      return { records, ftsIds: [], vecIds: [] }
     }
     const embeddings = this.ctx.get('embeddings')
     const semantic = embeddings !== undefined && embeddings.enabled
       && this.limits.semanticWeight > 0 && memoryTokens(text).length > 0
-    const lexicalLimit = semantic ? Math.max(this.limits.maxRecallResults, 1) : this.limits.maxSemanticCandidates
-    const ids = new Set(index.searchRecordIds({
+    const lexicalLimit = semantic
+      ? Math.max(this.limits.maxRecallResults * 2, this.limits.maxSemanticCandidates)
+      : this.limits.maxSemanticCandidates
+    const ftsIds = index.searchRecordIds({
       view,
       text,
       limit: lexicalLimit,
       ...alternatives === undefined ? {} : { alternatives },
       ...kind === undefined ? {} : { kind },
-    }))
+    })
+    const ids = new Set(ftsIds)
+    let vecIds: string[] = []
+    let queryVector: Float32Array | undefined
     if (embeddings !== undefined && semantic) {
       try {
         const [query] = await embeddings.embed({ texts: [text] })
-        /* v8 ignore next 5 -- a provider returning no query vector leaves lexical candidates. */
+        /* v8 ignore next 6 -- a provider returning no query vector leaves lexical candidates. */
         if (query !== undefined) {
-          for (const id of index.nearestRecordIds(
-            view, query, Math.max(this.limits.maxSemanticCandidates - lexicalLimit, 1), embeddings.model,
-          )) ids.add(id)
+          queryVector = query
+          vecIds = index.nearestRecordIds(
+            view, query, this.limits.maxSemanticCandidates, embeddings.model,
+          )
+          for (const id of vecIds) ids.add(id)
         }
       /* v8 ignore next 3 -- a failed query embedding leaves lexical candidates. */
       } catch (error: unknown) {
@@ -925,29 +1069,46 @@ export class MemoryService extends Service {
         this.ctx.logger.warn(`experimental-memory: semantic candidates unavailable: ${String(error)}`)
       }
     }
-    return [...ids].flatMap((id) => {
+    // The sidecar index lists active rows only; a demoted candidate joins the
+    // candidates when the query matches its words lexically.
+    for (const record of this.all()) {
+      if (!visibleIn(view, record) || !isCurrent(record) || record.demotedAt === undefined) continue
+      if (kind !== undefined && record.kind !== kind) continue
+      if (scoreMemories([record], text, alternatives)[0]?.score === 0) continue
+      ids.add(record.id)
+    }
+    const records = [...ids].flatMap((id) => {
       const record = this.records.get(MemoryId(id))
       /* v8 ignore next 2 -- a stale sidecar row resolves to no record */
       if (record === undefined) return []
       return [record]
     })
+    return { records, ftsIds, vecIds, ...queryVector === undefined ? {} : { queryVector } }
   }
 
   /**
    * Candidate episodes for one search, from the sidecar when it is open and
    * from the visible episodes otherwise.
    * @param request - view, text, alternatives, kind/time filters, session exclusion, and limit.
-   * @returns candidate episodes.
+   * @returns candidate episodes plus independent FTS5 and vector rank lists when the sidecar ran.
    */
-  private async episodeCandidates(request: EpisodeSearchRequest): Promise<EpisodeRecord[]> {
+  private async episodeCandidates(
+    request: EpisodeSearchRequest,
+  ): Promise<{
+    readonly records: EpisodeRecord[]
+    readonly ftsIds: readonly string[]
+    readonly vecIds: readonly string[]
+    readonly queryVector?: Float32Array
+  }> {
     const view = request.view
-    if (view.workspace === undefined) return []
+    if (view.workspace === undefined) return { records: [], ftsIds: [], vecIds: [] }
     const { kinds, since, until } = request
     if (this.index === undefined) {
-      return this.visibleEpisodes(view).filter(record =>
+      const records = this.visibleEpisodes(view).filter(record =>
         (kinds === undefined || kinds.includes(record.kind))
         && (since === undefined || record.createdAt >= since)
         && (until === undefined || record.createdAt <= until))
+      return { records, ftsIds: [], vecIds: [] }
     }
     const index = this.index
     const embeddings = this.ctx.get('embeddings')
@@ -959,8 +1120,8 @@ export class MemoryService extends Service {
       : Math.min(requested * 2, this.limits.maxSemanticCandidates)
     const semantic = embeddings !== undefined && embeddings.enabled
       && this.limits.semanticWeight > 0 && memoryTokens(request.text).length > 0
-    const lexicalLimit = semantic ? Math.max(resultLimit, 1) : this.limits.maxSemanticCandidates
-    const ids = new Set(index.searchEpisodeIds({
+    const lexicalLimit = semantic ? Math.max(resultLimit * 2, this.limits.maxSemanticCandidates) : this.limits.maxSemanticCandidates
+    const ftsIds = index.searchEpisodeIds({
       view,
       text: request.text,
       limit: lexicalLimit,
@@ -968,15 +1129,20 @@ export class MemoryService extends Service {
       ...kinds === undefined ? {} : { kinds },
       ...since === undefined ? {} : { since },
       ...until === undefined ? {} : { until },
-    }))
+    })
+    const ids = new Set(ftsIds)
+    let vecIds: string[] = []
+    let queryVector: Float32Array | undefined
     if (embeddings !== undefined && semantic) {
       try {
         const [query] = await embeddings.embed({ texts: [request.text] })
-        /* v8 ignore next 5 -- a provider returning no query vector leaves lexical candidates. */
+        /* v8 ignore next 6 -- a provider returning no query vector leaves lexical candidates. */
         if (query !== undefined) {
-          for (const id of index.nearestEpisodeIds(
-            view, query, Math.max(this.limits.maxSemanticCandidates - lexicalLimit, 1), embeddings.model,
-          )) ids.add(id)
+          queryVector = query
+          vecIds = index.nearestEpisodeIds(
+            view, query, this.limits.maxSemanticCandidates, embeddings.model,
+          )
+          for (const id of vecIds) ids.add(id)
         }
       /* v8 ignore next 3 -- a failed query embedding leaves lexical candidates. */
       } catch (error: unknown) {
@@ -984,12 +1150,13 @@ export class MemoryService extends Service {
         this.ctx.logger.warn(`experimental-memory: semantic episode candidates unavailable: ${String(error)}`)
       }
     }
-    return [...ids].flatMap((id) => {
+    const records = [...ids].flatMap((id) => {
       const record = this.episodes.get(EpisodeId(id))
       /* v8 ignore next 2 -- a stale sidecar row resolves to no episode */
       if (record === undefined) return []
       return [record]
     })
+    return { records, ftsIds, vecIds, ...queryVector === undefined ? {} : { queryVector } }
   }
 
   private get records() {
@@ -1103,19 +1270,23 @@ export class MemoryService extends Service {
     const path = subject.session === undefined
       ? await this.canonicalPath(subject.header.cwd)
       : await this.workspaceOf(subject.session)
+    let view: MemoryView
     if (namespace !== undefined) {
-      const base = { owner, ...(namespace.includeProfile ? {} : { profile: false }) } satisfies MemoryView
-      return {
-        kind: 'available',
-        view: path === undefined
-          ? base
-          : { ...base, workspace: { id: brandString<ProjectIdType>(namespace.namespace), path } },
-      }
+      const base = {
+        owner,
+        ...(namespace.includeProfile ? {} : { profile: false }),
+        ...(namespace.disabled ? { disabled: true } : {}),
+        ...(namespace.pathScoped ? { pathScoped: true } : {}),
+        ...(namespace.purpose === undefined ? {} : { purpose: namespace.purpose }),
+      } satisfies MemoryView
+      view = path === undefined
+        ? base
+        : { ...base, workspace: { id: brandString<ProjectIdType>(namespace.namespace), path } }
+    } else {
+      view = path === undefined ? { owner } : { owner, workspace: await this.workspaceFor(path) }
     }
-    return {
-      kind: 'available',
-      view: path === undefined ? { owner } : { owner, workspace: await this.workspaceFor(path) },
-    }
+    this.settleOnce(view)
+    return { kind: 'available', view }
   }
 
   /** Canonical directory of one persisted header, or undefined when it is absent or unavailable. */
@@ -1152,12 +1323,11 @@ export class MemoryService extends Service {
     const resolved = this.owner()
     if (resolved.kind !== 'available') return unavailableAccess(resolved)
     const canonical = await realpath(path).then(resolved => resolved, () => undefined)
-    return {
-      kind: 'available',
-      view: canonical === undefined
-        ? { owner: resolved.owner }
-        : { owner: resolved.owner, workspace: await this.workspaceFor(canonical) },
-    }
+    const view: MemoryView = canonical === undefined
+      ? { owner: resolved.owner }
+      : { owner: resolved.owner, workspace: await this.workspaceFor(canonical) }
+    this.settleOnce(view)
+    return { kind: 'available', view }
   }
 
   /**
@@ -1429,6 +1599,10 @@ export class MemoryService extends Service {
     const previous = records.find(record => record.entity === entity && record.key === key)
     // A person stating the same candidate again strengthens it instead of adding a second copy:
     // repetition is the strongest evidence that a pending statement is worth confirming.
+    // Restating an active record's own statement as a candidate changes nothing:
+    // the repetition already carried it past the activation rule.
+    if (previous !== undefined && previous.status === 'active' && request.status === 'candidate'
+      && normalizeStatement(previous.value) === value) return previous
     if (previous !== undefined && previous.status === 'candidate' && request.status === 'candidate'
       && normalizeStatement(previous.value) === value) {
       const bumped = await this.records.update(previous.id, current => ({
@@ -1437,22 +1611,21 @@ export class MemoryService extends Service {
         updatedAt: Date.now(),
       }))
       this.indexRecord(bumped)
-      return bumped
+      // A second statement may have satisfied the activation rule.
+      await this.settleNow(this.viewOfScope(request.owner, scope))
+      return this.visible(this.viewOfScope(request.owner, scope), bumped.id) ?? bumped
     }
     if (previous === undefined) {
-      const limit = scope.kind === 'profile' ? this.limits.maxProfileRecords : this.limits.maxRecordsPerWorkspace
-      if (records.length >= limit) {
-        const freed = await this.evictLowestValueRecord(request.owner, scope, records, now)
-        if (!freed) {
-          throw new MemoryError(
-            scope.kind === 'profile'
-              ? `the profile already stores ${limit} memories; delete unused ones first`
-              : `this workspace already stores ${limit} memories; delete unused ones first`,
-            scope.kind === 'profile' ? 'profile-full' : 'workspace-full',
-          )
+      if (scope.kind === 'profile') {
+        const limit = this.limits.maxProfileRecords
+        if (records.length >= limit && !(await this.evictLowestValueRecord(request.owner, scope, records, now))) {
+          throw new MemoryError(`the profile already stores ${limit} memories; delete unused ones first`, 'profile-full')
         }
+      } else {
+        await this.makeWorkspaceRoom(request, scope, now)
       }
     }
+    const effectiveFrom = request.validFrom ?? request.occurredAt ?? now
     const record: MemoryRecord = {
       id: MemoryId(`memory-${randomUUID()}`),
       owner: request.owner,
@@ -1463,22 +1636,26 @@ export class MemoryService extends Service {
       value,
       status: request.status,
       pinned: request.status === 'active' && scope.kind === 'workspace' && request.pinned,
-      validFrom: now,
+      validFrom: effectiveFrom,
+      ...request.occurredAt === undefined ? {} : { occurredAt: request.occurredAt },
       createdAt: now,
       updatedAt: now,
+      hits: 0,
       ...request.proposalFor === undefined ? {} : { proposalFor: request.proposalFor },
       source: request.source,
     }
     await this.records.put(record.id, record)
     this.indexRecord(record)
     if (previous !== undefined) {
-      const closed: MemoryRecord = { ...previous, validTo: now, supersededBy: record.id, updatedAt: now }
+      const closed: MemoryRecord = { ...previous, validTo: effectiveFrom, supersededBy: record.id, updatedAt: now }
       await this.records.put(closed.id, closed)
       this.unindexRecord(closed.id)
+      this.storeEdge({ fromId: record.id, toId: closed.id, kind: 'supersedes', createdAt: now })
       await this.dropVector('fact', closed.id)
       await this.pruneVersions(request.owner, scope, entity, key, now)
     }
-    return record
+    await this.settleNow(this.viewOfScope(request.owner, scope))
+    return this.visible(this.viewOfScope(request.owner, scope), record.id) ?? record
   }
 
 
@@ -1572,13 +1749,15 @@ export class MemoryService extends Service {
    * Rank the view's active records against free text. A mounted embedding
    * provider blends vector similarity into the lexical score for the strongest
    * candidates; without one, or when the provider fails, ranking stays lexical.
-   * Returned records count as used, which raises their value score.
+   * Returned records are marked used ({@link markUsed}), which raises their value score.
    * @param request - view, query text, optional alternative wordings, kind filter, and cancellation.
    * @returns at most `maxRecallResults` records, best match first.
    */
   async recall(request: RecallRequest): Promise<readonly MemoryRecord[]> {
     const records = await this.rankRecall(request)
-    this.noteUsage(records.map(record => record.id))
+    if (request.recordUsage !== false) {
+      await this.markUsed(request.view, records.map(record => record.id))
+    }
     return records
   }
 
@@ -1589,13 +1768,18 @@ export class MemoryService extends Service {
    */
   private async rankRecall(request: RecallRequest): Promise<readonly MemoryRecord[]> {
     await this.refresh()
-    const candidates = await this.recallCandidates(request.view, request.text, request.alternatives, request.kind)
+    const {
+      records: candidates,
+      ftsIds,
+      vecIds,
+      queryVector,
+    } = await this.recallCandidates(request.view, request.text, request.alternatives, request.kind, request.asOf)
     const ranked = scoreMemories(candidates, request.text, request.alternatives)
     const limit = this.limits.maxRecallResults
     const lexical = (): MemoryRecord[] => ranked.slice(0, limit).map(entry => entry.record)
     const embeddings = this.ctx.get('embeddings')
     const { semanticWeight, semanticFloor, maxSemanticCandidates } = this.limits
-    if (embeddings === undefined || ! embeddings.enabled
+    if (embeddings === undefined || !embeddings.enabled
       || semanticWeight === 0 || memoryTokens(request.text).length === 0) return lexical()
     // An empty lexical result still offers recency-ordered candidates, so a
     // paraphrase with no shared words can reach the semantic comparison. When
@@ -1613,33 +1797,68 @@ export class MemoryService extends Service {
     try {
       const cached = pool.map(entry => this.cachedVector('fact', entry.record.id, model, entry.record.updatedAt))
       const missing = cached.flatMap((vector, index) => vector === undefined ? [index] : [])
-      const vectors = await embeddings.embed({
-        texts: [request.text, ...missing.map((index) => {
-          const record = pool[index]?.record
-          /* v8 ignore next 2 -- every missing index comes from the same pool */
-          if (record === undefined) throw new Error('semantic candidate disappeared')
-          return memoryEmbeddingText(record)
-        })],
-        ...request.signal === undefined ? {} : { signal: request.signal },
-      })
-      const [query, ...computed] = vectors
-      if (query === undefined || computed.length !== missing.length) {
-        throw new Error(`the embedding provider returned ${vectors.length} vectors for ${missing.length + 1} inputs`)
+      let query = queryVector
+      let computed: readonly Float32Array[] = []
+      if (query === undefined || missing.length > 0) {
+        const textsToEmbed = [
+          ...query === undefined ? [request.text] : [],
+          ...missing.map((index) => {
+            const record = pool[index]?.record
+            /* v8 ignore next 2 -- every missing index comes from the same pool */
+            if (record === undefined) throw new Error('semantic candidate disappeared')
+            return memoryEmbeddingText(record)
+          }),
+        ]
+        const vectors = await embeddings.embed({
+          texts: textsToEmbed,
+          ...request.signal === undefined ? {} : { signal: request.signal },
+        })
+        if (vectors.length !== textsToEmbed.length) {
+          throw new Error(`the embedding provider returned ${vectors.length} vectors for ${textsToEmbed.length} inputs`)
+        }
+        if (query === undefined) {
+          query = vectors[0]
+          computed = vectors.slice(1)
+        } else {
+          computed = vectors
+        }
       }
+      /* v8 ignore next -- length check above guarantees query is defined */
+      if (query === undefined) throw new Error('the embedding provider returned no query vector')
       const recordVectors = [...cached]
       for (const [position, index] of missing.entries()) recordVectors[index] = computed[position]
-      const blended = pool.map((entry, index) => {
+      const scored = pool.map((entry, index) => {
         const recordVector = recordVectors[index]
         /* v8 ignore next -- every pool entry has a cached or freshly computed vector */
         if (recordVector === undefined) throw new Error('the embedding provider returned no vector for one record')
         const similarity = cosineSimilarity(query, recordVector)
-        return {
-          record: entry.record,
-          lexical: entry.score,
-          score: (1 - semanticWeight) * entry.score + semanticWeight * Math.max(0, similarity),
-          similarity,
-        }
+        return { record: entry.record, lexical: entry.score, similarity }
       }).filter(entry => entry.lexical > 0 || entry.similarity >= semanticFloor)
+      const lexicalOrder = ftsIds.length > 0
+        ? ftsIds
+        : [...scored].filter(entry => entry.lexical > 0)
+          .sort((left, right) => right.lexical - left.lexical
+            || right.record.updatedAt - left.record.updatedAt
+            || left.record.id.localeCompare(right.record.id))
+          .map(entry => entry.record.id)
+      const semanticOrder = vecIds.length > 0
+        ? vecIds
+        : [...scored].filter(entry => entry.similarity >= semanticFloor)
+          .sort((left, right) => right.similarity - left.similarity
+            || right.record.updatedAt - left.record.updatedAt
+            || left.record.id.localeCompare(right.record.id))
+          .map(entry => entry.record.id)
+      const rrf = reciprocalRankFusion([
+        { ids: lexicalOrder, weight: 1 - semanticWeight },
+        { ids: semanticOrder, weight: semanticWeight },
+      ])
+      const blended = scored.map((entry) => {
+        // Combine RRF rank fusion with raw lexical/semantic signal and a mild usage tie-breaker.
+        const rrfScore = rrf.get(entry.record.id) ?? 0
+        const directScore = (1 - semanticWeight) * entry.lexical + semanticWeight * Math.max(0, entry.similarity)
+        const usageBoost = Math.min(entry.record.hits, 10) * 0.0005
+        return { ...entry, score: rrfScore * RRF_K + directScore + usageBoost }
+      })
       blended.sort((left, right) => right.score - left.score
         || right.record.updatedAt - left.record.updatedAt
         || left.record.id.localeCompare(right.record.id))
@@ -1659,8 +1878,84 @@ export class MemoryService extends Service {
   }
 
   /**
-   * Walk the relations of one active record: records about the same subject,
-   * records written in the same Session, and records sharing the attribute.
+   * Link two visible memory records with a typed semantic edge (`supersedes`,
+   * `contradicts`, `supports`, `depends_on`). Both endpoints must exist in the
+   * view and differ; a missing or cross-view endpoint returns `undefined`.
+   * @param view - owner and optional workspace that must see both records.
+   * @param fromId - source record identity.
+   * @param toId - target record identity.
+   * @param kind - semantic relationship from `fromId` to `toId`.
+   * @param note - optional short explanation.
+   * @returns the stored edge, or `undefined` when either endpoint is outside the view or equal.
+   */
+  link(
+    view: MemoryView,
+    fromId: MemoryIdType,
+    toId: MemoryIdType,
+    kind: SemanticEdgeKind,
+    note?: string,
+  ): MemoryEdge | undefined {
+    if (fromId === toId) return undefined
+    const source = this.visible(view, fromId)
+    const target = this.visible(view, toId)
+    if (source === undefined || target === undefined) return undefined
+    const trimmed = note === undefined ? undefined : normalizeStatement(note)
+    const edge: MemoryEdge = {
+      fromId,
+      toId,
+      kind,
+      ...trimmed === undefined || trimmed === '' ? {} : { note: boundStatement(trimmed, 200) },
+      createdAt: Date.now(),
+    }
+    this.storeEdge(edge)
+    return edge
+  }
+
+  /**
+   * Remove one typed semantic edge between two visible memory records.
+   * @param view - owner and optional workspace that must see both records.
+   * @param fromId - source record identity.
+   * @param toId - target record identity.
+   * @param kind - edge kind to remove; omitted removes every kind between the pair.
+   * @returns whether at least one edge was removed.
+   */
+  unlink(view: MemoryView, fromId: MemoryIdType, toId: MemoryIdType, kind?: SemanticEdgeKind): boolean {
+    if (this.visible(view, fromId) === undefined || this.visible(view, toId) === undefined) return false
+    let removed = 0
+    for (const [edgeKey, edge] of this.memoryEdges) {
+      if (edge.fromId === fromId && edge.toId === toId && (kind === undefined || edge.kind === kind)) {
+        this.memoryEdges.delete(edgeKey)
+        removed += 1
+      }
+    }
+    if (this.index !== undefined) {
+      try {
+        removed = Math.max(removed, this.index.deleteEdge(fromId, toId, kind))
+      } catch (error: unknown) {
+        /* v8 ignore next -- contained by disableIndex */
+        this.disableIndex(error)
+      }
+    }
+    return removed > 0
+  }
+
+  /**
+   * Read every semantic edge incident on one visible record whose opposite
+   * endpoint is also visible in the view.
+   * @param view - owner and optional workspace that bound visibility.
+   * @param id - record identity.
+   * @returns incident edges, newest first; empty when the record is outside the view.
+   */
+  edges(view: MemoryView, id: MemoryIdType): readonly MemoryEdge[] {
+    if (this.visible(view, id) === undefined) return []
+    return this.incidentEdges(id).filter(edge =>
+      this.visible(view, edge.fromId) !== undefined && this.visible(view, edge.toId) !== undefined)
+  }
+
+  /**
+   * Walk the relations of one active record: explicit typed semantic edges
+   * first (`supersedes`, `contradicts`, `supports`, `depends_on`), then
+   * structural links (same subject, same Session, same attribute).
    * Every hop reads only the view, so nothing of another owner or workspace is
    * reached. A candidate, or a record outside the view, reaches nothing.
    * @param view - owner and optional workspace that bound the walk.
@@ -1676,12 +1971,24 @@ export class MemoryService extends Service {
     const seed = this.visible(view, id)
     if (seed?.status !== 'active') return []
     const active = this.all().filter(record => visibleIn(view, record) && isCurrent(record) && record.status === 'active')
+    const activeById = new Map(active.map(record => [record.id, record]))
     const visited = new Set<MemoryIdType>([seed.id])
     const reached: RelatedMemory[] = []
     let frontier: readonly MemoryRecord[] = [seed]
     for (let hop = 1; hop <= depth && reached.length < this.limits.maxRecallResults; hop += 1) {
       const next: MemoryRecord[] = []
       for (const node of frontier) {
+        // Explicit typed semantic edges take priority over structural matches.
+        for (const edge of this.incidentEdges(node.id)) {
+          if (reached.length >= this.limits.maxRecallResults) break
+          const neighbourId = edge.fromId === node.id ? edge.toId : edge.fromId
+          if (visited.has(neighbourId)) continue
+          const neighbour = activeById.get(neighbourId)
+          if (neighbour === undefined) continue
+          visited.add(neighbour.id)
+          reached.push({ record: neighbour, depth: hop, via: edge.kind })
+          next.push(neighbour)
+        }
         for (const via of MEMORY_RELATIONS) {
           const connects = RELATION_EDGES[via]
           for (const record of active.filter(other => !visited.has(other.id) && connects(node, other)).sort(newestFirst)) {
@@ -1709,23 +2016,26 @@ export class MemoryService extends Service {
     return Math.min(this.related(view, record.id, 1).length, RELATED_COUNT_CAP)
   }
 
-  /** Usage signals of one stored object in this Host run. */
-  private usageOf(id: string): UsageCounter {
-    return this.usage.get(id) ?? { hits: 0, lastUsedAt: 0 }
-  }
-
   /**
-   * Count the objects one search returned as used, so the next value score
-   * favors what this person actually reaches for.
-   * @param ids - identities of the returned records or episodes.
+   * Count the records one search returned as used, so the next value score
+   * favors what this person actually reaches for. The count is durable: it
+   * survives a restart and reaches every Host process sharing the home. At
+   * most `maxRecallResults` records are written per call, and records the
+   * view does not see are skipped.
+   * @param view - owner and optional workspace the search ran in.
+   * @param ids - identities of the returned records.
    */
-  private noteUsage(ids: readonly string[]): void {
+  async markUsed(view: MemoryView, ids: readonly MemoryIdType[]): Promise<void> {
     if (ids.length === 0) return
-    const now = Date.now()
-    for (const id of ids) {
-      const previous = this.usageOf(id)
-      this.usage.set(id, { hits: previous.hits + 1, lastUsedAt: now })
-    }
+    await this.serializeWrite(async () => {
+      const now = Date.now()
+      for (const id of ids.slice(0, this.limits.maxRecallResults)) {
+        const record = this.visible(view, id)
+        if (record === undefined || !isCurrent(record)) continue
+        const used = await this.records.update(id, current => ({ ...current, hits: current.hits + 1, lastUsedAt: now }))
+        this.indexRecord(used)
+      }
+    })
   }
 
   /**
@@ -1736,20 +2046,16 @@ export class MemoryService extends Service {
    * @returns the record's value from 0 to 100.
    */
   private scoreRecord(view: MemoryView, record: MemoryRecord, now: number): number {
-    const usage = this.usageOf(record.id)
     return recordValue({
       record,
       relatedCount: record.status === 'active' ? this.relatedCount(view, record) : 0,
-      hits: usage.hits,
-      lastUsedAt: usage.lastUsedAt,
       now,
     })
   }
 
-  /** Score one episode against this run's usage signals. */
+  /** Score one episode; episodes keep no usage, so only their stored fields count. */
   private scoreEpisode(episode: EpisodeRecord, now: number): number {
-    const usage = this.usageOf(episode.id)
-    return episodeValue({ episode, hits: usage.hits, lastUsedAt: usage.lastUsedAt, now })
+    return episodeValue({ episode, hits: 0, lastUsedAt: 0, now })
   }
 
   /** The view one owner and scope resolve to, for scoring a write's own neighbours. */
@@ -1850,6 +2156,8 @@ export class MemoryService extends Service {
     const current = records.filter(isCurrent)
     const active = current.filter(record => record.status === 'active')
     const workspace = current.filter(record => record.scope.kind === 'workspace')
+    const embeddings = this.ctx.get('embeddings')
+    const usage = embeddings?.usage
     return {
       total: current.length,
       active: active.length,
@@ -1865,6 +2173,18 @@ export class MemoryService extends Service {
         : { stored: workspace.length, limit: this.limits.maxRecordsPerWorkspace },
       oldestActiveUpdate: active.length === 0 ? null : Math.min(...active.map(record => record.updatedAt)),
       vectors: this.index?.vectorCount() ?? this.allVectors().length,
+      outboxPending: this.index?.outboxCount() ?? 0,
+      embeddings: embeddings === undefined
+        ? null
+        : {
+          enabled: embeddings.enabled,
+          model: embeddings.model,
+          dimensions: embeddings.dimensions,
+          ...embeddings.baseUrl === undefined ? {} : { baseUrl: embeddings.baseUrl },
+          failures: usage?.failures ?? 0,
+          ...usage?.lastError === undefined ? {} : { lastError: usage.lastError },
+          ...usage?.retryInMs === undefined ? {} : { retryInMs: usage.retryInMs },
+        },
     }
   }
 
@@ -1894,12 +2214,7 @@ export class MemoryService extends Service {
     if (target === undefined) return false
     const versions = this.all().filter(record => record.owner === target.owner && sameScope(record.scope, target.scope)
       && record.entity === target.entity && record.key === target.key)
-    for (const record of versions) {
-      await this.records.delete(record.id)
-      this.unindexRecord(record.id)
-      this.usage.delete(record.id)
-      await this.dropVector('fact', record.id)
-    }
+    for (const record of versions) await this.removeRecord(record)
     return true
   }
 
@@ -1932,7 +2247,7 @@ export class MemoryService extends Service {
     const record = this.visible(view, id)
     if (record === undefined || !isCurrent(record) || record.status !== 'candidate') return undefined
     if (record.proposalFor !== undefined) return await this.acceptProposal(view, record, record.proposalFor)
-    const updated = await this.records.update(id, current => ({ ...current, status: 'active', updatedAt: Date.now() }))
+    const updated = await this.records.update(id, current => activate(current, Date.now()))
     this.indexRecord(updated)
     return updated
   }
@@ -1949,7 +2264,7 @@ export class MemoryService extends Service {
   private async acceptProposal(view: MemoryView, proposal: MemoryRecord, targetId: MemoryIdType): Promise<MemoryRecord> {
     const target = this.visible(view, targetId)
     if (target === undefined || !isCurrent(target)) {
-      const activated = await this.records.update(proposal.id, current => ({ ...current, status: 'active', updatedAt: Date.now() }))
+      const activated = await this.records.update(proposal.id, current => activate(current, Date.now()))
       this.indexRecord(activated)
       return activated
     }
@@ -2145,6 +2460,7 @@ export class MemoryService extends Service {
       }
       outcomes.push({ recordId, episodeIds: members.map(member => member.id), entity, key, value })
     }
+    await this.settle(view)
     return outcomes
   }
 
@@ -2200,7 +2516,6 @@ export class MemoryService extends Service {
     if (!(await this.archive('episode', victim.record))) return false
     await this.episodes.delete(victim.record.id)
     this.unindexEpisode(victim.record.id)
-    this.usage.delete(victim.record.id)
     await this.dropVector('episode', victim.record.id)
     return true
   }
@@ -2233,10 +2548,7 @@ export class MemoryService extends Service {
       if (now - record.updatedAt < grace) continue
       if (this.scoreRecord(view, record, now) >= floor) continue
       if (!(await this.archive('record', record))) continue
-      await this.records.delete(record.id)
-      this.unindexRecord(record.id)
-      this.usage.delete(record.id)
-      await this.dropVector('fact', record.id)
+      await this.removeRecord(record)
     }
   }
 
@@ -2268,12 +2580,223 @@ export class MemoryService extends Service {
         && entry.value < MIN_ACTIVE_EVICTION_VALUE)
     if (victim === undefined) return false
     if (!(await this.archive('record', victim.record))) return false
-    await this.records.delete(victim.record.id)
-    this.unindexRecord(victim.record.id)
-    this.usage.delete(victim.record.id)
-    await this.dropVector('fact', victim.record.id)
+    await this.removeRecord(victim.record)
     return true
   }
+
+  /**
+   * Delete every stored trace of one current record without a cold-archive
+   * copy: the row, its search-index row, and its cached vector.
+   * @param record - current record to delete.
+   */
+  private async removeRecord(record: MemoryRecord): Promise<void> {
+    await this.records.delete(record.id)
+    this.unindexRecord(record.id)
+    await this.dropVector('fact', record.id)
+  }
+
+  /**
+   * Demote one active record to a candidate, keeping its statement, evidence,
+   * and usage so a person can confirm it again.
+   * @param record - active record to demote.
+   * @param now - current epoch milliseconds, which starts its candidate retention.
+   * @returns the demoted record.
+   */
+  private async demoteRecord(record: MemoryRecord, now: number): Promise<MemoryRecord> {
+    const demoted = await this.records.update(record.id, current => ({ ...current, status: 'candidate', demotedAt: now, updatedAt: now }))
+    this.indexRecord(demoted)
+    return demoted
+  }
+
+  /** Current records of one owner and scope, read fresh from storage. */
+  private currentOf(owner: MemoryOwner, scope: MemoryScope): MemoryRecord[] {
+    return this.all().filter(record => record.owner === owner && sameScope(record.scope, scope) && isCurrent(record))
+  }
+
+  /**
+   * Free the slot an unpinned active record occupies by demoting the
+   * lowest-value one to a candidate.
+   * @param view - view that bounds the ranking.
+   * @param stored - current records of one owner and scope.
+   * @param now - current epoch milliseconds.
+   * @returns whether an unpinned active record was demoted.
+   */
+  private async demoteLowestActive(view: MemoryView, stored: readonly MemoryRecord[], now: number): Promise<boolean> {
+    const victim = stored
+      .filter(record => record.status === 'active' && !record.pinned)
+      .map((record, index) => ({ record, index, value: this.scoreRecord(view, record, now) }))
+      .sort((left, right) => left.value - right.value
+        || left.record.updatedAt - right.record.updatedAt
+        || left.index - right.index)[0]
+    if (victim === undefined) return false
+    await this.demoteRecord(victim.record, now)
+    return true
+  }
+
+  /**
+   * Free the slot a candidate occupies by deleting the lowest-value one
+   * without a cold-archive copy.
+   * @param view - view that bounds the ranking.
+   * @param stored - current records of one owner and scope.
+   * @param now - current epoch milliseconds.
+   * @returns whether a candidate was deleted.
+   */
+  private async deleteLowestCandidate(view: MemoryView, stored: readonly MemoryRecord[], now: number): Promise<boolean> {
+    const victim = stored
+      .filter(record => record.status === 'candidate')
+      .map((record, index) => ({ record, index, value: this.scoreRecord(view, record, now) }))
+      .sort((left, right) => left.value - right.value
+        || left.record.updatedAt - right.record.updatedAt
+        || left.index - right.index)[0]
+    if (victim === undefined) return false
+    await this.removeRecord(victim.record)
+    return true
+  }
+
+  /**
+   * Make room for one new record of a workspace: the total bound deletes the
+   * lowest-value record, the active bound demotes the lowest-value unpinned
+   * active record (deleting the lowest-value candidate once that bound is
+   * full), and the candidate bound deletes the lowest-value candidate. A
+   * pinned record is never a victim.
+   * @param request - the pending write.
+   * @param scope - workspace the write targets.
+   * @param now - current epoch milliseconds.
+   * @throws {@link MemoryError} `workspace-full` when nothing can make room.
+   */
+  private async makeWorkspaceRoom(request: RememberRequest, scope: MemoryScope, now: number): Promise<void> {
+    const view = this.viewOfScope(request.owner, scope)
+    const limits = this.limits
+    if (this.currentOf(request.owner, scope).length >= limits.maxRecordsPerWorkspace) {
+      if (!(await this.evictLowestValueRecord(request.owner, scope, this.currentOf(request.owner, scope), now))) {
+        throw new MemoryError(`this workspace already stores ${limits.maxRecordsPerWorkspace} memories; delete unused ones first`, 'workspace-full')
+      }
+    }
+    if (request.status === 'active') {
+      const stored = this.currentOf(request.owner, scope)
+      if (stored.filter(record => record.status === 'active').length < limits.maxActivePerWorkspace) return
+      // Every active record is pinned, so the bound cannot make room.
+      if (!(await this.demoteLowestActive(view, stored, now))) {
+        throw new MemoryError(
+          `this workspace already keeps ${String(limits.maxActivePerWorkspace)} active memories, all pinned`,
+          'workspace-full',
+        )
+      }
+    }
+    // Candidates are never pinned, so a full candidate bound always has a victim.
+    const candidates = this.currentOf(request.owner, scope).filter(record => record.status === 'candidate')
+    if (candidates.length < limits.maxCandidatesPerWorkspace) return
+    await this.deleteLowestCandidate(view, candidates, now)
+  }
+
+  /**
+   * Apply the lifecycle rules of one view and report what changed: a candidate
+   * stated at least twice becomes active unless a person dismissed it, an
+   * unconfirmed candidate older than `candidateRetentionDays` is deleted, and
+   * an unpinned active record neither used nor updated for `idleDemoteDays`
+   * becomes a candidate again. Workspace
+   * active records that exceed `maxActivePerWorkspace` are demoted, lowest
+   * value first. The report goes to the debug log and never reaches a model.
+   * @param view - owner and optional workspace to settle.
+   * @returns how many records each rule changed.
+   */
+  async settle(view: MemoryView): Promise<SettleReport> {
+    return this.serializeWrite(() => this.settleNow(view))
+  }
+
+  private async settleNow(view: MemoryView): Promise<SettleReport> {
+    const now = Date.now()
+    const report = { activated: 0, archived: 0, demoted: 0 }
+    const current = this.all().filter(record => visibleIn(view, record) && isCurrent(record))
+    for (const record of current) {
+      // A person's dismissal or an idle demotion stands until they confirm the statement themselves.
+      if (record.status !== 'candidate' || record.proposalFor !== undefined || record.dismissedAt !== undefined) continue
+      if (record.demotedAt !== undefined) continue
+      if ((record.evidence ?? 1) < 2) continue
+      const activated = await this.records.update(record.id, live => activate(live, now))
+      this.indexRecord(activated)
+      report.activated += 1
+    }
+    const retentionMs = this.limits.candidateRetentionDays * 86_400_000
+    for (const record of current) {
+      const live = this.visible(view, record.id)
+      if (live?.status !== 'candidate' || now - live.updatedAt <= retentionMs) continue
+      await this.removeRecord(live)
+      report.archived += 1
+    }
+    const idleMs = this.limits.idleDemoteDays * 86_400_000
+    for (const record of current) {
+      const live = this.visible(view, record.id)
+      if (live?.status !== 'active' || live.pinned) continue
+      if (now - Math.max(live.lastUsedAt ?? 0, live.updatedAt) <= idleMs) continue
+      await this.demoteRecord(live, now)
+      report.demoted += 1
+    }
+    if (view.workspace !== undefined) {
+      const scope: MemoryScope = { kind: 'workspace', workspaceId: view.workspace.id, path: view.workspace.path }
+      const overflow = this.currentOf(view.owner, scope).filter(record => record.status === 'active').length - this.limits.maxActivePerWorkspace
+      for (let left = overflow; left > 0; left -= 1) {
+        if (!(await this.demoteLowestActive(view, this.currentOf(view.owner, scope), now))) break
+        report.demoted += 1
+      }
+    }
+    if (report.activated + report.archived + report.demoted > 0) {
+      this.ctx.logger.debug(`experimental-memory: settled ${String(report.activated)} activated, ${String(report.archived)} archived, ${String(report.demoted)} demoted`)
+    }
+    return report
+  }
+
+  /**
+   * Settle one view the first time this process resolves it, so lifecycle
+   * rules apply gradually as Sessions open instead of on a timer.
+   * @param view - owner and optional workspace that was just resolved.
+   */
+  private settleOnce(view: MemoryView): void {
+    const key = `${view.owner}|${view.workspace?.id ?? ''}`
+    if (this.settledViews.has(key)) return
+    this.settledViews.add(key)
+    void this.settle(view).catch((error: unknown) => {
+      /* v8 ignore next -- the fixture storage medium cannot refuse a write */
+      this.ctx.logger.warn(`experimental-memory: settling a view failed: ${error instanceof Error ? error.message : String(error)}`)
+    })
+  }
+
+  /** Every active record the view sees, in directory order. */
+  private directoryRecords(view: MemoryView): MemoryRecord[] {
+    return orderDirectory(
+      this.all().filter(record => visibleIn(view, record) && isCurrent(record) && record.status === 'active'),
+      record => this.relatedCount(view, record),
+      Date.now(),
+    )
+  }
+
+  /**
+   * Directory rows of a view's active records: pinned first, then by value,
+   * then newest. Rows are added while their lines fit `maxChars` UTF-8 bytes.
+   * @param view - owner and optional workspace.
+   * @param maxChars - most UTF-8 bytes of line text; a non-positive or non-finite budget lists nothing.
+   * @returns the rows that fit.
+   */
+  directory(view: MemoryView, maxChars: number): DirectoryEntry[] {
+    return directoryEntries(this.directoryRecords(view), maxChars)
+  }
+
+  /**
+   * Markdown export of a view's active records: a `# Memory directory` title,
+   * then a `## Profile` and a `## Workspace` section, each row carrying its
+   * line, record id, and update date. Writing the text to a file is the
+   * caller's job.
+   * @param view - owner and optional workspace.
+   * @returns the Markdown text.
+   */
+  exportDirectoryMarkdown(view: MemoryView): string {
+    const ordered = this.directoryRecords(view)
+    return renderDirectoryMarkdown([
+      { title: 'Profile', records: ordered.filter(record => record.scope.kind === 'profile') },
+      { title: 'Workspace', records: ordered.filter(record => record.scope.kind === 'workspace') },
+    ])
+  }
+
 
   /** Facts of one episode not already stated by an active record of the same project. */
   private uncoveredFacts(owner: MemoryOwner, workspace: MemoryWorkspace, facts: readonly string[]): string[] {
@@ -2343,7 +2866,6 @@ export class MemoryService extends Service {
       if (!(await this.archive('episode', record))) continue
       await this.episodes.delete(record.id)
       this.unindexEpisode(record.id)
-      this.usage.delete(record.id)
       await this.dropVector('episode', record.id)
     }
   }
@@ -2374,7 +2896,6 @@ export class MemoryService extends Service {
       if (!excess.has(record.id) && (cutoff === undefined || record.createdAt >= cutoff)) continue
       if (!(await this.archive('record', record))) continue
       await this.records.delete(record.id)
-      this.usage.delete(record.id)
     }
   }
 
@@ -2402,14 +2923,12 @@ export class MemoryService extends Service {
    * vector similarity. The same pool and fallback rules as record search apply.
    * `excludeSession` keeps the caller's own work out of the result, and
    * `minScore` drops weak single-word matches from recency-ordered pools.
-   * Returned episodes count as used, which raises their value score.
+   * Episodes keep no usage count; the ranking reads their stored fields alone.
    * @param request - view, text, optional kinds, time bounds, session exclusion, match floor, limit, and cancellation.
    * @returns at most `limit` episodes, best match first.
    */
   async searchEpisodes(request: EpisodeSearchRequest): Promise<readonly EpisodeRecord[]> {
-    const episodes = await this.rankEpisodes(request)
-    this.noteUsage(episodes.map(episode => episode.id))
-    return episodes
+    return await this.rankEpisodes(request)
   }
 
   /**
@@ -2419,7 +2938,13 @@ export class MemoryService extends Service {
    */
   private async rankEpisodes(request: EpisodeSearchRequest): Promise<readonly EpisodeRecord[]> {
     await this.refresh()
-    const candidates = (await this.episodeCandidates(request))
+    const {
+      records: rawCandidates,
+      ftsIds,
+      vecIds,
+      queryVector,
+    } = await this.episodeCandidates(request)
+    const candidates = rawCandidates
       .filter(record => request.excludeSession === undefined || record.source.sessionId !== request.excludeSession)
     const floor = memoryTokens(request.text).length === 0 ? 0 : Math.max(0, Math.min(1, request.minScore ?? 0))
     const ranked = scoreEpisodes(candidates, request.text, request.alternatives).filter(entry => entry.score >= floor)
@@ -2427,7 +2952,7 @@ export class MemoryService extends Service {
     const lexical = (): EpisodeRecord[] => ranked.slice(0, limit).map(entry => entry.record)
     const { semanticWeight, semanticFloor, maxSemanticCandidates } = this.limits
     const embeddings = semanticWeight === 0 || memoryTokens(request.text).length === 0 ? undefined : this.ctx.get('embeddings')
-    if (embeddings === undefined || ! embeddings.enabled) return lexical()
+    if (embeddings === undefined || !embeddings.enabled) return lexical()
     const pool: { record: EpisodeRecord; score: number }[] = ranked.slice(0, maxSemanticCandidates)
     if (pool.length < maxSemanticCandidates) {
       const seen = new Set(pool.map(entry => entry.record.id))
@@ -2441,33 +2966,66 @@ export class MemoryService extends Service {
     try {
       const cached = pool.map(entry => this.cachedVector('episode', entry.record.id, model, entry.record.updatedAt))
       const missing = cached.flatMap((vector, index) => vector === undefined ? [index] : [])
-      const vectors = await embeddings.embed({
-        texts: [request.text, ...missing.map((index) => {
-          const record = pool[index]?.record
-          /* v8 ignore next 2 -- every missing index comes from the same pool */
-          if (record === undefined) throw new Error('semantic episode candidate disappeared')
-          return episodeEmbeddingText(record)
-        })],
-        ...request.signal === undefined ? {} : { signal: request.signal },
-      })
-      const [query, ...computed] = vectors
-      if (query === undefined || computed.length !== missing.length) {
-        throw new Error(`the embedding provider returned ${vectors.length} vectors for ${missing.length + 1} inputs`)
+      let query = queryVector
+      let computed: readonly Float32Array[] = []
+      if (query === undefined || missing.length > 0) {
+        const textsToEmbed = [
+          ...query === undefined ? [request.text] : [],
+          ...missing.map((index) => {
+            const record = pool[index]?.record
+            /* v8 ignore next 2 -- every missing index comes from the same pool */
+            if (record === undefined) throw new Error('semantic episode candidate disappeared')
+            return episodeEmbeddingText(record)
+          }),
+        ]
+        const vectors = await embeddings.embed({
+          texts: textsToEmbed,
+          ...request.signal === undefined ? {} : { signal: request.signal },
+        })
+        if (vectors.length !== textsToEmbed.length) {
+          throw new Error(`the embedding provider returned ${vectors.length} vectors for ${textsToEmbed.length} inputs`)
+        }
+        if (query === undefined) {
+          query = vectors[0]
+          computed = vectors.slice(1)
+        } else {
+          computed = vectors
+        }
       }
+      /* v8 ignore next -- length check above guarantees query is defined */
+      if (query === undefined) throw new Error('the embedding provider returned no query vector')
       const recordVectors = [...cached]
       for (const [position, index] of missing.entries()) recordVectors[index] = computed[position]
-      const blended = pool.map((entry, index) => {
+      const scored = pool.map((entry, index) => {
         const vector = recordVectors[index]
         /* v8 ignore next -- every pool entry has a cached or freshly computed vector */
         if (vector === undefined) throw new Error('the embedding provider returned no vector for one episode')
         const similarity = cosineSimilarity(query, vector)
-        return {
-          record: entry.record,
-          lexical: entry.score,
-          score: (1 - semanticWeight) * entry.score + semanticWeight * Math.max(0, similarity),
-          similarity,
-        }
+        return { record: entry.record, lexical: entry.score, similarity }
       }).filter(entry => entry.lexical > 0 || entry.similarity >= semanticFloor)
+      const lexicalOrder = ftsIds.length > 0
+        ? ftsIds
+        : [...scored].filter(entry => entry.lexical > 0)
+          .sort((left, right) => right.lexical - left.lexical
+            || right.record.createdAt - left.record.createdAt
+            || left.record.id.localeCompare(right.record.id))
+          .map(entry => entry.record.id)
+      const semanticOrder = vecIds.length > 0
+        ? vecIds
+        : [...scored].filter(entry => entry.similarity >= semanticFloor)
+          .sort((left, right) => right.similarity - left.similarity
+            || right.record.createdAt - left.record.createdAt
+            || left.record.id.localeCompare(right.record.id))
+          .map(entry => entry.record.id)
+      const rrf = reciprocalRankFusion([
+        { ids: lexicalOrder, weight: 1 - semanticWeight },
+        { ids: semanticOrder, weight: semanticWeight },
+      ])
+      const blended = scored.map((entry) => {
+        const rrfScore = rrf.get(entry.record.id) ?? 0
+        const directScore = (1 - semanticWeight) * entry.lexical + semanticWeight * Math.max(0, entry.similarity)
+        return { ...entry, score: rrfScore * RRF_K + directScore }
+      })
       blended.sort((left, right) => right.score - left.score
         || right.record.createdAt - left.record.createdAt
         || left.record.id.localeCompare(right.record.id))
@@ -2542,7 +3100,6 @@ export class MemoryService extends Service {
     if (this.episode(view, id) === undefined) return false
     await this.episodes.delete(id)
     this.unindexEpisode(id)
-    this.usage.delete(id)
     await this.dropVector('episode', id)
     return true
   }
