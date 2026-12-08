@@ -74,6 +74,39 @@ function outcomeOf(reason: TurnEndReason | undefined, text: string): RunOutcome 
   }
 }
 
+/** Most finished runs one new run reads back as context. */
+const RUN_CONTEXT_LIMIT = 3
+
+/** Characters one previous run contributes to that context. */
+const RUN_CONTEXT_OUTPUT_CHARS = 240
+
+/**
+ * Render what one robot did in its recent runs.
+ *
+ * A robot runs as a fresh conversation each time, so without this block it
+ * starts from what the specification and skills know and rediscovers the rest.
+ * Reading its own finished runs back gives it the增量 the last run established.
+ * @param runs - every stored run of the robot.
+ * @param current - run about to start, excluded from its own history.
+ * @returns the context text, or '' when no finished run exists.
+ */
+export function recentRunContext(runs: readonly Run[], current: Run): string {
+  const finished = runs
+    .filter(run => run.id !== current.id && isTerminalRunState(run.state))
+    .sort((left, right) => (right.endedAt ?? right.startedAt) - (left.endedAt ?? left.startedAt))
+    .slice(0, RUN_CONTEXT_LIMIT)
+  if (finished.length === 0) return ''
+  return [
+    'Recent runs of this robot:',
+    ...finished.map((run) => {
+      const at = new Date(run.endedAt ?? run.startedAt).toISOString()
+      const detail = run.output ?? run.error ?? ''
+      return `- ${at} ${run.state}: ${detail.slice(0, RUN_CONTEXT_OUTPUT_CHARS)}`
+    }),
+    'Continue from what these runs already established instead of rediscovering it.',
+  ].join('\n')
+}
+
 function messageOf(error: unknown): string {
   return error instanceof Error ? error.message : String(error)
 }
@@ -158,9 +191,10 @@ export async function apply(ctx: Context, config: Config = Config.parse({})): Pr
     let stop: (() => void) | undefined
     try {
       const prepared = await compositions.prepare(candidate.robot)
+      const fresh = candidate.sessionId === undefined
       const sessionId = candidate.sessionId ?? brandString<SessionId>(`robot-run-${randomUUID()}`)
       const setup = compositions.setup(prepared.presetId)
-      const handle = candidate.sessionId === undefined
+      const handle = fresh
         ? await ctx.agents.create({
           sessionId,
           meta: { cwd: prepared.cwd, agentPreset: prepared.presetId },
@@ -194,8 +228,10 @@ export async function apply(ctx: Context, config: Config = Config.parse({})): Pr
         if (event.type === 'turn/end') reason = event.data.reason
       })
       await ctx.robots.advance(candidate.id, 'running')
+      // Only a new conversation needs the read-back; a resumed one already holds it.
+      const context = fresh ? recentRunContext(await ctx.robots.runs(candidate.robot), candidate) : ''
       handle.agent.followup(createUserMessage({
-        content: [{ type: 'text', text: candidate.input.message }],
+        content: [{ type: 'text', text: context === '' ? candidate.input.message : `${context}\n\n${candidate.input.message}` }],
         source: { kind: 'user' },
       }))
       for (;;) {
@@ -276,9 +312,15 @@ export async function apply(ctx: Context, config: Config = Config.parse({})): Pr
     memoryCtx.effect(() => memoryCtx.memory.registerNamespaceResolver(({ session, header }) => {
       const conversation = session === undefined ? undefined : conversations.stateOf(session)
       const robot = conversation?.robotId ?? robotIdOfPreset(header.agentPreset)
-      return robot === undefined
-        ? undefined
-        : { namespace: `${ROBOT_PRESET_PREFIX}${String(robot)}`, includeProfile: false }
+      if (robot === undefined) return undefined
+      const purpose = compositions.purposeOf(robot)
+      return {
+        namespace: `${ROBOT_PRESET_PREFIX}${String(robot)}`,
+        includeProfile: true,
+        pathScoped: true,
+        disabled: !compositions.memoryEnabledOf(robot),
+        ...(purpose === undefined ? {} : { purpose }),
+      }
     }), 'robot-runtime: memory namespace')
   })
 

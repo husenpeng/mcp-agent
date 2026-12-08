@@ -10,6 +10,7 @@
 
 import type { AgentOptions } from '@tomato/agent'
 import { installModelSelection } from '@tomato/agent'
+import type { PresetDefinition } from '@tomato/agent-preset-registry'
 import type { Config as RobotAgentConfig } from '@tomato/robot-agent'
 import type { Context } from '@tomato/cordis'
 import { brandString } from '@tomato/branded'
@@ -26,6 +27,28 @@ import type {} from '@tomato/workspace'
 
 /** Agent preset row the runtime registers for each robot. */
 const ROBOT_AGENT_ROW = '@tomato/robot-agent'
+
+/**
+ * Compaction rows every robot preset mounts beside its capability baseline. The
+ * Web composition leaves `compaction-basic`, `command-compact`, and
+ * `tool-result-pruner` to agent presets, so a preset that omits them replays one
+ * ever-growing history until the routed model refuses it with
+ * `CONTEXT_WINDOW_EXCEEDED`; the group isolates the services it publishes, the
+ * same way the shipped presets do.
+ */
+export const ROBOT_COMPACTION_GROUP: PresetDefinition['plugins'][number] = {
+  id: 'compaction',
+  name: 'cordis:group',
+  group: true,
+  isolate: { compaction: true, toolResultPruner: true },
+  config: [
+    { id: 'compaction-basic', name: '@tomato/compaction-basic' },
+    { id: 'command-compact', name: '@tomato/command-compact' },
+    // Each row keeps its own package defaults, so this composition repeats no
+    // deployment tunable.
+    { id: 'tool-result-pruner', name: '@tomato/compaction-tool-result-pruner' },
+  ],
+}
 
 /** Prefix that namespaces every tool an MCP server registers. */
 const MCP_TOOL_PREFIX = 'mcp__'
@@ -69,14 +92,24 @@ export function resolveWorkspaceRoot(ctx: Context, spec: RobotSpec): string {
   const declared = spec.capability.workspaceRoots[0]
   if (declared !== undefined) return declared
   const registered = ctx.get('workspaceRegistry')?.list()[0]?.path
-  return registered ?? process.cwd()
+  const fallback = registered ?? process.cwd()
+  // Compatibility: a specification that declares no root keeps working, but the
+  // fallback now names itself in the Host log so a robot whose memory silently
+  // moved to another directory is diagnosable instead of invisible.
+  ctx.logger.warn(
+    `robot specification "${spec.name}" declares no workspace root; using ${fallback}.`
+    + ' Republish it with capability.workspaceRoots to pin the directory its memory belongs to.',
+  )
+  return fallback
 }
 
 /**
  * Resolve the model route one robot uses. A specification that names a route is
  * checked against the live deployment, because a removed third-party provider
  * must fail before an Agent exists instead of silently running on another
- * model. A specification that names none keeps the deployment default.
+ * model. A specification that names none keeps the deployment default. The
+ * specification's output cap applies to either route, so it also bounds a robot
+ * running on the deployment default model.
  * @param ctx - runtime context carrying the LLM registry.
  * @param spec - specification of the robot.
  * @returns the agent route fallback for this robot.
@@ -84,8 +117,10 @@ export function resolveWorkspaceRoot(ctx: Context, spec: RobotSpec): string {
  *   deployment mounts no LLM registry to verify a named route.
  */
 export async function resolveAgentOptions(ctx: Context, spec: RobotSpec): Promise<AgentOptions> {
+  const cap = spec.goal.maxOutputTokens
+  const limit = cap === undefined ? {} : { maxTokens: cap }
   const selected = spec.goal.model
-  if (selected === undefined) return ctx.agentDefaultModel.currentSelection()
+  if (selected === undefined) return { ...ctx.agentDefaultModel.currentSelection(), ...limit }
   const llm = ctx.get('llm')
   if (llm === undefined) {
     throw new Error('this deployment mounts no LLM registry, so the robot\'s selected model cannot be resolved')
@@ -106,7 +141,7 @@ export async function resolveAgentOptions(ctx: Context, spec: RobotSpec): Promis
   if (model.blockedReason !== undefined) {
     throw new Error(`robot model "${selected.provider}/${selected.model}" is blocked: ${model.blockedReason}`)
   }
-  return { provider: selected.provider, model: selected.model }
+  return { provider: selected.provider, model: selected.model, ...limit }
 }
 
 /** Capability filters one robot's Agents apply. */
@@ -263,6 +298,8 @@ export interface PreparedRobot {
   readonly spec: RobotSpec
   /** Route fallback for a newly created Agent. */
   readonly agentOptions: AgentOptions
+  /** Whether the robot's memory is enabled (all grants present). */
+  readonly memoryEnabled: boolean
 }
 
 /** One cached preset registration. */
@@ -279,6 +316,10 @@ interface Registration {
 export class RobotComposition {
   private readonly registrations = new Map<RobotId, Registration>()
   private readonly chains = new Map<RobotId, Promise<PreparedRobot>>()
+  /** Whether each resolved robot's memory is enabled. */
+  private readonly memoryEnabled = new Map<RobotId, boolean>()
+  /** What each resolved robot exists to do, so its dream can weigh what belongs. */
+  private readonly purposes = new Map<RobotId, string>()
 
   /** @param ctx - runtime context carrying robots, presets, and the capability services. */
   constructor(private readonly ctx: Context) {}
@@ -333,6 +374,24 @@ export class RobotComposition {
     }
   }
 
+  /**
+   * Whether the resolved robot's memory is enabled.
+   * @param robot - robot identity.
+   * @returns whether the robot memory is enabled, or true when unresolved.
+   */
+  memoryEnabledOf(robot: RobotId): boolean {
+    return this.memoryEnabled.get(robot) ?? true
+  }
+
+  /**
+   * What the resolved robot exists to do.
+   * @param robot - robot identity.
+   * @returns the mission text, or undefined when the robot is unresolved.
+   */
+  purposeOf(robot: RobotId): string | undefined {
+    return this.purposes.get(robot)
+  }
+
   private async resolve(robot: RobotId): Promise<PreparedRobot> {
     const presets = this.ctx.get('agentPresets')
     if (presets === undefined) {
@@ -347,6 +406,9 @@ export class RobotComposition {
     const capabilities = await resolveCapabilities(this.ctx, spec, cwd)
     const agentOptions = await resolveAgentOptions(this.ctx, spec)
     verifyPermissionPreset(this.ctx, spec)
+    const enabled = memoryEnabled(spec)
+    this.memoryEnabled.set(robot, enabled)
+    this.purposes.set(robot, spec.goal.mission)
 
     const config: RobotAgentConfig = {
       robotId: String(robot),
@@ -359,7 +421,7 @@ export class RobotComposition {
     const presetId = robotPresetId(robot)
     const existing = this.registrations.get(robot)
     if (existing !== undefined && existing.fingerprint === fingerprint) {
-      return { presetId, cwd, spec, agentOptions }
+      return { presetId, cwd, spec, agentOptions, memoryEnabled: enabled }
     }
     if (existing !== undefined) await existing.unregister()
     this.registrations.delete(robot)
@@ -367,7 +429,7 @@ export class RobotComposition {
       id: presetId,
       name: `Rbot ${spec.name}`,
       hidden: true,
-      plugins: [{ name: ROBOT_AGENT_ROW, config }],
+      plugins: [{ name: ROBOT_AGENT_ROW, config }, ROBOT_COMPACTION_GROUP],
     })
     const resolved = await presets.resolve(presetId)
     if (resolved.broken !== undefined) {
@@ -375,6 +437,6 @@ export class RobotComposition {
       throw new Error(`robot ${robot} preset is unusable: ${resolved.broken}`)
     }
     this.registrations.set(robot, { fingerprint, unregister })
-    return { presetId, cwd, spec, agentOptions }
+    return { presetId, cwd, spec, agentOptions, memoryEnabled: enabled }
   }
 }

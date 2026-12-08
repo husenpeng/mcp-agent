@@ -18,8 +18,8 @@
   en: 493bc5af9907236c
   zh: fa79bf36814fe2a4
 /tomato-experimental-robot-runtime/understand-the-implementation:
-  en: fa56b25340e2259d
-  zh: c83fc7485bb2ced0
+  en: 59a08991fe5931ec
+  zh: 023bca4a317870c3
 /tomato-experimental-robot-runtime/further-exploration:
   en: 8ff5a5a929d93aca
   zh: fe4d60a8302bfea7
@@ -52,10 +52,22 @@
   zh: eb4a28aafa7dd365
 /tomato-experimental-robot-runtime/model-experience/tool-admission-and-memory-grants/kv-cache-effect:
   en: 10a93b183d540d43
-  zh: 992eb8982bc2b862
+  zh: da2af980905db538
+/tomato-experimental-robot-runtime/model-experience/context-condensation:
+  en: 20c1180f353481a0
+  zh: 76479f5cb6a1273a
+/tomato-experimental-robot-runtime/model-experience/context-condensation/what-the-model-sees:
+  en: 2beaeafce9f51907
+  zh: 53699d43b5b2b34e
+/tomato-experimental-robot-runtime/model-experience/context-condensation/token-effect:
+  en: 9d48420c43b24890
+  zh: 37f7861ba40466d7
+/tomato-experimental-robot-runtime/model-experience/context-condensation/kv-cache-effect:
+  en: fbe33a6978f69e33
+  zh: 39dd0ed62703296f
 /tomato-experimental-robot-runtime/known-limitations-and-deferred-work:
-  en: f8c1f404e6492a83
-  zh: f0bff6dd66971073
+  en: e013fd318c729807
+  zh: c0a2af1a7551a3fd
 /tomato-experimental-robot-runtime/known-limitations-and-deferred-work/dev-note:
   en: e67f633dc6fe7773
   zh: b2ee0fbaa165910d

@@ -41,7 +41,9 @@ Mount the plugin after `@tomato/experimental-robot-local`, a `@tomato/agent-loop
 <details>
 <summary>Implementation internals — click to expand</summary>
 
-**Composition.** `prepare` resolves the robot's bound specification against the live deployment on every call: the first workspace root, the skill catalog, the plugin inventory, the configured MCP servers, the registered tools, the selected model route, and the permission catalog. It merges the specification's tool deny list with the memory tools a disabled memory grant removes, drops the baseline capabilities the preset mounts itself (`read`, `write`, `edit`, the platform shell, `web_search`, and `web_fetch`), renders the mission text with the specification's configured skills, passes the specification's network policy to the preset, and registers a hidden preset whose fingerprint still matches the previous registration, replacing the generation when the fingerprint or the bound revision changed. A registration failure stays readable through the preset registry's diagnostic, so the page reports why a robot cannot compose instead of silently falling back to the default composition.
+**Composition.** `prepare` resolves the robot's bound specification against the live deployment on every call: the first workspace root, the skill catalog, the plugin inventory, the configured MCP servers, the registered tools, the selected model route or the deployment default, the specification's `goal.maxOutputTokens` output cap, and the permission catalog. It merges the specification's tool deny list with the memory tools a disabled memory grant removes, drops the baseline capabilities the preset mounts itself (`read`, `write`, `edit`, the platform shell, `web_search`, and `web_fetch`), renders the mission text with the specification's configured skills, passes the specification's network policy to the preset, and registers a hidden preset whose fingerprint still matches the previous registration, replacing the generation when the fingerprint or the bound revision changed. A registration failure stays readable through the preset registry's diagnostic, so the page reports why a robot cannot compose instead of silently falling back to the default composition.
+
+The same registration mounts the compaction group beside the baseline row: `compaction-basic`, `command-compact`, and `tool-result-pruner`, isolated the way the shipped presets isolate their compaction services. A Web composition leaves those rows to agent presets, so a preset that omitted them would replay one ever-growing history until the routed model refused it with `CONTEXT_WINDOW_EXCEEDED`.
 
 **Conversations.** `open` calls the Session controller's `create` with the resolved working directory and the hidden preset id, appends `plugin:robot/conversation` to the new Session, flushes it, selects the specification's model when one is named, and applies the permission preset. The hidden preset is registered on first use, so a cold conversation's next message resolves it through the agent-preset registry; the page calls `prepare` before it renders the conversation. A legacy run Session without an agent preset stays readable and refuses input.
 
@@ -49,7 +51,7 @@ Mount the plugin after `@tomato/experimental-robot-local`, a `@tomato/agent-loop
 
 **Turns.** The runtime listens to committed `session/event` events for that Agent only. The last assistant text becomes the run output; the last `turn/end` reason decides the outcome: `completed` succeeds, `error` fails with the provider code and message, `aborted` settles as `cancelled`, and any other reason fails with its kind. After each idle turn the runtime reads the run record: a `waiting` run keeps its Agent and waits for the next write, a terminal run releases the Agent without settling again, and any other non-terminal state settles the run with the turn outcome. A pause that outlives `pauseTimeoutMs` settles the run as `cancelled`. Failures never escape as unhandled rejections.
 
-**Memory namespace.** When `memory` is mounted, the runtime registers a namespace resolver. A robot conversation uses `robot:<id>` (and hides profile records); other Sessions fall back to the preset id their header or projection records, so a subagent of a robot shares the same namespace. The memory service then stores, recalls, and injects records under that identity without any tool-memory changes.
+**Memory namespace.** When `memory` is mounted, the runtime registers a namespace resolver. A robot conversation uses `robot:<id>`, keeps profile records visible, and scopes its workspace records to the directory that run works in; other Sessions fall back to the preset id their header or projection records, so a subagent of a robot shares the same namespace. The memory service then stores, recalls, and injects records under that identity without any tool-memory changes.
 
 **Claims.** Queued runs are found by a load scan and by `domain/changed` writes for the `tomato_robot` `runs` table afterwards. In-process bookkeeping prevents the same run from being claimed twice. Unloading the plugin disposes every Agent it still owns and unregisters the presets it registered.
 
@@ -115,6 +117,20 @@ Reduces tool schema tokens by omitting denied tools; enabling memory adds the me
 
 Changing either list changes the visible tool schemas and invalidates reuse from the first changed schema token.
 
+### Context condensation
+
+#### What the model sees
+
+Once the latest request prices above 80% of the routed model's context window, `compaction-basic` replaces the older region of the robot's own history with one summary framed as a compaction record, keeping the newest turns verbatim; `tool-result-pruner` shortens any single tool result over 8 KiB to its first 4 KiB and last 1 KiB. A provider-confirmed overflow forces one reduction even below the threshold.
+
+#### Token effect
+
+Every later request of that Session sends the summary instead of the replaced region, so a long robot conversation stays inside the routed window instead of growing until the provider refuses the request; each compaction adds one hidden summarization request priced against the same model.
+
+#### KV Cache effect
+
+The replacement changes the request prefix from the compacted region onward, so the next request misses the KV cache after that point. A conversation that never reaches the threshold keeps the prefix it had.
+
 ## Known Limitations and Deferred Work
 
 <a id="known-limitations-and-deferred-work"></a>
@@ -123,13 +139,14 @@ Changing either list changes the visible tool schemas and invalidates reuse from
 - **Live Agents keep their generation** — rebinding or editing a robot registers the next generation, but an Agent that is already running keeps the composition it mounted.
 - **No planning loop** — `GoalSpec.strategy` is not interpreted; the runtime drives turns until the run settles but never re-plans on its own to keep going.
 - **Model availability is checked at preparation** — the selected route is verified before an Agent exists; a route the deployment removes later fails the next model request.
-- **No budget enforcement** — token, time, cost, and tool-call budgets are recorded in the specification but not enforced.
+- **No budget enforcement** — token, time, cost, and tool-call budgets are recorded in the specification but not enforced; `goal.maxOutputTokens` is the one output limit the model request applies, and it bounds each request rather than the run. A conversation's history is bounded by the mounted compaction group, not by the specification's budget.
+- **Compaction rows follow the deployment** — the preset names `@tomato/compaction-basic`, `@tomato/command-compact`, and `@tomato/compaction-tool-result-pruner`; a deployment that does not install them reports the composition as unusable instead of running without compaction.
 - **Single-process claim** — two hosts sharing one storage backend could execute the same queued run; there is no cross-process lease.
 - **Memory requires the Muse bundle** — the memory service and tools are mounted by `@tomato/experimental-muse-bundle`; without them the specification's memory fields have no effect, and `memory.retentionDays` is not enforced.
-- **Memory grants do not suppress the snapshot** — disabling a robot's grants stops new writes but does not clear records written earlier; the existing tool-memory snapshot can still inject them.
+- **An incomplete memory grant closes the memory surface** — the robot gets no memory snapshot, no turn capture, and no dreaming, while recorded failure lessons are still injected and earlier records are not deleted.
 - **No agent-to-agent transport** — A2A specification fields stay stored.
-- **Baseline capabilities come from the preset** — the robot preset mounts `read`, `write`, `edit`, the platform shell, `web_search`, `web_fetch`, and the deployment skill catalog through their own packages; a deployment that mounts no `fs`, `shell`, `web`, or `skills` provider reports the composition as unusable instead of running without them.
-- **Configured skills are a priority, not a filter** — the runtime verifies them and names them in the mission text, but the session catalog still lists every deployment skill so the robot can fall back to another one.
+- **Baseline capabilities come from the preset** — the robot preset mounts `read`, `write`, `edit`, the platform shell, `web_search`, `web_fetch`, and the app, project, and user skill catalogs through their own packages; a deployment that mounts no `fs`, `shell`, `web`, or `skills` provider reports the composition as unusable instead of running without them.
+- **Configured skills are a priority, not a filter** — the runtime verifies them and names them in the mission text, but the session catalog still lists every app, project, and user skill so the robot can fall back to another one.
 - **Only the web tools follow the network policy** — `capability.network` decides whether `web_search` and `web_fetch` mount; it does not confine a shell command's own network calls. `capability.sandbox` remains stored, and the permission preset is the enforced confinement.
 - **Mounting is deployment work** — the runtime never starts an MCP server or installs a skill; it only withholds tools and names the deployment already provides.
 - **No triggers or scheduler** — runs arrive only through the provider's `start`; cron, event, webhook, and dependency triggers belong to `@tomato/experimental-robot-triggers`.

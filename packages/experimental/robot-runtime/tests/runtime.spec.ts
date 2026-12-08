@@ -16,6 +16,7 @@ import { DomainFacility } from '@tomato/storage-domain'
 import { describe, expect, it } from 'vitest'
 import { MemoryMediaPool, MemoryStorageBackend } from '../../../storage/storage-domain/tests/helpers/memory-backend.ts'
 import { apply, inject, name } from '../src/index.ts'
+import { ROBOT_COMPACTION_GROUP } from '../src/composition.ts'
 
 
 
@@ -152,7 +153,12 @@ async function bench(script: Script, options: BenchOptions = {}) {
   const sections: unknown[] = []
   const filters: unknown[] = []
   const presets: unknown[] = []
-  const presetRegistrations: { id: string; config: Record<string, unknown>; hidden?: boolean }[] = []
+  const presetRegistrations: {
+    id: string
+    config: Record<string, unknown>
+    hidden?: boolean
+    rows: readonly { name: string; group?: boolean | null; config?: unknown }[]
+  }[] = []
   const skillQueries: unknown[] = []
   const skillRestrictions: unknown[] = []
   const created: CreateAgentOptions[] = []
@@ -167,13 +173,18 @@ async function bench(script: Script, options: BenchOptions = {}) {
   } as never)
   const registeredPresets = new Set<string>()
   ctx.provide('agentPresets', {
-    register: async (definition: { id: string; hidden?: boolean; plugins: readonly { config: Record<string, unknown> }[] }) => {
+    register: async (definition: {
+      id: string
+      hidden?: boolean
+      plugins: readonly { name: string; group?: boolean | null; config?: unknown }[]
+    }) => {
       if (registeredPresets.has(definition.id)) throw new Error(`Duplicate agent preset: ${definition.id}`)
       registeredPresets.add(definition.id)
       presetRegistrations.push({
         id: definition.id,
         ...(definition.hidden === undefined ? {} : { hidden: definition.hidden }),
-        config: definition.plugins[0]?.config ?? {},
+        config: definition.plugins[0]?.config as Record<string, unknown> ?? {},
+        rows: definition.plugins,
       })
       return async () => { registeredPresets.delete(definition.id) }
     },
@@ -354,6 +365,11 @@ describe('robot runtime', () => {
       expect(test.presetRegistrations[0]?.id).toMatch(/^robot:/)
       expect(test.presetRegistrations[0]?.hidden).toBe(true)
       expect(test.presetRegistrations[0]?.config).toMatchObject({ allow: ['grep', 'mcp__github__create_issue'], deny: ['todo_write'] })
+      // Every robot preset composes the compaction group beside its capability baseline.
+      expect(test.presetRegistrations[0]?.rows).toEqual([
+        expect.objectContaining({ name: '@tomato/robot-agent' }),
+        ROBOT_COMPACTION_GROUP,
+      ])
     } finally {
       await test.ctx.fiber.dispose()
     }
@@ -567,6 +583,33 @@ describe('robot runtime', () => {
       expect(test.created[0]?.meta).toEqual({ cwd: '/tmp/workspace', agentPreset: expect.stringMatching(/^robot:/) as string })
       // A specification without a model override keeps the deployment default.
       expect(test.created[0]?.agentOptions).toMatchObject({ provider: 'test-provider', model: 'test-model' })
+      // Without an output cap the adapter keeps the provider's own limit.
+      expect(test.created[0]?.agentOptions).not.toHaveProperty('maxTokens')
+    } finally {
+      await test.ctx.fiber.dispose()
+    }
+  })
+
+  it('applies the specification output cap to the deployment default model', async () => {
+    const spec: RobotSpec = { ...copy(), goal: { ...copy().goal, maxOutputTokens: 4096 } }
+    const test = await bench(completedText('reviewed'))
+    try {
+      const run = await startRun(test.ctx.robots, spec)
+      await expect(waitForRun(test.ctx.robots, run.id)).resolves.toMatchObject({ state: 'succeeded' })
+      expect(test.created[0]?.agentOptions).toMatchObject({ provider: 'test-provider', model: 'test-model', maxTokens: 4096 })
+    } finally {
+      await test.ctx.fiber.dispose()
+    }
+  })
+
+  it('applies the specification output cap to a selected model route', async () => {
+    const selected = withModel('acme', 'acme-large')
+    const spec: RobotSpec = { ...selected, goal: { ...selected.goal, maxOutputTokens: 2048 } }
+    const test = await bench(completedText('reviewed'), { llmModels: [{ provider: 'acme', id: 'acme-large' }] })
+    try {
+      const run = await startRun(test.ctx.robots, spec)
+      await expect(waitForRun(test.ctx.robots, run.id)).resolves.toMatchObject({ state: 'succeeded' })
+      expect(test.created[0]?.agentOptions).toMatchObject({ provider: 'acme', model: 'acme-large', maxTokens: 2048 })
     } finally {
       await test.ctx.fiber.dispose()
     }

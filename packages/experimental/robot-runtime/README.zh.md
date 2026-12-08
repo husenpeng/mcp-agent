@@ -41,7 +41,9 @@ kind: "package-reference"
 <details>
 <summary>实现内部——点击展开</summary>
 
-**组合。** 每次 `prepare` 都按当前部署解析机器人绑定的规格：第一个工作区根、技能目录、插件清单、已配置的 MCP 服务器、已注册工具、所选模型路由与权限目录。它把规格的工具 deny 清单与未启用记忆时移除的记忆工具合并，剔除由 preset 自己挂载的基线能力（`read`、`write`、`edit`、本平台 shell、`web_search`、`web_fetch`），渲染包含 spec 配置技能的 mission 文本，并把 spec 的网络策略交给 preset，然后注册一个隐藏 preset：组合指纹与上次注册一致时复用它，指纹或绑定 revision 变化时替换 generation。注册失败会通过 preset registry 的诊断保持可读，页面因此能报告机器人为何无法组合，而不是静默回退默认组合。
+**组合。** 每次 `prepare` 都按当前部署解析机器人绑定的规格：第一个工作区根、技能目录、插件清单、已配置的 MCP 服务器、已注册工具、所选模型路由或部署默认模型、规格的 `goal.maxOutputTokens` 输出上限与权限目录。它把规格的工具 deny 清单与未启用记忆时移除的记忆工具合并，剔除由 preset 自己挂载的基线能力（`read`、`write`、`edit`、本平台 shell、`web_search`、`web_fetch`），渲染包含 spec 配置技能的 mission 文本，并把 spec 的网络策略交给 preset，然后注册一个隐藏 preset：组合指纹与上次注册一致时复用它，指纹或绑定 revision 变化时替换 generation。注册失败会通过 preset registry 的诊断保持可读，页面因此能报告机器人为何无法组合，而不是静默回退默认组合。
+
+同一次注册还在基线行之外挂载压缩组：`compaction-basic`、`command-compact` 与 `tool-result-pruner`，并按随包 preset 的做法隔离它们发布的压缩服务。Web 组合把这几行交给 agent preset，因此缺少它们的 preset 会一直重放同一段不断增长的历史，直到路由模型以 `CONTEXT_WINDOW_EXCEEDED` 拒绝请求。
 
 **会话。** `open` 用解析出的工作目录与隐藏 preset id 调用 Session controller 的 `create`，向新 Session 追加 `plugin:robot/conversation` 并 flush，规格指定模型时选择该模型，并应用权限 preset。隐藏 preset 在首次使用时注册，因此冷会话的下一条消息会通过 agent preset registry 解析它；页面在渲染会话前调用 `prepare`。没有 agent preset 的旧 run Session 保持可读并拒绝输入。
 
@@ -49,7 +51,7 @@ kind: "package-reference"
 
 **回合。** runtime 只监听该 Agent 的已提交 `session/event`。最后一条 assistant 文本成为 run 输出；最后一个 `turn/end` 的 reason 决定结果：`completed` 成功，`error` 以 provider 错误码与消息失败，`aborted` 结算为 `cancelled`，其他 reason 以它的 kind 失败。每个空闲回合后 runtime 读取 run 记录：`waiting` 的 run 保留 Agent 等待下一次写入，终态 run 释放 Agent 且不重复结算，其他非终态用回合结果结算 run。超过 `pauseTimeoutMs` 的暂停结算为 `cancelled`。失败不会逃逸为未处理 rejection。
 
-**记忆命名空间。** 挂载 `memory` 时，runtime 注册 namespace resolver。机器人会话使用 `robot:<id>`（并隐藏 profile records）；其他 Session 回退到 header 或 projection 记录的 preset id，因此机器人的 subagent 共享同一命名空间。memory 服务随后按该 identity 存储、召回与注入记录，无需改动 tool-memory。
+**记忆命名空间。** 挂载 `memory` 时，runtime 注册 namespace resolver。机器人会话使用 `robot:<id>`，可见 profile records，并把 workspace 记录限定在该 run 的工作目录；其他 Session 回退到 header 或 projection 记录的 preset id，因此机器人的 subagent 共享同一命名空间。memory 服务随后按该 identity 存储、召回与注入记录，无需改动 tool-memory。
 
 **认领。** 排队 run 由加载扫描与之后 `tomato_robot` `runs` 表的 `domain/changed` 写入发现。进程内簿记防止同一 run 被认领两次。卸载插件会 dispose 它仍拥有的每个 Agent，并注销它注册的 preset。
 
@@ -115,6 +117,20 @@ section 在同一 preset generation 内稳定。发布 revision、rebind 或改�
 
 改变任一清单都会改变可见工具 schema，并从第一个变化的 schema token 起使复用失效。
 
+### 上下文压缩
+
+#### 模型看到什么
+
+当最近一次请求按路由模型的上下文窗口计价超过 80%，`compaction-basic` 会把机器人自身历史的较早部分替换成一条以压缩记录为框架的摘要，最新几轮原文保留；`tool-result-pruner` 把任何超过 8 KiB 的单条工具结果压缩为前 4 KiB 与后 1 KiB。provider 确认溢出时会强制做一次压缩，即使尚未到阈值。
+
+#### Token 影响
+
+该 Session 之后每次请求发送摘要而不是被替换的那段历史，长会话因此留在路由窗口之内，而不是一直增长到 provider 拒绝请求；每次压缩额外产生一次隐藏的摘要请求，按同一模型计价。
+
+#### KV Cache 影响
+
+替换会改变从压缩区间开始的请求前缀，因此下一次请求在该点之后无法命中 KV 缓存。从未到达阈值的会话保持原有前缀。
+
 <a id="known-limitations-and-deferred-work"></a>
 ## 已知限制与延期工作
 
@@ -124,13 +140,14 @@ section 在同一 preset generation 内稳定。发布 revision、rebind 或改�
 - **Live Agent 保持其 generation** — rebind 或编辑机器人会注册下一个 generation，但已运行的 Agent 保持挂载时的组合。
 - **没有规划循环** — 不解释 `GoalSpec.strategy`；runtime 驱动回合直到 run 结算，但不会自行重新规划以继续。
 - **模型可用性只在准备时校验** — 在 Agent 创建前验证所选路由；部署之后移除该路由会让下一次模型请求失败。
-- **不执行预算** — token、时间、成本与工具调用预算只记录在规格中，不执行。
+- **不执行预算** — token、时间、成本与工具调用预算只记录在规格中，不执行；`goal.maxOutputTokens` 是唯一作用到模型请求上的输出限制，它约束每次请求而非整个 run。会话历史的边界由挂载的压缩组决定，而不是规格里的预算。
+- **压缩行随部署而定** — preset 按名字挂载 `@tomato/compaction-basic`、`@tomato/command-compact` 与 `@tomato/compaction-tool-result-pruner`；未安装它们的部署会把该组合报告为不可用，而不是在缺少压缩的情况下运行。
 - **单进程认领** — 两个共享同一存储的 Host 可能执行同一个排队 run；没有跨进程租约。
 - **记忆依赖 Muse bundle** — 记忆服务与工具由 `@tomato/experimental-muse-bundle` 挂载；没有它们时规格的记忆字段不生效，`memory.retentionDays` 也不执行。
-- **记忆授权不会抑制快照** — 关闭机器人授权只停止新写入，不会清除之前写入的记录；已有的 tool-memory 快照仍可能注入它们。
+- **记忆授权不完整即关闭记忆面** — 机器人不再获得记忆快照、turn 捕获与 dreaming，但已记录的失败教训仍会注入，既有记录也不会被删除。
 - **没有 agent-to-agent 传输** — A2A 规格字段只保存。
-- **基线能力来自 preset** — 机器人 preset 通过各自的包挂载 `read`、`write`、`edit`、本平台 shell、`web_search`、`web_fetch` 与部署技能目录；没有挂载 `fs`、`shell`、`web` 或 `skills` provider 的部署会把该组合报告为不可用，而不是在没有这些能力的情况下运行。
-- **配置技能是优先级而非过滤** — runtime 校验它们并写进 mission 文本，但会话技能目录仍列出部署提供的全部技能，机器人才能回退到其他技能。
+- **基线能力来自 preset** — 机器人 preset 通过各自的包挂载 `read`、`write`、`edit`、本平台 shell、`web_search`、`web_fetch` 与 app、项目及用户技能目录；没有挂载 `fs`、`shell`、`web` 或 `skills` provider 的部署会把该组合报告为不可用，而不是在没有这些能力的情况下运行。
+- **配置技能是优先级而非过滤** — runtime 校验它们并写进 mission 文本，但会话技能目录仍列出 app 提供、项目内与用户目录中的全部技能，机器人才能回退到其他技能。
 - **只有 web 工具遵循网络策略** — `capability.network` 决定是否挂载 `web_search` 与 `web_fetch`，但不会限制 shell 命令自行发起的网络请求。`capability.sandbox` 仍然只保存，真正生效的隔离来自权限 preset。
 - **挂载属于部署工作** — runtime 从不启动 MCP 服务器或安装技能；它只收窄部署已提供的工具。
 - **没有触发器或调度器** — run 只通过 provider 的 `start` 到达；cron、事件、webhook 与依赖触发器属于 `@tomato/experimental-robot-triggers`。

@@ -123,4 +123,45 @@ describe('robot runtime with the production AgentLoop', () => {
       await ctx.fiber.dispose()
     }
   })
+
+  it('hands the second run what the first one established', async () => {
+    const ctx = new Context()
+    try {
+      await mountAgentLoopTestDependencies(ctx)
+      await ctx.plugin(AgentDefaultModelConfig, { provider: 'test-provider', model: 'test-model' })
+      const adapter = new TextAdapter()
+      ctx.llm.registerAdapter(['test-provider'], adapter)
+      await mountAgentLoopTestHarness(ctx)
+      await ctx.plugin(Storage)
+      const backend = new MemoryStorageBackend(new MemoryMediaPool())
+      ctx.effect(() => ctx.storage.backend.register('fixture', backend))
+      const facility = new DomainFacility(ctx, { backend: 'fixture' })
+      ctx.effect(() => {
+        const unmount = ctx.storage.mount('domain', facility)
+        ctx.provide('storageDomain', facility)
+        return async () => {
+          await facility.closeAll()
+          unmount()
+        }
+      })
+      await ctx.plugin(LocalRobots)
+      installPresetStub(ctx)
+      await ctx.plugin({ name, inject, apply })
+
+      const revision = await ctx.robots.publish(structuredClone(BASE))
+      const robot = await ctx.robots.instantiate(revision.ref)
+      const first = await ctx.robots.start(robot.id, { message: 'review the diff' })
+      expect(await waitForRun(ctx.robots, first.id)).toMatchObject({ state: 'succeeded', output: 'reviewed' })
+
+      const second = await ctx.robots.start(robot.id, { message: 'review it again' })
+      expect(await waitForRun(ctx.robots, second.id)).toMatchObject({ state: 'succeeded' })
+      const request = adapter.requests[1]
+      const prompt = request === undefined ? '' : JSON.stringify(request.messages)
+      expect(prompt).toContain('Recent runs of this robot:')
+      expect(prompt).toContain('succeeded: reviewed')
+      expect(prompt).toContain('review it again')
+    } finally {
+      await ctx.fiber.dispose()
+    }
+  })
 })
