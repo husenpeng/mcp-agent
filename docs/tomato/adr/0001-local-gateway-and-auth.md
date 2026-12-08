@@ -28,7 +28,7 @@ Web 页面没有登录态展示，是因为组合显式停用了 `ui-settings-ac
 
 本地网关在 `/api/auth/start` 生成 `state` 与 `code_verifier`，保存 verifier，只把 challenge 与 loopback 回调地址交给公司 BFF。BFF 在 OAuth 成功后调用 auth_service 的 handoff mint，拿到一次性 code，302 回本地网关回调；本地网关带 code 与 verifier 兑换 auth_service `sessionId`。
 
-会话值就是 auth_service `sessionId`，不另建本地会话表。Web 写入 httpOnly `tomato_session` cookie（`SameSite=Lax`，`Secure` 跟随协议，会话级）；Desktop 主进程把同一个 sessionId 存入 `safeStorage`，转发请求时注入 `X-Tomato-Session`，渲染进程永远拿不到。Desktop 不再写 `TOMATO_RELAY_API_KEY` 或 Host 凭证库。
+会话值就是 auth_service `sessionId`，不另建本地会话表。Web 写入 httpOnly `tomato_session` cookie（`SameSite=Lax`，`Secure` 跟随协议，寿命按 [0018](0018-session-cookie-lifetime.md) 与 auth_service 绝对上限持久化）；Desktop 主进程把同一个 sessionId 存入 `safeStorage`，转发请求时注入 `X-Tomato-Session`，渲染进程永远拿不到。Desktop 不再写 `TOMATO_RELAY_API_KEY` 或 Host 凭证库。
 
 每个受保护请求都调用 auth_service `/api/v1/auth/session/verify`；无效或超时按未登录/服务不可用处理，不做 TTL 缓存。登出先尽力调用 `/api/v1/auth/session/revoke`，无论远端成功与否都清本地 cookie/safeStorage；远端失败只提示“远端未确认吊销”。
 
@@ -93,7 +93,7 @@ auth_service：
 - 服务端 handoff 契约落地前，登录按钮只能显示“服务不可用”；这是本轮的明确代价。
 - BFF 必须维护 loopback `returnTo` 白名单，auth_service 必须把 code 绑定到 verifier、returnTo 与短 TTL；否则同机监听者可抢 code。
 - 通用代理必须固定服务表、剥离浏览器自带的 cookie/authorization/身份头、拒绝上游重定向；否则会变成开放代理。
-- Web 关闭浏览器即失去登录态，Desktop 重启后仍登录，两端持久化策略不同。
+- Web 与 Desktop 都跨重启保留登录态，寿命由 auth_service 会话决定；cookie 只作信封，吊销以服务端为准。
 - 网关路由注册在 Host webserver 上：auth 与 `/api/services` 因此支持任意 HTTP 方法并复用 Connection admission，但不经过 Connection 的 exact Fetch registry 与 request waterfall；Desktop 安装锁不覆盖这些路由。
 - 业务 WebSocket 首期不支持；需要时另立 ADR。
 

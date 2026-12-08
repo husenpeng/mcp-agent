@@ -4,13 +4,13 @@
 #   pnpm run verify-translation-pairing --write docs/upgrade-guide/v0.2.2-rc.6/robot-baseline-tools/guide.md
 /:
   en: bd75c185afb0d095
-  zh: ffb02e123fa7b490
+  zh: dd015eeca0336183
 /robot-capability-baseline:
   en: 02873c3f2b44519a
   zh: ce8a9fa271250cb7
 /robot-capability-baseline/change:
-  en: 8d2e64f4c146ba98
-  zh: 0409ec528a9c26d0
+  en: 2718134c677182f5
+  zh: b2646602d73d8b9f
 /robot-capability-baseline/migration:
-  en: 80afcf3cd85b84c2
-  zh: d53e1d37b43e4b87
+  en: 01879d9e2d932889
+  zh: 2ae866b8687002ab

@@ -266,6 +266,45 @@ The model-facing `skill({ name })` tool validates the kebab-case name, finds the
 
 Generated from source by `scripts/gen-cordis-catalog.ts` (verified fresh by `pnpm run verify-cordis-catalog` in doc-sync; regenerate with `pnpm run gen-cordis-catalog`) — the language sides differ only in locale-specific paired document paths. Signature blocks use a `ts cordis-catalog` fence and keep the original source JSDoc; dispatch modes are defined in the [primer](../cordis-primer.md#dispatch-modes), and the framework-inherited `ctx` API lives in [cordis-api/inherited.md](../cordis-api/inherited.md).
 
+<a id="ctxevolvecurator--evolvecuratorservice"></a>
+
+### `ctx.evolveCurator` — `EvolveCuratorService`
+
+Curation service. Mount after `@tomato/evolve-detector` and `@tomato/llm`.
+
+```ts cordis-catalog
+/**
+ * Current run timestamps.
+ * @returns a copy of the cursor.
+ */
+getCursor(): CurateCursor
+
+/**
+ * Curate one workspace: gather its unresolved signatures from the detector's
+ * domain, ask for a plan, apply it, and record the run and its candidates.
+ * @param session - Session the run is recorded under.
+ * @param workspacePath - workspace whose signatures are curated.
+ * @param turn - turn whose end triggered the run; the candidates record names it.
+ * @param signal - cancellation; a new turn aborts the call.
+ * @returns what the run did.
+ */
+async curate(session: Session, workspacePath: string, turn: number, signal: AbortSignal): Promise<CurateOutcome>
+
+/**
+ * Write the model's narrative into the issue rows. Only signatures that
+ * arrived in the request are written; a stray signature is ignored.
+ * @param session - Session the run is recorded under.
+ * @param workspacePath - workspace whose issues are narrated.
+ * @param signal - cancellation; a new turn aborts the call.
+ * @returns what the run did.
+ */
+async curateIssues(session: Session, workspacePath: string, signal: AbortSignal): Promise<IssuesRunRecord | undefined>
+```
+
+Types: [Session](session.md)
+
+Source: [`packages/experimental/evolve-curator/src/index.ts`](../../packages/experimental/evolve-curator/src/index.ts)
+
 <a id="ctxsessionskillcatalog--sessionskillcatalog"></a>
 
 ### `ctx.sessionSkillCatalog` — `SessionSkillCatalog`

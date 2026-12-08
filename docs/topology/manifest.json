@@ -1,0 +1,2787 @@
+{
+ "meta": {
+  "title": "Tomato Harness · 研发视角功能拓扑",
+  "subtitle": "docs/topology/manifest.json + packages/*/package.json + tool-catalog + event matrix + capability seams",
+  "version": "harness 0.2.2-rc.6",
+  "generated": "docs/topology/build_topology.py",
+  "profiles": [
+   {
+    "name": "desktop",
+    "desc": "Electron 外壳 + 私有 Host，叠加 @tomato/base 与 @tomato/web-app",
+    "bundles": [
+     "base",
+     "web-app"
+    ]
+   },
+   {
+    "name": "web",
+    "desc": "浏览器应用载体，与 desktop 共用同一套组合",
+    "bundles": [
+     "base",
+     "web-app"
+    ]
+   },
+   {
+    "name": "headless",
+    "desc": "不带服务器的一次性运行器",
+    "bundles": [
+     "base",
+     "headless"
+    ]
+   },
+   {
+    "name": "sdk",
+    "desc": "stdio JSON-RPC 服务器，供 TypeScript / Python SDK 驱动",
+    "bundles": [
+     "base",
+     "sdk-app"
+    ]
+   },
+   {
+    "name": "sdk-minimal",
+    "desc": "刻意保留的例外：完整显式 SDK 配置树，不应用 @tomato/base",
+    "bundles": [
+     "sdk-minimal"
+    ]
+   },
+   {
+    "name": "acp",
+    "desc": "仅用于自动化的 ACP 服务器",
+    "bundles": [
+     "base",
+     "acp-app"
+    ]
+   },
+   {
+    "name": "desktop + 营销层",
+    "desc": "可选叠加：Google Ads / Meta / TikTok / YouTube / X / Mailchimp 集成（未配置即关闭）",
+    "bundles": [
+     "base",
+     "web-app",
+     "marketing-app"
+    ]
+   }
+  ],
+  "docs": [
+   {
+    "label": "架构",
+    "href": "../architecture.zh.md"
+   },
+   {
+    "label": "子系统",
+    "href": "../subsystems/README.zh.md"
+   },
+   {
+    "label": "能力接缝",
+    "href": "../capability-seams.md"
+   },
+   {
+    "label": "工具目录",
+    "href": "../tool-catalog.zh.md"
+   },
+   {
+    "label": "事件矩阵",
+    "href": "../event-producer-consumer.zh.md"
+   },
+   {
+    "label": "组合剖面",
+    "href": "../../apps/cli/composition.md"
+   },
+   {
+    "label": "模块依赖图",
+    "href": "../module-graph.md"
+   }
+  ],
+  "commands": [
+   "python3 docs/topology/build_topology.py",
+   "python3 docs/topology/build_topology.py --check"
+  ]
+ },
+ "groups": [
+  {
+   "id": "G1",
+   "name": "装配与载体",
+   "desc": "把插件装成产品：profile / bundle / patch / 外壳进程",
+   "tone": "g1"
+  },
+  {
+   "id": "G2",
+   "name": "内核能力",
+   "desc": "Agent 运行时本身：循环、会话、模型、工具、权限、执行面、上下文",
+   "tone": "g2"
+  },
+  {
+   "id": "G3",
+   "name": "表面与分发",
+   "desc": "人看到的面、Host↔Client 通道、插件生态、业务层与集成",
+   "tone": "g3"
+  }
+ ],
+ "domains": [
+  {
+   "id": "D1",
+   "group": "G1",
+   "name": "运行装配",
+   "summary": "运行中的 tomato 是一棵插件树：profile 列出组合包，组合包是 cordis.patch.yml，按 id 插入或整段替换条目；用户 patch 与 --patch overlay 最后写入者胜。"
+  },
+  {
+   "id": "D2",
+   "group": "G1",
+   "name": "进程载体与外壳",
+   "summary": "同一个运行时被三种载体启动：CLI profile、Electron 桌面 + 私有 Host、浏览器前端。外壳只管窗口与进程，不碰 agent 行为。"
+  },
+  {
+   "id": "D3",
+   "group": "G2",
+   "name": "Agent 循环与回合",
+   "summary": "轮次 = 零或多个步骤，步骤 = 一次模型请求 + 它调用的工具；循环本身也是可替换插件，扩展点是 agent/* 与 step/* 事件。"
+  },
+  {
+   "id": "D4",
+   "group": "G2",
+   "name": "会话与日志",
+   "summary": "会话是只追加的 SessionEvent 日志，「模型可见即已记录」：任何进入请求的内容都必须能从日志重放出来。"
+  },
+  {
+   "id": "D5",
+   "group": "G2",
+   "name": "模型接入",
+   "summary": "ctx.llm 只提供 seam，具体适配器、路由与第三方端点由用户在模型页声明；本仓不预置官方路由。"
+  },
+  {
+   "id": "D6",
+   "group": "G2",
+   "name": "工具与执行流水线",
+   "summary": "工具是唯一的模型能力入口：注册表 + 三档 waterfall 前置/后置事件 + 两种执行器（原生、PTC 代码通道）。"
+  },
+  {
+   "id": "D7",
+   "group": "G2",
+   "name": "权限、审批与沙箱",
+   "summary": "一次调用要过三关：权限预设决定可用面，审批 seam 要人点头，沙箱在 spawn 前改写 argv 做进程隔离。"
+  },
+  {
+   "id": "D8",
+   "group": "G2",
+   "name": "进程执行面",
+   "summary": "Bash、PTY、LSP、SSH 共用同一个「执行世界」：把提供方指向远程沙箱，它们一起搬走，不需要专用 fork。"
+  },
+  {
+   "id": "D9",
+   "group": "G2",
+   "name": "文件系统与工作区",
+   "summary": "文件 seam、工作区实体、会话工作目录、附件、交付物与 Office 文档能力：模型对磁盘的一切读写都从这里走。"
+  },
+  {
+   "id": "D10",
+   "group": "G2",
+   "name": "上下文工程",
+   "summary": "长对话与超长工具结果的可控性：压缩、溢出、token 计量、检查点，以及每步注入的运行时上下文。"
+  },
+  {
+   "id": "D11",
+   "group": "G2",
+   "name": "技能",
+   "summary": "技能是比工具更高一层的「做法」注入：注册表决定谁可被发现，模型用 skill 工具按需加载全文。"
+  },
+  {
+   "id": "D12",
+   "group": "G2",
+   "name": "委派与自主运行",
+   "summary": "把工作交给子代理、团队、工作流或目标轮次驱动，并用计划模式、待办与定时任务把长周期工作接住。"
+  },
+  {
+   "id": "D13",
+   "group": "G2",
+   "name": "外部世界接入",
+   "summary": "MCP 工具与资源、Web 搜索抓取、浏览器与计算机使用、Webhook：所有越过本机的边界都在这里。"
+  },
+  {
+   "id": "D14",
+   "group": "G2",
+   "name": "配置、凭据与身份",
+   "summary": "设置是 seam 不是文件，凭据只以引用形式进配置（绝不进值），身份与账户走公司网关。"
+  },
+  {
+   "id": "D15",
+   "group": "G2",
+   "name": "持久化、检索与遥测",
+   "summary": "非会话状态的存储中枢、会话日志上报、产品遥测与消息反馈：全部从 session/event 单向派生，不回写。"
+  },
+  {
+   "id": "D16",
+   "group": "G3",
+   "name": "Web 客户端 UI",
+   "summary": "Web 客户端自己也是一个 Cordis 应用：@tomato/client-modules 扫描声明的 tomato.client 行，组合出 __TOMATO_BOOT__ 与 /plugins/<id>/client.js。"
+  },
+  {
+   "id": "D17",
+   "group": "G3",
+   "name": "Host↔Client Remote",
+   "summary": "Host 暴露一组 Typert Remote 控制器，浏览器只经认证通道调用；访问控制按 Peer 与方法逐条登记。"
+  },
+  {
+   "id": "D18",
+   "group": "G3",
+   "name": "分发与插件生态",
+   "summary": "插件市场、官方组合包清单、工作区外挂插件：产品可以被第三方扩展，而安装动作仍走 profile 事务。"
+  },
+  {
+   "id": "D19",
+   "group": "G3",
+   "name": "业务层：机器人 / 营销 / 工作台",
+   "summary": "本仓相对上游的产品层：Rbot 机器人与其房间/班组、达人营销工具、记忆与自演进、工作桥。"
+  },
+  {
+   "id": "D20",
+   "group": "G3",
+   "name": "SDK / ACP / Python",
+   "summary": "把同一个运行时塞进别人的进程：stdio JSON-RPC、Agent Client Protocol，以及把 CLI 打包成 Python wheel。"
+  },
+  {
+   "id": "D21",
+   "group": "G3",
+   "name": "可选层、实验层与质量门禁",
+   "summary": "仓库里被实现但默认不挂载的能力，以及让这套文档不馊的生成与校验工具链。"
+  },
+  {
+   "id": "D22",
+   "group": "G2",
+   "name": "工程底座",
+   "summary": "撑起上面所有插件的下三层：Cordis 框架本身、共享原子原语、以及客户端与实验运行时用的基础件。它们没有产品语义，但每一条红线都落在这里。"
+  }
+ ],
+ "features": [
+  {
+   "id": "F1.1",
+   "domain": "D1",
+   "name": "profile 与组合包分层",
+   "layer": "装配",
+   "summary": "profile 是 Harness home 里的具名组装，列出自己叠放的组合包并保存 cordis.patch.yml；组合包是「Cordis 配置 + 挂载代码」的分发格式，因此总能被上层 patch 覆盖。base 提供共享第一层，各 mode bundle 只补齐自己那一层。",
+   "packages": [
+    "@tomato/base",
+    "@tomato/web-app",
+    "@tomato/headless",
+    "@tomato/sdk-app",
+    "@tomato/sdk-minimal",
+    "@tomato/acp-app",
+    "@tomato/marketing-app",
+    "@tomato/app-boot",
+    "@tomato/persona",
+    "@tomato/cmdline",
+    "@tomato/launch-environment"
+   ],
+   "seams": [
+    "ctx.profileContext",
+    "ctx.headlessStartup"
+   ],
+   "events": [
+    "app-boot/config-reload"
+   ],
+   "docs": [
+    "docs/architecture.zh.md",
+    "packages/bundle/base/README.zh.md",
+    "apps/cli/composition.md"
+   ]
+  },
+  {
+   "id": "F1.2",
+   "domain": "D1",
+   "name": "agent preset：逐会话能力组合",
+   "layer": "装配",
+   "summary": "agent preset 用声明式 Cordis YAML 描述「这个会话能用什么」，web-app 随包带 standard / ptc / minimal / cordis 四份 preset，用户可在 profile 层改。",
+   "packages": [
+    "@tomato/agent-preset",
+    "@tomato/agent-preset-registry",
+    "@tomato/client-ui-agent-preset"
+   ],
+   "seams": [
+    "ctx.agentPresets"
+   ],
+   "events": [
+    "agent-preset/selected"
+   ],
+   "docs": [
+    "packages/preset/agent-preset/README.zh.md",
+    "packages/bundle/web-app/presets/standard.patch.yml"
+   ]
+  },
+  {
+   "id": "F1.3",
+   "domain": "D1",
+   "name": "插件管理器与配置编辑",
+   "layer": "装配",
+   "summary": "插件管理器管当前 profile 的插件与组合包（列/启停/安装/移除），配置编辑把改动写回 profile patch 交给 Loader 协调；模型侧由 plugin_manager 工具驱动。",
+   "packages": [
+    "@tomato/plugin-manager",
+    "@tomato/config-editor",
+    "@tomato/host-plugin-inventory",
+    "@tomato/client-ui-plugin-manager",
+    "@tomato/client-ui-settings-plugin-inventory"
+   ],
+   "tools": [
+    "@tomato/plugin-manager::plugin_manager"
+   ],
+   "seams": [
+    "ctx.pluginManager",
+    "ctx.pluginRegistryProbe",
+    "ctx.configEditor",
+    "ctx.pluginInventory"
+   ],
+   "events": [
+    "plugin-manager/changed",
+    "plugin-manager/install-log",
+    "plugin-manager/install-state",
+    "plugin-manager/operation",
+    "plugin-manager/update-state"
+   ],
+   "docs": [
+    "packages/boot/plugin-manager/README.zh.md",
+    "docs/subsystems/boot.zh.md"
+   ]
+  },
+  {
+   "id": "F1.4",
+   "domain": "D1",
+   "name": "热重载与重载协调",
+   "layer": "装配",
+   "summary": "profile 配置默认参与热重载、模块根需显式开启；HMR 串行化模块与配置重载，浏览器侧 client-hmr 负责重建 bundle 的重载传输。",
+   "packages": [
+    "@tomato/hmr",
+    "@tomato/client-hmr",
+    "@tomato/cordis-plugin-timer"
+   ],
+   "seams": [
+    "ctx.hmr"
+   ],
+   "events": [
+    "hmr/change",
+    "hmr/reload"
+   ],
+   "docs": [
+    "packages/boot/hmr/README.zh.md"
+   ]
+  },
+  {
+   "id": "F1.5",
+   "domain": "D1",
+   "name": "动态 Cordis 插件包",
+   "layer": "装配",
+   "summary": "带版本的动态插件包：Host 半在沙箱里跑生命周期、浏览器半订阅事件，两侧都由 cordis_define 类工具通道写入；只读 inspect 用于开发期查运行时 API。",
+   "packages": [
+    "@tomato/cordis-host-runner",
+    "@tomato/cordis-client-runner",
+    "@tomato/tool-cordis",
+    "@tomato/client-ui-cordis"
+   ],
+   "tools": [
+    "@tomato/tool-cordis::cordis_inspect_list",
+    "@tomato/tool-cordis::cordis_inspect_query"
+   ],
+   "seams": [
+    "ctx.dynamicCordisRunner",
+    "ctx.cordisInspect"
+   ],
+   "events": [
+    "cordis/dynamic-package",
+    "cordis/dynamic-retract",
+    "cordis/inspect-query",
+    "cordis/inspect-query-resolved",
+    "cordis/request-run",
+    "cordis/request-run-resolved"
+   ],
+   "docs": [
+    "docs/subsystems/extensions.zh.md"
+   ]
+  },
+  {
+   "id": "F2.1",
+   "domain": "D2",
+   "name": "CLI 启动器",
+   "layer": "载体",
+   "summary": "tomato CLI 是唯一受支持的应用入口：profile 启动、插件管理、配置检视（--dump-config）都由它承担；任何绕过 tomato 的 Node 应用路径都被 scripts/verify-application-entrypoints.ts 拒绝。",
+   "packages": [
+    "@tomato/cli"
+   ],
+   "seams": [
+    "ctx.profileContext"
+   ],
+   "docs": [
+    "apps/cli/README.zh.md",
+    "docs/architecture.zh.md"
+   ]
+  },
+  {
+   "id": "F2.2",
+   "domain": "D2",
+   "name": "Electron 桌面外壳",
+   "layer": "载体",
+   "summary": "桌面壳负责窗口、托盘、菜单、快捷键、单实例、profile 初始化、凭证存储与退出策略，明确不负责 agent 行为与会话；它携带精确匹配的生产运行时。",
+   "packages": [
+    "@tomato/desktop"
+   ],
+   "docs": [
+    "apps/desktop/README.zh.md"
+   ]
+  },
+  {
+   "id": "F2.3",
+   "domain": "D2",
+   "name": "私有 Host 进程",
+   "layer": "载体",
+   "summary": "desktop-host 用程序化 profile runner 启动完整 Web 应用，监听系统分配的环回端口；主进程用一次性 cookie 认证一次，Node IPC 只传启动注入、就绪与退出。",
+   "packages": [
+    "@tomato/desktop-host",
+    "@tomato/host-webserver",
+    "@tomato/host-frontend-static"
+   ],
+   "seams": [
+    "ctx.webServer",
+    "ctx.webApp",
+    "ctx.headlessStartup"
+   ],
+   "events": [
+    "webserver/index-inject"
+   ],
+   "docs": [
+    "apps/desktop-host/README.zh.md",
+    "docs/subsystems/web-server.zh.md"
+   ]
+  },
+  {
+   "id": "F2.4",
+   "domain": "D2",
+   "name": "浏览器前端入口",
+   "layer": "载体",
+   "summary": "apps/web 只负责 vite 构建出 dist，由 Host 以 tomato-app:// 方案提供；真正的启动内核是 @tomato/client-web，它等待 Host 注入 window.__TOMATO_BOOT__ 后在同文档内激活客户端插件。",
+   "packages": [
+    "@tomato/web-frontend",
+    "@tomato/client-web"
+   ],
+   "seams": [
+    "ctx.clientModules"
+   ],
+   "docs": [
+    "apps/web/README.zh.md",
+    "docs/subsystems/web-client.zh.md"
+   ]
+  },
+  {
+   "id": "F3.1",
+   "domain": "D3",
+   "name": "轮次 / 步骤驱动",
+   "layer": "内核",
+   "summary": "默认驱动器把 inbox 领取、提示词组装、流式请求、工具执行与轮次收尾串成一条可取消流水线；agent/pre-step、agent/request、llm/stream、tools/* 是 waterfall 扩展点。",
+   "packages": [
+    "@tomato/agent",
+    "@tomato/agent-loop",
+    "@tomato/scope"
+   ],
+   "seams": [
+    "ctx.agents",
+    "ctx.agentLoop"
+   ],
+   "events": [
+    "agent/created",
+    "agent/disposed",
+    "agent/error",
+    "agent/inbox/claimed",
+    "agent/inbox/discarded",
+    "agent/inbox/inserted",
+    "agent/pre-step",
+    "agent/request-error",
+    "agent/status",
+    "agent/turn-stopping",
+    "agent/assistant-stream",
+    "agent-loop/config-start-failed"
+   ],
+   "docs": [
+    "docs/agent-lifecycle.zh.md",
+    "docs/subsystems/core.zh.md",
+    "docs/tool-execution-pipeline.zh.md"
+   ]
+  },
+  {
+   "id": "F3.2",
+   "domain": "D3",
+   "name": "系统提示词组装",
+   "layer": "内核",
+   "summary": "每次请求都重新组装：段落提供方、工具 schema、运行时上下文按序合入；system/message 事件承载提示词历史，空文本清除、具备能力的路由追加更新。",
+   "packages": [
+    "@tomato/system-prompt"
+   ],
+   "seams": [
+    "ctx.systemPrompt"
+   ],
+   "events": [
+    "system-prompt/assemble",
+    "system-prompt/change"
+   ],
+   "docs": [
+    "docs/subsystems/system-prompt.zh.md"
+   ]
+  },
+  {
+   "id": "F3.3",
+   "domain": "D3",
+   "name": "默认模型选择",
+   "layer": "内核",
+   "summary": "Agent 各入口共享一个默认模型选择；本仓把它置空，用户选之前没有默认模型，路由全部来自模型页配置。",
+   "packages": [
+    "@tomato/agent-default-model"
+   ],
+   "seams": [
+    "ctx.agentDefaultModel"
+   ],
+   "docs": [
+    "packages/core/agent-default-model/README.zh.md"
+   ]
+  },
+  {
+   "id": "F3.4",
+   "domain": "D3",
+   "name": "人类命令（slash）",
+   "layer": "内核",
+   "summary": "命令注册表让人不必等模型轮次就能分派动作（/compact、/goal、反馈等）；命令是 plugin-owned 的，随插件卸载一起撤销。",
+   "packages": [
+    "@tomato/commands",
+    "@tomato/command-feedback",
+    "@tomato/command-goal",
+    "@tomato/command-compact",
+    "@tomato/client-ui-commands"
+   ],
+   "seams": [
+    "ctx.commands"
+   ],
+   "events": [
+    "commands/change"
+   ],
+   "docs": [
+    "docs/subsystems/commands.zh.md"
+   ]
+  },
+  {
+   "id": "F4.1",
+   "domain": "D4",
+   "name": "事件溯源会话日志",
+   "layer": "内核",
+   "summary": "Session 是只追加的 SessionEvent 日志与内存存储；deriveMessages() 从中投影模型历史，fork、恢复、transcript 与遥测都从同一份日志派生。",
+   "packages": [
+    "@tomato/session"
+   ],
+   "seams": [
+    "ctx.sessions"
+   ],
+   "events": [
+    "session/created",
+    "session/disposed",
+    "session/event",
+    "session/flush"
+   ],
+   "docs": [
+    "docs/subsystems/session.zh.md"
+   ]
+  },
+  {
+   "id": "F4.2",
+   "domain": "D4",
+   "name": "JSONL 持久化与格式迁移",
+   "layer": "内核",
+   "summary": "JSONL provider 负责物理 framing、压缩、generation 选择与排他发布；每个相邻迁移包只负责一步 vN→vN+1，已提交 generation 路径绝不改写。",
+   "packages": [
+    "@tomato/session-persistence",
+    "@tomato/session-persistence-jsonl",
+    "@tomato/session-format",
+    "@tomato/session-format-catalog",
+    "@tomato/session-format-v0-to-v1",
+    "@tomato/session-format-v1-to-v2",
+    "@tomato/session-format-v2-to-v3",
+    "@tomato/session-format-v3-to-v4"
+   ],
+   "seams": [
+    "ctx.sessionPersistence"
+   ],
+   "docs": [
+    "docs/subsystems/persistence.zh.md",
+    "docs/session-format-status.zh.md"
+   ]
+  },
+  {
+   "id": "F4.3",
+   "domain": "D4",
+   "name": "投影与派生视图",
+   "layer": "内核",
+   "summary": "ctx.sessionProjections 让插件注册增量折叠单元，载体用 snapshot() 一次取裁剪视图；stats / turnOutline 是内置的两份整日志投影，cache 把检查点落到会话旁。",
+   "packages": [
+    "@tomato/session-projection",
+    "@tomato/session-projection-cache",
+    "@tomato/session-stats",
+    "@tomato/session-turn-outline"
+   ],
+   "seams": [
+    "ctx.sessionProjections",
+    "ctx.sessionProjectionCache"
+   ],
+   "docs": [
+    "docs/subsystems/session-projection.zh.md"
+   ]
+  },
+  {
+   "id": "F4.4",
+   "domain": "D4",
+   "name": "检索、导出与跨会话引用",
+   "layer": "内核",
+   "summary": "SQLite FTS5 承担会话检索：模型有 session_search / event_read / trace 五件工具，人侧可导出 ZIP 或 Markdown；跨会话引用把快照以不可信上下文注入下一次请求。",
+   "packages": [
+    "@tomato/session-query",
+    "@tomato/session-query-sqlite",
+    "@tomato/tool-session-query",
+    "@tomato/session-log-export",
+    "@tomato/session-reference",
+    "@tomato/tool-session-query"
+   ],
+   "tools": [
+    "@tomato/tool-session-query::session_search",
+    "@tomato/tool-session-query::session_trace",
+    "@tomato/tool-session-query::session_event_read",
+    "@tomato/tool-session-query::session_event_search",
+    "@tomato/tool-session-query::session_event_trace"
+   ],
+   "seams": [
+    "ctx.sessionQuery",
+    "ctx.sessionReferenceResolver"
+   ],
+   "docs": [
+    "docs/subsystems/session-query.zh.md",
+    "docs/subsystems/session-reference.zh.md"
+   ]
+  },
+  {
+   "id": "F4.5",
+   "domain": "D4",
+   "name": "会话标题",
+   "layer": "内核",
+   "summary": "标题是日志上的持久快照，由异步提供方生成（首条消息 LLM / 全部消息 LLM）；提供方唯一，注册即接管。",
+   "packages": [
+    "@tomato/session-title",
+    "@tomato/session-title-first-prompt-llm",
+    "@tomato/session-title-llm",
+    "@tomato/session-title-all-prompts-llm"
+   ],
+   "seams": [
+    "ctx.sessionTitle"
+   ],
+   "docs": [
+    "docs/subsystems/session-title.zh.md"
+   ]
+  },
+  {
+   "id": "F4.6",
+   "domain": "D4",
+   "name": "会话耐久性检查点",
+   "layer": "内核",
+   "summary": "在模型请求与工具副作用之前落语义检查点，让「先记日志再产生副作用」在崩溃后可恢复。",
+   "packages": [
+    "@tomato/session-checkpoint-policy"
+   ],
+   "docs": [
+    "packages/session/session-checkpoint-policy/README.zh.md"
+   ]
+  },
+  {
+   "id": "F5.1",
+   "domain": "D5",
+   "name": "LLM seam 与流式协议",
+   "layer": "内核",
+   "summary": "ctx.llm 是适配器注册表，消息与 StreamChunk 词汇在这里定义；llm/stream 是 waterfall，重试、压缩与图片替换都挂在它的错误分支上。",
+   "packages": [
+    "@tomato/llm"
+   ],
+   "seams": [
+    "ctx.llm"
+   ],
+   "events": [
+    "llm/adapters-updated",
+    "llm/models-updated",
+    "llm/stream"
+   ],
+   "docs": [
+    "docs/subsystems/llm-streaming.zh.md"
+   ]
+  },
+  {
+   "id": "F5.2",
+   "domain": "D5",
+   "name": "pi-ai 适配器",
+   "layer": "内核",
+   "summary": "默认适配器由 pi-ai 提供：请求头可由插件注入，模型清单按服务商发现或手工填写，本仓不预置任何官方路由。",
+   "packages": [
+    "@tomato/llm-pi-ai"
+   ],
+   "events": [
+    "llm-pi-ai/request-headers"
+   ],
+   "docs": [
+    "packages/llm/llm-pi-ai/README.zh.md"
+   ]
+  },
+  {
+   "id": "F5.3",
+   "domain": "D5",
+   "name": "官方 DeepSeek 请求扩展",
+   "layer": "内核",
+   "summary": "上游的官方 API 加成：请求字段扩展、会话日志上传策略、包清单上报。本仓把它们全部 disabled，只保留第三方端点能力。",
+   "packages": [
+    "@tomato/llm-deepseek-api-key",
+    "@tomato/deepseek-llm-api-extensions",
+    "@tomato/session-log-deepseek",
+    "@tomato/plugin-package-inventory-deepseek",
+    "@tomato/llm-deepseek"
+   ],
+   "seams": [
+    "ctx.deepseekLlmApiExtensions",
+    "ctx.sessionLogDeepSeek"
+   ],
+   "docs": [
+    "docs/deepseek-llm-api-wire-extensions.zh.md"
+   ]
+  },
+  {
+   "id": "F5.4",
+   "domain": "D5",
+   "name": "重试与工具超时策略",
+   "layer": "内核",
+   "summary": "llm-retry 按提供方路由重试；tool-call-timeout-policy 在 tools/execute 上包一层，给每个工装一个超时预算。",
+   "packages": [
+    "@tomato/llm-retry",
+    "@tomato/tool-call-timeout-policy",
+    "@tomato/timeout"
+   ],
+   "docs": [
+    "packages/llm/llm-retry/README.zh.md",
+    "packages/guard/tool-call-timeout-policy/README.zh.md"
+   ]
+  },
+  {
+   "id": "F5.5",
+   "domain": "D5",
+   "name": "图片跨模态证据",
+   "layer": "内核",
+   "summary": "纯文本模型看图的中转：图片先被视觉引擎读成文字证据，证据卡与图片一起进入请求，UI 侧标出「哪个引擎读了什么」。",
+   "packages": [
+    "@tomato/image-evidence",
+    "@tomato/client-ui-image-evidence"
+   ],
+   "docs": [
+    "packages/llm/image-evidence/README.zh.md"
+   ]
+  },
+  {
+   "id": "F5.6",
+   "domain": "D5",
+   "name": "模型选择界面",
+   "layer": "内核",
+   "summary": "模型选择挂在共享模型目录与会话投影上，settings/models 负责录入第三方端点；路由与密钥都留在用户自己的配置里。",
+   "packages": [
+    "@tomato/client-ui-model-selection",
+    "@tomato/client-ui-settings-models",
+    "@tomato/client-ui-deepseek-model-label-1017"
+   ],
+   "docs": [
+    "packages/client/client-ui-model-selection/README.zh.md"
+   ]
+  },
+  {
+   "id": "F6.1",
+   "domain": "D6",
+   "name": "工具注册表与执行流水线",
+   "layer": "内核",
+   "summary": "ctx.tools 是作用域化注册表 + 带把关的执行流水线：pre-execute / execute / post-execute 三档 waterfall，结果统一走 tools/result 事件与结果剪枝。",
+   "packages": [
+    "@tomato/tools",
+    "@tomato/tool-executor-native"
+   ],
+   "seams": [
+    "ctx.tools"
+   ],
+   "events": [
+    "tools/change",
+    "tools/execute",
+    "tools/pre-execute",
+    "tools/post-execute",
+    "tools/result"
+   ],
+   "docs": [
+    "docs/subsystems/tools.zh.md",
+    "docs/tool-execution-pipeline.zh.md"
+   ]
+  },
+  {
+   "id": "F6.2",
+   "domain": "D6",
+   "name": "文件读写工具",
+   "layer": "内核",
+   "summary": "read / write / edit / apply_patch / read_image 与 glob / grep：全部落在 fs seam 上，因此换 provider 就整体搬到沙箱或远端。",
+   "packages": [
+    "@tomato/tool-fs",
+    "@tomato/tool-fs-search",
+    "@tomato/tool-str-replace-editor",
+    "@tomato/fs-patch"
+   ],
+   "tools": [
+    "@tomato/tool-fs::read",
+    "@tomato/tool-fs::write",
+    "@tomato/tool-fs::edit",
+    "@tomato/tool-fs::read_image",
+    "@tomato/tool-fs::apply_patch",
+    "@tomato/tool-fs-search::glob",
+    "@tomato/tool-fs-search::grep",
+    "@tomato/tool-str-replace-editor::str_replace_editor"
+   ],
+   "docs": [
+    "packages/fs/tool-fs/README.zh.md"
+   ]
+  },
+  {
+   "id": "F6.3",
+   "domain": "D6",
+   "name": "后台任务",
+   "layer": "内核",
+   "summary": "长命令转成 job：producer 约定 + 消费方视图 + Host Remote 流式读取，模型用 job_output / job_list / job_kill 控制。",
+   "packages": [
+    "@tomato/jobs-local",
+    "@tomato/tool-jobs",
+    "@tomato/client-ui-jobs",
+    "@tomato/api-job-controller",
+    "@tomato/jobs"
+   ],
+   "tools": [
+    "@tomato/tool-jobs::job_output",
+    "@tomato/tool-jobs::job_list",
+    "@tomato/tool-jobs::job_kill"
+   ],
+   "seams": [
+    "ctx.jobs",
+    "ctx.jobController"
+   ],
+   "docs": [
+    "docs/subsystems/jobs.zh.md"
+   ]
+  },
+  {
+   "id": "F6.4",
+   "domain": "D6",
+   "name": "工具调用呈现",
+   "layer": "内核",
+   "summary": "客户端按工具名渲染调用树与结果卡，tool.call.toolview 是 keyed 槽位：业务卡可以按工具名接管呈现，而不改核心渲染器。",
+   "packages": [
+    "@tomato/client-ui-tool",
+    "@tomato/agent-tool-presentation"
+   ],
+   "docs": [
+    "packages/client/client-ui-tool/README.zh.md"
+   ]
+  },
+  {
+   "id": "F6.5",
+   "domain": "D6",
+   "name": "PTC 代码执行通道",
+   "layer": "内核",
+   "summary": "除原生执行器外，工具调用可被当作代码运行：run_code 在 Node/Python 的 PTC runtime 里编排工具，program 日志回放到会话。",
+   "packages": [
+    "@tomato/ptc-runtime",
+    "@tomato/ptc-runtime-node",
+    "@tomato/tool-executor-ptc",
+    "@tomato/experimental-ptc-runtime-python"
+   ],
+   "tools": [
+    "@tomato/tool-executor-ptc::run_code"
+   ],
+   "seams": [
+    "ctx.ptcRuntime"
+   ],
+   "events": [
+    "tools/ptc-dispatch-log"
+   ],
+   "docs": [
+    "docs/subsystems/ptc-runtime.zh.md"
+   ]
+  },
+  {
+   "id": "F7.1",
+   "domain": "D7",
+   "name": "一次性审批",
+   "layer": "守卫",
+   "summary": "审批 seam 把「这次调用要不要人点头」抽象成请求/结果与逐会话策略；批准不改变会话权限模式，审批本身留审计事件。",
+   "packages": [
+    "@tomato/user-approval",
+    "@tomato/client-ui-approval"
+   ],
+   "seams": [
+    "ctx.approval"
+   ],
+   "events": [
+    "approval/request"
+   ],
+   "docs": [
+    "docs/subsystems/approval.zh.md"
+   ]
+  },
+  {
+   "id": "F7.2",
+   "domain": "D7",
+   "name": "权限预设",
+   "layer": "守卫",
+   "summary": "read-only / ask / auto / danger-full-access 一类的预设层：预设决定可用能力面，custom 由派生状态推出，变更只记日志。",
+   "packages": [
+    "@tomato/permission-presets",
+    "@tomato/client-ui-permission-presets",
+    "@tomato/experimental-auto-review"
+   ],
+   "seams": [
+    "ctx.permissionPresets"
+   ],
+   "events": [
+    "permission-presets/catalog-changed"
+   ],
+   "docs": [
+    "docs/subsystems/permission-presets.zh.md"
+   ]
+  },
+  {
+   "id": "F7.3",
+   "domain": "D7",
+   "name": "沙箱后端与策略",
+   "layer": "守卫",
+   "summary": "ctx.sandbox 定义「同一个执行世界」的约束词汇，sandbox-policy 逐调用解析文件效果模式与执行策略，失败即关闭而不是放行。",
+   "packages": [
+    "@tomato/sandbox",
+    "@tomato/sandbox-local",
+    "@tomato/sandbox-policy",
+    "@tomato/sandbox-windows-acl"
+   ],
+   "seams": [
+    "ctx.sandbox",
+    "ctx.sandboxPolicy"
+   ],
+   "docs": [
+    "docs/subsystems/sandbox.zh.md"
+   ]
+  },
+  {
+   "id": "F7.4",
+   "domain": "D7",
+   "name": "沙箱消费方与文件观测",
+   "layer": "守卫",
+   "summary": "bash / pwsh / fs 三个消费方在 spawn 或写盘前包装 argv；fs-observation-policy 记录「读过没有、改过没有」，让编辑类工具知道自己在改谁。",
+   "packages": [
+    "@tomato/bash-sandbox",
+    "@tomato/pwsh-sandbox",
+    "@tomato/fs-sandbox",
+    "@tomato/fs-observation-policy"
+   ],
+   "docs": [
+    "packages/fs/fs-observation-policy/README.zh.md",
+    "packages/sandbox/sandbox-policy/README.zh.md"
+   ]
+  },
+  {
+   "id": "F7.5",
+   "domain": "D7",
+   "name": "人工问答",
+   "layer": "守卫",
+   "summary": "ask_user_question 走 ctx.userQuestions seam：问题、选项与答案都是词汇表，UI 侧是 composer takeover，没人回答时失败关闭。",
+   "packages": [
+    "@tomato/user-questions",
+    "@tomato/tool-ask-user",
+    "@tomato/client-ui-user-questions"
+   ],
+   "tools": [
+    "@tomato/tool-ask-user::ask_user_question"
+   ],
+   "seams": [
+    "ctx.userQuestions"
+   ],
+   "events": [
+    "user-questions/request"
+   ],
+   "docs": [
+    "docs/subsystems/user-questions.zh.md"
+   ]
+  },
+  {
+   "id": "F7.6",
+   "domain": "D7",
+   "name": "循环与重复调用防护",
+   "layer": "守卫",
+   "summary": "repeat-tool-reminder 在 agent 反复调同一个工具时给建议性提示，不改工具结果，只改提示词面。",
+   "packages": [
+    "@tomato/repeat-tool-reminder"
+   ],
+   "docs": [
+    "packages/guard/repeat-tool-reminder/README.zh.md"
+   ]
+  },
+  {
+   "id": "F8.1",
+   "domain": "D8",
+   "name": "子进程 seam",
+   "layer": "执行面",
+   "summary": "ctx.subprocess 是完全显式的 SpawnSpec：托管进程组、有界溢出输出、受管 TOMATO_* 环境；本地实现之外还能换成 SSH 远端。",
+   "packages": [
+    "@tomato/subprocess",
+    "@tomato/subprocess-local",
+    "@tomato/win32-process"
+   ],
+   "seams": [
+    "ctx.subprocess"
+   ],
+   "docs": [
+    "docs/subsystems/subprocess.zh.md"
+   ]
+  },
+  {
+   "id": "F8.2",
+   "domain": "D8",
+   "name": "bash / pwsh 执行器",
+   "layer": "执行面",
+   "summary": "ctx.shell 抽象 bash 执行器，本地与沙箱两份实现；shell-env 维护与工具无关的 TOMATO_* 环境；模型侧是 bash / pwsh 两个工具。",
+   "packages": [
+    "@tomato/bash-local",
+    "@tomato/pwsh-local",
+    "@tomato/shell-env",
+    "@tomato/tool-bash",
+    "@tomato/tool-pwsh",
+    "@tomato/shell"
+   ],
+   "tools": [
+    "@tomato/tool-bash::bash",
+    "@tomato/tool-pwsh::pwsh"
+   ],
+   "seams": [
+    "ctx.shell",
+    "ctx.shellEnv"
+   ],
+   "docs": [
+    "docs/subsystems/shell.zh.md"
+   ]
+  },
+  {
+   "id": "F8.3",
+   "domain": "D8",
+   "name": "持久终端 PTY",
+   "layer": "执行面",
+   "summary": "ctx.terminals 是 owner 作用域的持久 PTY 注册表，终端在对话之间存活；模型有 6 件 terminal_* 工具，人侧在右栏以 tab 接入。",
+   "packages": [
+    "@tomato/terminal",
+    "@tomato/terminal-bash",
+    "@tomato/tool-terminal",
+    "@tomato/tool-bash-persistent",
+    "@tomato/tool-pwsh-persistent",
+    "@tomato/terminal-panel",
+    "@tomato/api-terminal-controller",
+    "@tomato/client-ui-sidebar-terminal"
+   ],
+   "tools": [
+    "@tomato/tool-terminal::terminal_open",
+    "@tomato/tool-terminal::terminal_send",
+    "@tomato/tool-terminal::terminal_read",
+    "@tomato/tool-terminal::terminal_list",
+    "@tomato/tool-terminal::terminal_close",
+    "@tomato/tool-terminal::terminal_signal",
+    "@tomato/tool-bash-persistent::bash",
+    "@tomato/tool-pwsh-persistent::pwsh",
+    "@tomato/terminal-panel::user_terminal_list",
+    "@tomato/terminal-panel::user_terminal_read"
+   ],
+   "seams": [
+    "ctx.terminals",
+    "ctx.terminalController"
+   ],
+   "docs": [
+    "docs/subsystems/terminal.zh.md"
+   ]
+  },
+  {
+   "id": "F8.4",
+   "domain": "D8",
+   "name": "LSP 导航",
+   "layer": "执行面",
+   "summary": "ctx.lsp 是语言服务导航 seam（定义、引用、符号、诊断四类查询），模型侧只有一件 lsp 工具，不暴露 server 生命周期。",
+   "packages": [
+    "@tomato/lsp",
+    "@tomato/lsp-stdio",
+    "@tomato/tool-lsp"
+   ],
+   "tools": [
+    "@tomato/tool-lsp::lsp"
+   ],
+   "seams": [
+    "ctx.lsp"
+   ],
+   "docs": [
+    "docs/subsystems/lsp.zh.md"
+   ]
+  },
+  {
+   "id": "F8.5",
+   "domain": "D8",
+   "name": "SSH 远程执行面",
+   "layer": "执行面",
+   "summary": "一份 OpenSSH 连接 + 版本化 POSIX 远端 helper，同时供文件系统、子进程与沙箱三个 provider 使用：把执行世界整体搬到远端。",
+   "packages": [
+    "@tomato/ssh",
+    "@tomato/ssh-helper-runtime",
+    "@tomato/fs-ssh",
+    "@tomato/subprocess-ssh",
+    "@tomato/sandbox-ssh"
+   ],
+   "seams": [
+    "ctx.ssh"
+   ],
+   "docs": [
+    "docs/subsystems/ssh.zh.md"
+   ]
+  },
+  {
+   "id": "F9.1",
+   "domain": "D9",
+   "name": "文件系统 seam 与 @file 引用",
+   "layer": "资源",
+   "summary": "ctx.fs 定义 FsTarget、读写编辑结果与 FsErrorCode；文件引用发现让 @file 语法有界地模糊匹配，不暴露全盘。",
+   "packages": [
+    "@tomato/fs",
+    "@tomato/fs-local",
+    "@tomato/file-reference",
+    "@tomato/file-reference-local"
+   ],
+   "seams": [
+    "ctx.fs",
+    "ctx.fileReferences"
+   ],
+   "events": [
+    "fs/write-intent",
+    "fs/edit-intent",
+    "fs/delete-intent",
+    "fs/observed"
+   ],
+   "docs": [
+    "docs/subsystems/filesystem.zh.md"
+   ]
+  },
+  {
+   "id": "F9.2",
+   "domain": "D9",
+   "name": "工作区注册表",
+   "layer": "资源",
+   "summary": "Workspace 是持久实体：注册、解析、与会话 cwd 的关系都在这里；Host 侧提供目录列举与有界读取，浏览器侧是选择器与文件页。",
+   "packages": [
+    "@tomato/workspace",
+    "@tomato/api-workspace-controller",
+    "@tomato/api-workspace-files",
+    "@tomato/client-ui-workspace",
+    "@tomato/client-ui-sidebar-files",
+    "@tomato/host-directory-picker-auto",
+    "@tomato/host-directory-picker",
+    "@tomato/host-directory-picker-browse",
+    "@tomato/host-directory-picker-native",
+    "@tomato/client-ui-directory-picker-browse",
+    "@tomato/client-ui-directory-picker-native"
+   ],
+   "seams": [
+    "ctx.directoryPicker",
+    "ctx.directoryPickerController",
+    "ctx.workspaceController",
+    "ctx.workspaceFiles",
+    "ctx.workspaceRegistry"
+   ],
+   "events": [
+    "workspace/session-activity",
+    "workspace/session-archived",
+    "workspace/session-stop",
+    "workspace/session-unarchiving"
+   ],
+   "docs": [
+    "docs/subsystems/workspace.zh.md"
+   ]
+  },
+  {
+   "id": "F9.3",
+   "domain": "D9",
+   "name": "会话工作目录",
+   "layer": "资源",
+   "summary": "工作目录是执行路径与用户上下文，不改变原始项目标识、沙箱写入根或已有进程目录；模型可用一件工具读取和切换。",
+   "packages": [
+    "@tomato/working-directory",
+    "@tomato/tool-working-directory"
+   ],
+   "tools": [
+    "@tomato/tool-working-directory::working_directory"
+   ],
+   "seams": [
+    "ctx.workingDirectory"
+   ],
+   "events": [
+    "working-directory/access"
+   ],
+   "docs": [
+    "docs/subsystems/working-directory.zh.md"
+   ]
+  },
+  {
+   "id": "F9.4",
+   "domain": "D9",
+   "name": "附件与上传",
+   "layer": "资源",
+   "summary": "附件有持久图片标识与元数据、校验输入与经校验读取；浏览器上传先流式落盘再作为 staged 引用交给 agent。",
+   "packages": [
+    "@tomato/attachment",
+    "@tomato/attachment-local",
+    "@tomato/client-file-upload",
+    "@tomato/client-ui-attachment",
+    "@tomato/client-ui-file-drag"
+   ],
+   "seams": [
+    "ctx.attachments",
+    "ctx.fileUploads"
+   ],
+   "docs": [
+    "docs/subsystems/attachment.zh.md"
+   ]
+  },
+  {
+   "id": "F9.5",
+   "domain": "D9",
+   "name": "交付物与改动摘要",
+   "layer": "资源",
+   "summary": "一轮结束时交给用户的东西有两类：present 声明的 PresentedFile，以及由 git 快照得出、由 Host 提供的 WorkspaceChangesSummary。",
+   "packages": [
+    "@tomato/tool-present",
+    "@tomato/workspace-changes",
+    "@tomato/deliverable-file-references",
+    "@tomato/client-ui-deliverables",
+    "@tomato/client-ui-file-actions"
+   ],
+   "tools": [
+    "@tomato/tool-present::present"
+   ],
+   "seams": [
+    "ctx.workspaceChanges"
+   ],
+   "docs": [
+    "docs/subsystems/deliverables.zh.md"
+   ]
+  },
+  {
+   "id": "F9.6",
+   "domain": "D9",
+   "name": "Office 文档能力",
+   "layer": "资源",
+   "summary": "授权过的渲染、转换与重算：原生引擎与 WASM 引擎共用有界队列与缓存，模型侧三件 office_* 工具，预览落在右栏文档 tab。",
+   "packages": [
+    "@tomato/office-kit",
+    "@tomato/tool-office",
+    "@tomato/client-ui-sidebar-documentpreview",
+    "@tomato/office-to-pdf"
+   ],
+   "tools": [
+    "@tomato/tool-office::office_render",
+    "@tomato/tool-office::office_convert",
+    "@tomato/tool-office::office_recalculate"
+   ],
+   "seams": [
+    "ctx.officeKit",
+    "ctx.officeToPdf"
+   ],
+   "docs": [
+    "docs/subsystems/office-kit.zh.md"
+   ]
+  },
+  {
+   "id": "F9.7",
+   "domain": "D9",
+   "name": "Git worktree",
+   "layer": "资源",
+   "summary": "在现有权限下创建分支与检出目录，供并行会话与变更请求使用；清理事件让 worktree 的回收可观测。",
+   "packages": [
+    "@tomato/experimental-worktree",
+    "@tomato/experimental-tool-worktree"
+   ],
+   "tools": [
+    "@tomato/experimental-tool-worktree::create_worktree"
+   ],
+   "seams": [
+    "ctx.worktrees"
+   ],
+   "events": [
+    "worktree/cleanup"
+   ],
+   "docs": [
+    "docs/subsystems/worktrees.zh.md"
+   ]
+  },
+  {
+   "id": "F10.1",
+   "domain": "D10",
+   "name": "会话压缩",
+   "layer": "上下文",
+   "summary": "token-meter 驱动压缩策略，LLM 摘要后端生成 compaction/* 会话事件；工具结果剪枝与图片替换是不需要模型的两种廉价路径。",
+   "packages": [
+    "@tomato/compaction",
+    "@tomato/compaction-basic",
+    "@tomato/compaction-image-offload",
+    "@tomato/compaction-tool-result-pruner",
+    "@tomato/command-compact"
+   ],
+   "seams": [
+    "ctx.compaction",
+    "ctx.toolResultPruner"
+   ],
+   "events": [
+    "compaction/summary-error"
+   ],
+   "docs": [
+    "docs/subsystems/compaction.zh.md"
+   ]
+  },
+  {
+   "id": "F10.2",
+   "domain": "D10",
+   "name": "溢出存储",
+   "layer": "上下文",
+   "summary": "超长工具结果按 token 预算落盘成会话私有文件，回给模型的是可恢复的引用路径（文字与图片各一条）。",
+   "packages": [
+    "@tomato/spill",
+    "@tomato/spill-local",
+    "@tomato/spill-policy"
+   ],
+   "seams": [
+    "ctx.spillStore"
+   ],
+   "docs": [
+    "docs/subsystems/spill.zh.md"
+   ]
+  },
+  {
+   "id": "F10.3",
+   "domain": "D10",
+   "name": "token 计量",
+   "layer": "上下文",
+   "summary": "不可变的标量与位置回放度量，附带已消费日志修订号：压缩、剪枝与预算判断都读它，而不是自己估算。",
+   "packages": [
+    "@tomato/token-meter"
+   ],
+   "seams": [
+    "ctx.tokenMeter"
+   ],
+   "docs": [
+    "docs/subsystems/token-meter.zh.md"
+   ]
+  },
+  {
+   "id": "F10.4",
+   "domain": "D10",
+   "name": "指令与运行时上下文注入",
+   "layer": "上下文",
+   "summary": "AGENTS.md / CLAUDE.md 指令文件、时间、tmux 位置、本仓开发上下文都以普通 system/user 事件注入，因此可回放、可审计。",
+   "packages": [
+    "@tomato/agent-instructions",
+    "@tomato/harness-dev-context",
+    "@tomato/time-context",
+    "@tomato/tmux-context"
+   ],
+   "docs": [
+    "packages/context/agent-instructions/README.zh.md",
+    "docs/subsystems/system-prompt.zh.md"
+   ]
+  },
+  {
+   "id": "F10.5",
+   "domain": "D10",
+   "name": "@file / @session 引用",
+   "layer": "上下文",
+   "summary": "输入框里的 @ 有两类来源：有界模糊索引的文件引用，和跨会话快照引用；后者是显式标记的不可信模型上下文。",
+   "packages": [
+    "@tomato/file-reference",
+    "@tomato/file-reference-local",
+    "@tomato/session-reference",
+    "@tomato/client-ui-reference"
+   ],
+   "seams": [
+    "ctx.fileReferences",
+    "ctx.sessionReferenceResolver",
+    "ctx.sessionFileReferences"
+   ],
+   "docs": [
+    "docs/subsystems/session-reference.zh.md"
+   ]
+  },
+  {
+   "id": "F11.1",
+   "domain": "D11",
+   "name": "技能注册与加载",
+   "layer": "能力",
+   "summary": "技能服务定义发现优先级与会话前缀目录（清单只给摘要，正文按需加载）；模型用 skill 工具取全文，人侧可在 Skills tab 浏览与编辑。",
+   "packages": [
+    "@tomato/skill",
+    "@tomato/skill-filesystem",
+    "@tomato/tool-skill",
+    "@tomato/client-ui-skill",
+    "@tomato/client-ui-skill-browser"
+   ],
+   "tools": [
+    "@tomato/tool-skill::skill"
+   ],
+   "seams": [
+    "ctx.skills",
+    "ctx.sessionSkillCatalog"
+   ],
+   "events": [
+    "skills/change"
+   ],
+   "docs": [
+    "docs/subsystems/skills.zh.md"
+   ]
+  },
+  {
+   "id": "F11.2",
+   "domain": "D11",
+   "name": "内置技能包",
+   "layer": "能力",
+   "summary": "随包分发的做法库：Office 三件套工作流与操作指引、给产出物加徽章的 skill provider。",
+   "packages": [
+    "@tomato/skill-office",
+    "@tomato/skill-badge"
+   ],
+   "docs": [
+    "packages/skill/skill-office/README.zh.md"
+   ]
+  },
+  {
+   "id": "F11.3",
+   "domain": "D11",
+   "name": "工作区依赖注入",
+   "layer": "能力",
+   "summary": "一件工具把绑定的 Python / Node / pnpm 载荷里的绝对路径交给模型，让脚本能用确定的解释器而不是路径拼运气。",
+   "packages": [
+    "@tomato/tool-workspace-dependencies"
+   ],
+   "tools": [
+    "@tomato/tool-workspace-dependencies::load_workspace_dependencies"
+   ],
+   "docs": [
+    "packages/skill/tool-workspace-dependencies/README.zh.md"
+   ]
+  },
+  {
+   "id": "F12.1",
+   "domain": "D12",
+   "name": "subagent 委派",
+   "layer": "委派",
+   "summary": "ctx.subagents 是命名提供方注册表：进程内新建、进程内 fork（带父日志前缀）、或换成别的产品；控制面工具负责发消息、等待与中断。",
+   "packages": [
+    "@tomato/subagent",
+    "@tomato/subagent-spawn-in-process",
+    "@tomato/subagent-fork-in-process",
+    "@tomato/tool-subagent",
+    "@tomato/tool-subagent-control",
+    "@tomato/client-ui-subagent"
+   ],
+   "tools": [
+    "@tomato/tool-subagent::subagent",
+    "@tomato/tool-subagent::list_subagent_models",
+    "@tomato/tool-subagent-control::send_message",
+    "@tomato/tool-subagent-control::wait_agent",
+    "@tomato/tool-subagent-control::interrupt_agent",
+    "@tomato/tool-subagent-control::list_agents"
+   ],
+   "seams": [
+    "ctx.subagentModelSelection",
+    "ctx.subagents"
+   ],
+   "events": [
+    "subagent/start",
+    "subagent/end",
+    "subagent/provider-added",
+    "subagent/provider-removed"
+   ],
+   "docs": [
+    "docs/subsystems/subagent.zh.md"
+   ]
+  },
+  {
+   "id": "F12.2",
+   "domain": "D12",
+   "name": "Agent Teams",
+   "layer": "委派",
+   "summary": "在可继续 subagent 之上加持久 roster、共享任务 DAG 与直接 peer inbox：Lead 是隐式的，teammate 具名且可继续。",
+   "packages": [
+    "@tomato/agent-team",
+    "@tomato/tool-agent-team",
+    "@tomato/client-ui-agent-team"
+   ],
+   "tools": [
+    "@tomato/tool-agent-team::team_task_create",
+    "@tomato/tool-agent-team::team_task_get",
+    "@tomato/tool-agent-team::team_task_list",
+    "@tomato/tool-agent-team::team_task_update"
+   ],
+   "seams": [
+    "ctx.agentTeams"
+   ],
+   "docs": [
+    "docs/subsystems/agent-team.zh.md"
+   ]
+  },
+  {
+   "id": "F12.3",
+   "domain": "D12",
+   "name": "工作流引擎",
+   "layer": "委派",
+   "summary": "workflow 工具跑一段 JS 编排脚本，引擎在共享沙箱化 PTC runtime 里执行并发布 workflow/* 事件；运行本身是持久 Conversation Node。",
+   "packages": [
+    "@tomato/workflow",
+    "@tomato/workflow-ptc",
+    "@tomato/tool-workflow",
+    "@tomato/client-ui-workflow-run"
+   ],
+   "tools": [
+    "@tomato/tool-workflow::workflow"
+   ],
+   "seams": [
+    "ctx.workflowEngine"
+   ],
+   "events": [
+    "workflow/start",
+    "workflow/phase",
+    "workflow/log",
+    "workflow/end",
+    "workflow/agent-start",
+    "workflow/agent-end"
+   ],
+   "docs": [
+    "docs/subsystems/workflow.zh.md"
+   ]
+  },
+  {
+   "id": "F12.4",
+   "domain": "D12",
+   "name": "同会话目标（goal）",
+   "layer": "委派",
+   "summary": "目标是有生命周期、激活与变更记录的持久实体；goal-round-driver 用竞态栅栏按轮次推进，续跑通过 agent/* 事件接回对话。",
+   "packages": [
+    "@tomato/goal",
+    "@tomato/goal-round-driver",
+    "@tomato/tool-goal",
+    "@tomato/client-ui-goal"
+   ],
+   "tools": [
+    "@tomato/tool-goal::create_goal",
+    "@tomato/tool-goal::get_goal",
+    "@tomato/tool-goal::update_goal"
+   ],
+   "seams": [
+    "ctx.goals"
+   ],
+   "events": [
+    "goal/changed",
+    "goal/activation-changed"
+   ],
+   "docs": [
+    "docs/subsystems/goal.zh.md"
+   ]
+  },
+  {
+   "id": "F12.5",
+   "domain": "D12",
+   "name": "计划模式",
+   "layer": "委派",
+   "summary": "计划模式是只记日志的 per-agent 状态：写入计划、需要用户审阅后 exit_plan_mode，再由部署配置决定是否放行执行。",
+   "packages": [
+    "@tomato/plan-mode",
+    "@tomato/client-ui-plan"
+   ],
+   "tools": [
+    "@tomato/plan-mode::exit_plan_mode"
+   ],
+   "seams": [
+    "ctx.planMode"
+   ],
+   "docs": [
+    "docs/subsystems/plan.zh.md"
+   ]
+  },
+  {
+   "id": "F12.6",
+   "domain": "D12",
+   "name": "待办清单",
+   "layer": "委派",
+   "summary": "todo_write 把多步计划写进会话日志的尾部条目，投影成侧栏清单：状态属于事件流，不属于某个内存对象。",
+   "packages": [
+    "@tomato/tool-todo"
+   ],
+   "tools": [
+    "@tomato/tool-todo::todo_write"
+   ],
+   "docs": [
+    "docs/subsystems/todo.zh.md"
+   ]
+  },
+  {
+   "id": "F12.7",
+   "domain": "D12",
+   "name": "定时任务与提醒",
+   "layer": "委派",
+   "summary": "Host 拥有的持久提醒：可投递到已有会话或新建会话，管理面在客户端的任务页与提醒目录。",
+   "packages": [
+    "@tomato/schedule",
+    "@tomato/tool-schedule",
+    "@tomato/client-ui-schedule"
+   ],
+   "tools": [
+    "@tomato/tool-schedule::schedule_create",
+    "@tomato/tool-schedule::schedule_list",
+    "@tomato/tool-schedule::schedule_view",
+    "@tomato/tool-schedule::schedule_edit"
+   ],
+   "seams": [
+    "ctx.schedule"
+   ],
+   "events": [
+    "schedule/changed",
+    "schedule/resolve-agent"
+   ],
+   "docs": [
+    "docs/subsystems/schedule.zh.md"
+   ]
+  },
+  {
+   "id": "F12.8",
+   "domain": "D12",
+   "name": "Ralph 循环",
+   "layer": "委派",
+   "summary": "把「同一件事重复做」交给一串全新 agent：ralph 工具在工作流与 subagent seam 之上跑固定轮次，避免单会话上下文污染。",
+   "packages": [
+    "@tomato/tool-ralph"
+   ],
+   "tools": [
+    "@tomato/tool-ralph::ralph"
+   ],
+   "docs": [
+    "packages/experimental/tool-ralph/README.zh.md"
+   ]
+  },
+  {
+   "id": "F13.1",
+   "domain": "D13",
+   "name": "MCP 客户端与管理器",
+   "layer": "边界",
+   "summary": "mcp-manager 是设置驱动的服务器舰队，mcp-client 把每个服务器的工具注册进作用域工具表；资源走三件只读工具。",
+   "packages": [
+    "@tomato/mcp-client",
+    "@tomato/mcp-manager",
+    "@tomato/mcp-resources"
+   ],
+   "tools": [
+    "@tomato/mcp-resources::list_mcp_resources",
+    "@tomato/mcp-resources::list_mcp_resource_templates",
+    "@tomato/mcp-resources::read_mcp_resource"
+   ],
+   "seams": [
+    "ctx.mcpResources",
+    "ctx.mcpManager"
+   ],
+   "events": [
+    "mcp-manager/status"
+   ],
+   "docs": [
+    "docs/subsystems/mcp.zh.md"
+   ]
+  },
+  {
+   "id": "F13.2",
+   "domain": "D13",
+   "name": "Web 搜索与抓取",
+   "layer": "边界",
+   "summary": "ctx.web 是 provider 注册表：公司网关搜索、公司网关抓取与匿名 HTTP 抓取三份实现，模型侧只有 web_search / web_fetch。",
+   "packages": [
+    "@tomato/web",
+    "@tomato/tool-web",
+    "@tomato/web-search-company",
+    "@tomato/web-fetch-company",
+    "@tomato/web-fetch-http"
+   ],
+   "tools": [
+    "@tomato/tool-web::web_search",
+    "@tomato/tool-web::web_fetch"
+   ],
+   "seams": [
+    "ctx.web"
+   ],
+   "events": [
+    "web/providers-changed"
+   ],
+   "docs": [
+    "docs/subsystems/web.zh.md"
+   ]
+  },
+  {
+   "id": "F13.3",
+   "domain": "D13",
+   "name": "浏览器使用",
+   "layer": "边界",
+   "summary": "按 Session 管理的浏览器资源：chrome-devtools-mcp、Playwright MCP 与 Stagehand 原生三条提供方，右侧栏是可交互的沙箱标签页。",
+   "packages": [
+    "@tomato/browser-use",
+    "@tomato/experimental-browser-use-runtime",
+    "@tomato/experimental-browser-use-playwright-mcp",
+    "@tomato/experimental-browser-use-chrome-devtools-mcp",
+    "@tomato/experimental-browser-use-stagehand-native",
+    "@tomato/client-ui-sidebar-browser"
+   ],
+   "tools": [
+    "@tomato/experimental-browser-use-stagehand-native::stagehand_navigate",
+    "@tomato/experimental-browser-use-stagehand-native::stagehand_act",
+    "@tomato/experimental-browser-use-stagehand-native::stagehand_observe",
+    "@tomato/experimental-browser-use-stagehand-native::stagehand_extract",
+    "@tomato/experimental-browser-use-stagehand-native::stagehand_screenshot",
+    "@tomato/experimental-browser-use-stagehand-native::stagehand_tabs"
+   ],
+   "seams": [
+    "ctx.browserUse"
+   ],
+   "docs": [
+    "docs/subsystems/browser-use.zh.md"
+   ]
+  },
+  {
+   "id": "F13.4",
+   "domain": "D13",
+   "name": "计算机使用",
+   "layer": "边界",
+   "summary": "ctx.computerUse 按名称独占注册提供方，共享 application / window 对象；Cua Driver 的原生与 MCP 两种接法，另带权限控制面。",
+   "packages": [
+    "@tomato/computer-use",
+    "@tomato/cua",
+    "@tomato/cua-bundle"
+   ],
+   "seams": [
+    "ctx.computerUse",
+    "ctx.cuaAccess"
+   ],
+   "docs": [
+    "docs/subsystems/computer-use.zh.md"
+   ]
+  },
+  {
+   "id": "F13.5",
+   "domain": "D13",
+   "name": "Webhook 规则",
+   "layer": "边界",
+   "summary": "经认证的提供方投递 + 任意程序化规则：命中即在目标 Workspace 建会话并立即返回，不等结果。",
+   "packages": [
+    "@tomato/webhook",
+    "@tomato/webhook-github"
+   ],
+   "seams": [
+    "ctx.webhookRuntime"
+   ],
+   "docs": [
+    "docs/subsystems/webhook.zh.md"
+   ]
+  },
+  {
+   "id": "F14.1",
+   "domain": "D14",
+   "name": "设置 seam 与设置面",
+   "layer": "契约",
+   "summary": "设置不是文件：插件注册命名空间，解析按默认值 → 组合 base → 用户文档分层，提交即热生效；Host 侧有 Remote 所有权。",
+   "packages": [
+    "@tomato/settings",
+    "@tomato/api-settings-controller",
+    "@tomato/client-ui-settings",
+    "@tomato/client-ui-settings-general",
+    "@tomato/client-ui-settings-developer"
+   ],
+   "seams": [
+    "ctx.settings",
+    "ctx.settingsController"
+   ],
+   "events": [
+    "settings/document-updated"
+   ],
+   "docs": [
+    "docs/subsystems/settings.zh.md"
+   ]
+  },
+  {
+   "id": "F14.2",
+   "domain": "D14",
+   "name": "凭据",
+   "layer": "契约",
+   "summary": "配置里只放 CredentialRef 引用，值由 provider 持有（本地是 $TOMATO_HOME/.env）；解析按操作发生，UI 只能看到 CredentialInfo。",
+   "packages": [
+    "@tomato/credentials",
+    "@tomato/credentials-local",
+    "@tomato/client-ui-secret-mask"
+   ],
+   "seams": [
+    "ctx.credentials",
+    "ctx.credentialsController"
+   ],
+   "events": [
+    "credentials/record-updated",
+    "credentials/reference-updated"
+   ],
+   "docs": [
+    "docs/subsystems/credentials.zh.md"
+   ]
+  },
+  {
+   "id": "F14.3",
+   "domain": "D14",
+   "name": "授权流程",
+   "layer": "契约",
+   "summary": "插件自己拥有的取凭据流程：对话里发起、外部完成、结果以 settled 事件回到运行时。",
+   "packages": [
+    "@tomato/authorization"
+   ],
+   "seams": [
+    "ctx.authorization"
+   ],
+   "events": [
+    "authorization/settled"
+   ],
+   "docs": [
+    "docs/subsystems/credentials.zh.md"
+   ]
+  },
+  {
+   "id": "F14.4",
+   "domain": "D14",
+   "name": "公司账户与本地网关",
+   "layer": "契约",
+   "summary": "飞书登录流程在隔离窗口完成，BFF 一次性 handoff 交给本地网关；sessionId 用 Electron safeStorage 或 httpOnly cookie 保管，不进 URL、不进渲染进程。",
+   "packages": [
+    "@tomato/gateway",
+    "@tomato/account-service",
+    "@tomato/account-gateway",
+    "@tomato/account",
+    "@tomato/client-ui-account-access",
+    "@tomato/client-ui-settings-account",
+    "@tomato/api-account-controller"
+   ],
+   "seams": [
+    "ctx.account",
+    "ctx.tomatoAccount"
+   ],
+   "events": [
+    "account/model-sign-in-required",
+    "account/session-expired",
+    "account/signed-out"
+   ],
+   "docs": [
+    "packages/tomato/gateway/README.zh.md"
+   ]
+  },
+  {
+   "id": "F14.5",
+   "domain": "D14",
+   "name": "品牌与入口定制",
+   "layer": "契约",
+   "summary": "品牌不是改样式而是占槽位：sidebar.brand.mark/name 与 conversation.hero.brand.mark 由 @tomato/brand 占住，随声明方生命周期出现与撤下。",
+   "packages": [
+    "@tomato/brand",
+    "@tomato/client-ui-brand-official",
+    "@tomato/client-ui-entry-customization"
+   ],
+   "docs": [
+    "README.zh.md"
+   ]
+  },
+  {
+   "id": "F15.1",
+   "domain": "D15",
+   "name": "存储中枢与域",
+   "layer": "状态",
+   "summary": "ctx.storage 是命名后端注册表 + 数据形态：domain 提供 schema 校验、事件发射的 KV 域，JSON / SQLite 两种落盘。",
+   "packages": [
+    "@tomato/storage",
+    "@tomato/storage-json",
+    "@tomato/storage-sqlite",
+    "@tomato/storage-domain"
+   ],
+   "seams": [
+    "ctx.storage",
+    "ctx.storageDomain"
+   ],
+   "events": [
+    "domain/changed"
+   ],
+   "docs": [
+    "docs/subsystems/storage.zh.md"
+   ]
+  },
+  {
+   "id": "F15.2",
+   "domain": "D15",
+   "name": "OTel 通道",
+   "layer": "状态",
+   "summary": "两条互不影响的 OTLP 通道：普通事件与按字节预算的会话日志，都是 Cordis 服务而不是全局单例。",
+   "packages": [
+    "@tomato/otel"
+   ],
+   "seams": [
+    "ctx.otel"
+   ],
+   "docs": [
+    "docs/subsystems/otel.zh.md"
+   ]
+  },
+  {
+   "id": "F15.3",
+   "domain": "D15",
+   "name": "会话遥测",
+   "layer": "状态",
+   "summary": "会话事件捕获、投影、脱敏后交给后端；上报前经过 session-telemetry/record waterfall，这是唯一的脱敏点。",
+   "packages": [
+    "@tomato/session-telemetry",
+    "@tomato/session-telemetry-otel"
+   ],
+   "seams": [
+    "ctx.sessionTelemetry"
+   ],
+   "events": [
+    "session-telemetry/record"
+   ],
+   "docs": [
+    "docs/subsystems/session-telemetry.zh.md"
+   ]
+  },
+  {
+   "id": "F15.4",
+   "domain": "D15",
+   "name": "产品遥测",
+   "layer": "状态",
+   "summary": "显式产品事件的提交与 OTLP/HTTP 传输：桌面交互采集与 Host 侧上报分两半，默认可关闭。",
+   "packages": [
+    "@tomato/host-product-telemetry-otel",
+    "@tomato/client-product-analytics",
+    "@tomato/anonymous-user-id"
+   ],
+   "seams": [
+    "ctx.productTelemetry",
+    "ctx.productAnalytics"
+   ],
+   "docs": [
+    "docs/subsystems/product-telemetry.zh.md"
+   ]
+  },
+  {
+   "id": "F15.5",
+   "domain": "D15",
+   "name": "内部 OTLP relay 上报",
+   "layer": "状态",
+   "summary": "本仓的遥测通道：把 turn 与工具 span 以 OTLP/HTTP JSON 发给内部 relay，由 relay 转发 Langfuse，凭证留在服务端。",
+   "packages": [
+    "@tomato/telemetry"
+   ],
+   "docs": [
+    "packages/tomato/telemetry/README.zh.md"
+   ]
+  },
+  {
+   "id": "F15.6",
+   "domain": "D15",
+   "name": "消息反馈",
+   "layer": "状态",
+   "summary": "逐消息的评分与备注是正经的会话事件，带乐观版本与伴随记录；/feedback 命令走只记日志的同一条路。",
+   "packages": [
+    "@tomato/message-feedback",
+    "@tomato/client-ui-message-feedback"
+   ],
+   "seams": [
+    "ctx.messageFeedback",
+    "ctx.sessionFeedback"
+   ],
+   "events": [
+    "feedback/committed"
+   ],
+   "docs": [
+    "docs/subsystems/feedback.zh.md"
+   ]
+  },
+  {
+   "id": "F16.1",
+   "domain": "D16",
+   "name": "客户端内核与启动图",
+   "layer": "表面",
+   "summary": "client-modules 扫描所有声明 tomato.client 的已挂载行，组合出 __TOMATO_BOOT__ 并在 /plugins/<id>/client.js 提供浏览器 bundle；连接、资源模型与渲染器是四个基础层。",
+   "packages": [
+    "@tomato/client-modules",
+    "@tomato/client-connection",
+    "@tomato/client-resources",
+    "@tomato/client-ui-renderer",
+    "@tomato/client-ui-slots",
+    "@tomato/client-locale"
+   ],
+   "seams": [
+    "ctx.clientModules",
+    "ctx.connection"
+   ],
+   "events": [
+    "connection/request"
+   ],
+   "docs": [
+    "docs/subsystems/client-modules.zh.md",
+    "docs/subsystems/slots.zh.md"
+   ]
+  },
+  {
+   "id": "F16.2",
+   "domain": "D16",
+   "name": "布局、侧栏与主题",
+   "layer": "表面",
+   "summary": "三栏 AppFrame + 可拖拽句柄；左栏是会话树，右栏是可停靠的 tab 宿主（终端、浏览器、文件、文档、技能）；主题与快捷键是应用级状态。",
+   "packages": [
+    "@tomato/client-ui-layout",
+    "@tomato/client-ui-sidebar",
+    "@tomato/client-ui-sidebar-right",
+    "@tomato/client-ui-theme",
+    "@tomato/client-ui-shortcuts",
+    "@tomato/client-shortcuts",
+    "@tomato/client-ui-context-menu"
+   ],
+   "docs": [
+    "docs/subsystems/web-client.zh.md",
+    "docs/subsystems/sidebar-right.zh.md"
+   ]
+  },
+  {
+   "id": "F16.3",
+   "domain": "D16",
+   "name": "会话表面（Conversation）",
+   "layer": "表面",
+   "summary": "目标无关的会话组装：Chat 节点定义、渲染器、输入区、队列与回放路径；修订、引文与轨迹账本都在这一层，而不是各页面自己拼。",
+   "packages": [
+    "@tomato/client-ui-conversation",
+    "@tomato/client-ui-chat",
+    "@tomato/client-ui-session",
+    "@tomato/client-ui-trajectory",
+    "@tomato/message-quotes",
+    "@tomato/client-ui-input-trigger",
+    "@tomato/experimental-client-ui-stats"
+   ],
+   "docs": [
+    "docs/subsystems/conversation.zh.md"
+   ]
+  },
+  {
+   "id": "F16.4",
+   "domain": "D16",
+   "name": "设置页家族",
+   "layer": "表面",
+   "summary": "每个可配置能力都有自己的设置页，且都是独立插件（models / shell / subagent / agent-loop / session-log / remote / plugins）——装了什么就出现什么。",
+   "packages": [
+    "@tomato/client-ui-settings-models",
+    "@tomato/client-ui-settings-shell",
+    "@tomato/client-ui-settings-subagent",
+    "@tomato/client-ui-settings-agent-loop",
+    "@tomato/client-ui-settings-session-log",
+    "@tomato/client-ui-settings-remote",
+    "@tomato/client-ui-settings-plugins"
+   ],
+   "docs": [
+    "packages/client/client-ui-settings/README.zh.md"
+   ]
+  },
+  {
+   "id": "F16.5",
+   "domain": "D16",
+   "name": "插件中心与市场 UI",
+   "layer": "表面",
+   "summary": "Plugins 页把「已装 / 可装」分成内置插件、营销目录与通用目录；市场条目来自可配置的索引，安装动作仍回落到插件管理器事务。",
+   "packages": [
+    "@tomato/client-ui-tomato-market",
+    "@tomato/plugin-tomato-market",
+    "@tomato/client-ui-plugin-manager",
+    "@tomato/client-ui-plugin-market"
+   ],
+   "docs": [
+    "plugins/tomato-market/README.zh.md"
+   ]
+  },
+  {
+   "id": "F16.6",
+   "domain": "D16",
+   "name": "系统监视与运行诊断",
+   "layer": "表面",
+   "summary": "浮动监视层显示 CPU / GPU / 内存 / 网络 / 磁盘 / 电源与进程读数，数据由 Host 侧控制器按需采样后推送到浏览器。",
+   "packages": [
+    "@tomato/client-ui-system-monitor",
+    "@tomato/api-system-monitor-controller",
+    "@tomato/client-ui-settings-developer"
+   ],
+   "seams": [
+    "ctx.systemMonitorController"
+   ],
+   "docs": [
+    "docs/subsystems/web.zh.md"
+   ]
+  },
+  {
+   "id": "F16.7",
+   "domain": "D16",
+   "name": "桌面与文件交互",
+   "layer": "表面",
+   "summary": "原生打开、文件拖拽、上下文菜单、图像剪贴板与保存原文件：外壳能力通过 Host 半暴露，浏览器侧只拿到受控动作。",
+   "packages": [
+    "@tomato/client-ui-open-in-app",
+    "@tomato/host-open-in-app",
+    "@tomato/client-ui-file-actions"
+   ],
+   "docs": [
+    "packages/client/client-ui-open-in-app/README.zh.md"
+   ]
+  },
+  {
+   "id": "F17.1",
+   "domain": "D17",
+   "name": "Typert 注册与网关",
+   "layer": "通道",
+   "summary": "生成的 Typert 包贡献运行时反射与 Zod schema；Host 网关按 namespace/method 分发，客户端拿到类型化 API，而不是手写 fetch。",
+   "packages": [
+    "@tomato/typert-registry",
+    "@tomato/typert-loader",
+    "@tomato/api-gateway",
+    "@tomato/typert-generator",
+    "@tomato/typert-protocol"
+   ],
+   "seams": [
+    "ctx.typert",
+    "ctx.typertGateway"
+   ],
+   "docs": [
+    "docs/subsystems/typert.zh.md"
+   ]
+  },
+  {
+   "id": "F17.2",
+   "domain": "D17",
+   "name": "Host 控制器族",
+   "layer": "通道",
+   "summary": "每个领域一个控制器：会话命令与冷读、设置所有权、工作区、终端、任务、账户、系统监视、工作区文件；都是 Remote 方法而不是 REST 资源。",
+   "packages": [
+    "@tomato/api-session-controller",
+    "@tomato/api-settings-controller",
+    "@tomato/api-workspace-controller",
+    "@tomato/api-terminal-controller",
+    "@tomato/api-job-controller",
+    "@tomato/api-account-controller",
+    "@tomato/api-workspace-files",
+    "@tomato/api-system-monitor-controller"
+   ],
+   "seams": [
+    "ctx.sessionController",
+    "ctx.settingsController",
+    "ctx.workspaceController",
+    "ctx.terminalController",
+    "ctx.jobController",
+    "ctx.workspaceFiles"
+   ],
+   "events": [
+    "api-session/added",
+    "api-session/removed",
+    "api-session/status",
+    "api-session/activity",
+    "api-session/error"
+   ],
+   "docs": [
+    "docs/subsystems/web-server.zh.md"
+   ]
+  },
+  {
+   "id": "F17.3",
+   "domain": "D17",
+   "name": "Remote 组装与访问控制",
+   "layer": "通道",
+   "summary": "api-remotes 按应用选择装配 BFF；remote-access 对非所有者 Peer 做逐方法授权，并记录每个 Peer 的访问会话。",
+   "packages": [
+    "@tomato/api-remotes",
+    "@tomato/api-remote-access"
+   ],
+   "seams": [
+    "ctx.remoteAccess"
+   ],
+   "docs": [
+    "apps/cli/composition.md"
+   ]
+  },
+  {
+   "id": "F18.1",
+   "domain": "D18",
+   "name": "插件市场",
+   "layer": "分发",
+   "summary": "市场索引是可配置的 JSON（格式 1：校验、相对图标解析、固定安装参数）；模型侧 plugin_market 只读，安装交给插件页对话框。",
+   "packages": [
+    "@tomato/plugin-market",
+    "@tomato/plugin-market-generator",
+    "@tomato/plugin-market-index"
+   ],
+   "tools": [
+    "@tomato/plugin-market::plugin_market"
+   ],
+   "seams": [
+    "ctx.pluginMarket"
+   ],
+   "events": [
+    "plugin-market/changed"
+   ],
+   "docs": [
+    "plugins/tomato-market/README.zh.md"
+   ]
+  },
+  {
+   "id": "F18.2",
+   "domain": "D18",
+   "name": "官方组合包清单与清单格式",
+   "layer": "分发",
+   "summary": "安装侧持有官方组合包清单（随包 / 可选 / 按需 / 退役），package.json 的 tomato 字段与插件详情文档格式由共享类型约束。",
+   "packages": [
+    "@tomato/official-bundles",
+    "@tomato/package-manifest",
+    "@tomato/plugin-detail",
+    "@tomato/plugin-market-index"
+   ],
+   "docs": [
+    "packages/util/official-bundles/README.zh.md"
+   ]
+  },
+  {
+   "id": "F18.3",
+   "domain": "D18",
+   "name": "工作区外挂插件",
+   "layer": "分发",
+   "summary": "仓库里以真实插件形态存在的扩展：本地 Firecrawl 语料、营销插件市场、REA 浏览器策略、工作桥、达人营销活动工作台、E2E 评测 bundle、DS Bot 分支。",
+   "packages": [
+    "@tomato/firecrawl-local",
+    "@tomato/plugin-tomato-market",
+    "tomato-rea-browser-policy",
+    "tomato-work-bridge",
+    "tomato-campaign",
+    "ds-bot"
+   ],
+   "docs": [
+    "plugins/README.zh.md",
+    "plugins/firecrawl-local/README.zh.md",
+    "plugins/tomato-work-bridge/README.md"
+   ]
+  },
+  {
+   "id": "F19.1",
+   "domain": "D19",
+   "name": "机器人（Rbot）注册与运行",
+   "layer": "业务",
+   "summary": "有版本的机器人规格、revision、实例与 run 生命周期；运行器组合一个 Agent 执行队列任务，Remote 与客户端页面各自负责发布与观测。",
+   "packages": [
+    "@tomato/experimental-robot",
+    "@tomato/experimental-robot-local",
+    "@tomato/experimental-robot-runtime",
+    "@tomato/experimental-robot-remote",
+    "@tomato/experimental-robot-app",
+    "@tomato/robot-agent",
+    "@tomato/api-robot-controller",
+    "@tomato/client-ui-robot",
+    "@tomato/experimental-robot-triggers",
+    "@tomato/experimental-tool-robot"
+   ],
+   "tools": [
+    "@tomato/experimental-tool-robot::robot_create",
+    "@tomato/experimental-tool-robot::robot_update"
+   ],
+   "seams": [
+    "ctx.robots",
+    "ctx.robotConversations",
+    "ctx.robotController"
+   ],
+   "events": [
+    "robot/changed",
+    "robot/event"
+   ],
+   "docs": [
+    "docs/subsystems/robot.zh.md"
+   ]
+  },
+  {
+   "id": "F19.2",
+   "domain": "D19",
+   "name": "机器人模板",
+   "layer": "业务",
+   "summary": "预置的机器人说明书：11 个达人营销模板与 16 个知识工作模板，各自带要跑的技能。",
+   "packages": [
+    "@tomato/experimental-robot-templates-marketing",
+    "@tomato/experimental-robot-templates-knowledge-work"
+   ],
+   "seams": [
+    "ctx.robotTemplates"
+   ],
+   "docs": [
+    "packages/experimental/experimental-robot-templates-marketing/README.zh.md"
+   ]
+  },
+  {
+   "id": "F19.3",
+   "domain": "D19",
+   "name": "机器人房间与班组",
+   "layer": "业务",
+   "summary": "房间是持久日志 + 有界唤醒调度 + 常驻成员会话；班组是每个成员一个 Agent 的 durable flow ledger，A2A 投递并带环路护栏；班组创建由 robot_crew_create 类工具在启用对应组合后挂载。",
+   "packages": [
+    "@tomato/experimental-robot-room",
+    "@tomato/experimental-robot-room-local",
+    "@tomato/experimental-robot-room-remote",
+    "@tomato/experimental-robot-crew",
+    "@tomato/experimental-robot-crew-local",
+    "@tomato/experimental-robot-crew-remote",
+    "@tomato/robot-crew-bundle",
+    "@tomato/experimental-tool-robot-crew",
+    "@tomato/api-robot-room-controller",
+    "@tomato/api-robot-crew-controller",
+    "@tomato/client-ui-robot-room",
+    "@tomato/client-ui-robot-crew"
+   ],
+   "tools": [],
+   "seams": [
+    "ctx.rooms",
+    "ctx.crews",
+    "ctx.roomController",
+    "ctx.crewController"
+   ],
+   "events": [
+    "room/changed",
+    "room/notice",
+    "crew/changed"
+   ],
+   "docs": [
+    "packages/experimental/experimental-robot-room/README.zh.md"
+   ]
+  },
+  {
+   "id": "F19.4",
+   "domain": "D19",
+   "name": "达人营销工具",
+   "layer": "业务",
+   "summary": "本仓的营销接入层：Google Ads / Analytics / Meta / TikTok / YouTube / X / Mailchimp 服务器（未配置即关闭），以及 creator_* 与 youtube_channel 六件检索工具。",
+   "packages": [
+    "@tomato/marketing",
+    "@tomato/tool-creator-search",
+    "@tomato/client-ui-settings-marketing"
+   ],
+   "tools": [
+    "@tomato/tool-creator-search::creator_search",
+    "@tomato/tool-creator-search::creator_detail",
+    "@tomato/tool-creator-search::creator_ingest",
+    "@tomato/tool-creator-search::creator_scout",
+    "@tomato/tool-creator-search::creator_feedback",
+    "@tomato/tool-creator-search::youtube_channel"
+   ],
+   "seams": [
+    "ctx.creatorFeedback"
+   ],
+   "docs": [
+    "packages/marketing/marketing/README.zh.md"
+   ]
+  },
+  {
+   "id": "F19.5",
+   "domain": "D19",
+   "name": "行动卡与个性化页面",
+   "layer": "业务",
+   "summary": "答案下方的一类交互面：共享的 propose_action 工具提案，卡片状态与用户决定留在会话里；recommendations 系列据此把「需要什么就生成什么」变成持久可撤的接口。",
+   "packages": [
+    "@tomato/action-cards",
+    "@tomato/client-ui-action-cards",
+    "@tomato/personalized-recommendations",
+    "@tomato/creation-recommendations",
+    "@tomato/client-ui-creation-recommendations"
+   ],
+   "tools": [
+    "@tomato/action-cards::propose_action"
+   ],
+   "seams": [
+    "ctx.actionCards"
+   ],
+   "docs": [
+    "packages/experimental/action-cards/README.zh.md"
+   ]
+  },
+  {
+   "id": "F19.6",
+   "domain": "D19",
+   "name": "记忆与自演进",
+   "layer": "业务",
+   "summary": "账号级跨会话记忆与离线整合（dream），加上从重复失败里长技能的演进链路：检测器给信号，策展器把候选写成技能。",
+   "packages": [
+    "@tomato/experimental-memory",
+    "@tomato/experimental-tool-memory",
+    "@tomato/memory-dream",
+    "@tomato/evolve-detector",
+    "@tomato/evolve-curator",
+    "@tomato/client-ui-evolve-issues"
+   ],
+   "tools": [
+    "@tomato/experimental-tool-memory::memory_search",
+    "@tomato/experimental-tool-memory::memory_get",
+    "@tomato/experimental-tool-memory::memory_write",
+    "@tomato/experimental-tool-memory::memory_forget",
+    "@tomato/experimental-tool-memory::memory_related"
+   ],
+   "seams": [
+    "ctx.memory",
+    "ctx.memoryDream"
+   ],
+   "docs": [
+    "packages/experimental/experimental-memory/README.zh.md"
+   ]
+  },
+  {
+   "id": "F19.7",
+   "domain": "D19",
+   "name": "工作桥与超级代理",
+   "layer": "业务",
+   "summary": "把任务派给本机任意工作应用（Claude Code / Codex / Qwen / web API）并回收结果；superagent 把一组常驻 agent 当成带工单的班组来编排。",
+   "packages": [
+    "@tomato/superagent",
+    "@tomato/superagent-local",
+    "@tomato/superagent-runtime",
+    "@tomato/tool-work-team",
+    "@tomato/work-team-bundle",
+    "@tomato/client-ui-superagent",
+    "@tomato/client-ui-settings-work-team",
+    "@tomato/wechat-ilink"
+   ],
+   "tools": [
+    "@tomato/tool-work-team::work_team_create",
+    "@tomato/tool-work-team::work_team_agent_list"
+   ],
+   "seams": [
+    "ctx.superagent"
+   ],
+   "events": [
+    "superagent/changed"
+   ],
+   "docs": [
+    "plugins/tomato-work-bridge/README.md"
+   ]
+  },
+  {
+   "id": "F20.1",
+   "domain": "D20",
+   "name": "TypeScript SDK 与 stdio 通道",
+   "layer": "集成",
+   "summary": "SDK 客户端通过 newline-delimited JSON-RPC 驱动一个 harvesting 子进程；协议、服务端插件与客户端在同一份 wire 定义上演进。Python 侧把 CLI 打包成 wheel，用同一套 profile 启动。",
+   "packages": [
+    "@tomato/sdk-client",
+    "@tomato/sdk-protocol",
+    "@tomato/sdk-jsonrpc-server"
+   ],
+   "docs": [
+    "packages/sdk/sdk-protocol/README.zh.md"
+   ]
+  },
+  {
+   "id": "F20.2",
+   "domain": "D20",
+   "name": "ACP 服务端",
+   "layer": "集成",
+   "summary": "仅面向自动化的 Agent Client Protocol 服务器：让外部编程代理把 Tomato 当成一个可驱动的 agent 进程。",
+   "packages": [
+    "@tomato/acp"
+   ],
+   "docs": [
+    "packages/acp/acp/README.zh.md"
+   ]
+  },
+  {
+   "id": "F20.3",
+   "domain": "D20",
+   "name": "外部 subagent 提供方",
+   "layer": "集成",
+   "summary": "换一个提供方就能把委派交给别的产品：SDK 子进程、ACP 子进程、Claude Code Agent SDK、Codex app-server，以及 OAR 外部代理。",
+   "packages": [
+    "@tomato/subagent-sdk",
+    "@tomato/subagent-acp",
+    "@tomato/subagent-claude-code",
+    "@tomato/subagent-codex",
+    "@tomato/experimental-tool-subagent-oar"
+   ],
+   "tools": [
+    "@tomato/experimental-tool-subagent-oar::subagent_oar"
+   ],
+   "docs": [
+    "docs/subsystems/subagent.zh.md"
+   ]
+  },
+  {
+   "id": "F21.1",
+   "domain": "D21",
+   "name": "测试与回放底座",
+   "layer": "底座",
+   "summary": "让运行时行为可被确定性验证：脚本化 LLM 故障服务器、从会话 JSONL 回放的适配器、会话快照、Remote mock、工具与循环 testkit。",
+   "packages": [
+    "@tomato/tool-testkit",
+    "@tomato/agent-loop-testkit",
+    "@tomato/llm-mock-server",
+    "@tomato/llm-replay",
+    "@tomato/session-snapshot",
+    "@tomato/client-test-runtime",
+    "@tomato/remote-mock",
+    "@tomato/loader-smoke"
+   ],
+   "docs": [
+    "docs/testing.zh.md"
+   ]
+  },
+  {
+   "id": "F21.2",
+   "domain": "D21",
+   "name": "E2E 评测 bundle",
+   "layer": "底座",
+   "summary": "私有评测组合包：三个确定性工具按固定门槛判定一轮执行、写报告与 raw 证据、滚动基线；另有 tester preset 跑「这次改动算不算完成」的检查。",
+   "packages": [
+    "@tomato/e2e-eval-bundle",
+    "@local/tomato-tester-preset"
+   ],
+   "docs": [
+    "plugins/e2e-eval-bundle/README.zh.md"
+   ]
+  },
+  {
+   "id": "F21.3",
+   "domain": "D21",
+   "name": "实验：浏览器 / 计算机 / 手机",
+   "layer": "可选",
+   "summary": "默认不入 base 的边界能力：三个浏览器 provider、Cua Driver 的原生与 MCP 接法、以及 macOS 上的 iPhone 控制面。",
+   "packages": [
+    "@tomato/experimental-browser-use-playwright-bundle",
+    "@tomato/experimental-computer-use-cua-driver-native",
+    "@tomato/experimental-computer-use-cua-driver-mcp",
+    "@tomato/experimental-cua-macos",
+    "@tomato/cua-windows",
+    "@tomato/experimental-phone-use-bundle",
+    "@tomato/experimental-phone-use",
+    "@tomato/experimental-phone-use-macos"
+   ],
+   "seams": [
+    "ctx.phoneRemote",
+    "ctx.phoneDeviceRemote"
+   ],
+   "docs": [
+    "docs/subsystems/browser-use.zh.md",
+    "docs/subsystems/computer-use.zh.md"
+   ]
+  },
+  {
+   "id": "F21.4",
+   "domain": "D21",
+   "name": "实验：记忆 / 推荐 / 翻译 / 语音",
+   "layer": "可选",
+   "summary": "Muse 记忆组合、官方插件推荐与个性化页面、推理翻译、语音输入与转录：都是可独立启停的组合包。",
+   "packages": [
+    "@tomato/experimental-muse-bundle",
+    "@tomato/experimental-muse-insights",
+    "@tomato/plugin-recommendations",
+    "@tomato/client-ui-plugin-recommendations",
+    "@tomato/experimental-translator",
+    "@tomato/experimental-cot-translation-bundle",
+    "@tomato/experimental-client-ui-cot-translation",
+    "@tomato/experimental-speech-to-text",
+    "@tomato/experimental-speech-to-text-sensevoice",
+    "@tomato/experimental-api-speech-to-text",
+    "@tomato/experimental-voice-input-bundle",
+    "@tomato/experimental-client-ui-voice-input"
+   ],
+   "seams": [
+    "ctx.museInsights",
+    "ctx.pluginRecommendations",
+    "ctx.translator",
+    "ctx.cotTranslation",
+    "ctx.speechToText",
+    "ctx.speechController"
+   ],
+   "docs": [
+    "docs/subsystems/voice-input.zh.md",
+    "docs/subsystems/translation.zh.md"
+   ]
+  },
+  {
+   "id": "F21.5",
+   "domain": "D21",
+   "name": "实验：代码托管 / 检查器 / 分享",
+   "layer": "可选",
+   "summary": "forge 把变更请求抽象成提供方中立的注册表（GitHub 走 gh CLI），inspector 是跨 realm 的 CDP 检查器，liveshare 通过独立 Relay 分享一个会话。",
+   "packages": [
+    "@tomato/experimental-forge",
+    "@tomato/experimental-forge-github",
+    "@tomato/experimental-forge-session",
+    "@tomato/experimental-forge-bundle",
+    "@tomato/experimental-client-ui-forge",
+    "@tomato/experimental-inspector",
+    "@tomato/experimental-inspector-profile",
+    "@tomato/experimental-session-inspector",
+    "@tomato/experimental-liveshare",
+    "@tomato/experimental-liveshare-protocol"
+   ],
+   "seams": [
+    "ctx.forge",
+    "ctx.forgeSession",
+    "ctx.forgePanel",
+    "ctx.inspector",
+    "ctx.liveshareShares"
+   ],
+   "events": [
+    "forge/providers-changed"
+   ],
+   "docs": [
+    "docs/subsystems/forge.zh.md",
+    "docs/subsystems/liveshare.zh.md"
+   ]
+  },
+  {
+   "id": "F21.6",
+   "domain": "D21",
+   "name": "实验：终端 / 徽章 / 标题 / 市场 / 嵌入",
+   "layer": "可选",
+   "summary": "剩下的可选组合：终端整体挂载、产出物徽章、会话标题刷新、自定义插件索引、自进化 focus 策略、以及语义排序用的 embeddings seam。",
+   "packages": [
+    "@tomato/experimental-terminal-bundle",
+    "@tomato/experimental-badge-skill-bundle",
+    "@tomato/experimental-session-titles-bundle",
+    "@tomato/experimental-plugin-market-bundle",
+    "@tomato/experimental-ralph-bundle",
+    "@tomato/experimental-session-search",
+    "@tomato/experimental-focus",
+    "@tomato/experimental-embeddings",
+    "@tomato/experimental-embeddings-http",
+    "@tomato/experimental-robot-room"
+   ],
+   "seams": [
+    "ctx.embeddings"
+   ],
+   "docs": [
+    "packages/experimental/experimental-embeddings/README.zh.md"
+   ]
+  },
+  {
+   "id": "F21.7",
+   "domain": "D21",
+   "name": "Claude Code / Codex 钩子桥接",
+   "layer": "可选",
+   "summary": "把 Claude Code 的 hooks.json 与 Codex 的钩子配置跑在 Harness 的拦截 seam 上：共用一份 wire 协议、匹配器与合并规则。",
+   "packages": [
+    "@tomato/hook-protocol",
+    "@tomato/hooks-claude-code",
+    "@tomato/hooks-codex",
+    "@tomato/experimental-claude-code-mods",
+    "@tomato/experimental-client-ui-claude-code-mods"
+   ],
+   "seams": [
+    "ctx.claudeCodeMods"
+   ],
+   "docs": [
+    "docs/subsystems/claude-code-mods.zh.md"
+   ]
+  },
+  {
+   "id": "F22.1",
+   "domain": "D22",
+   "name": "Cordis 框架与 vendor 插件",
+   "layer": "底座",
+   "summary": "上游框架与它的 loader / HMR / group / include / logger / timer 插件：插件向共享 ctx 贡献服务、类型化事件与可逆副作用，不存在需要打补丁的特权内核。",
+   "packages": [
+    "@tomato/cordis",
+    "@tomato/cordis-plugin-loader",
+    "@tomato/cordis-plugin-hmr",
+    "@tomato/cordis-plugin-group",
+    "@tomato/cordis-plugin-include",
+    "@tomato/cordis-plugin-logger-console",
+    "@tomato/cordis-plugin-timer",
+    "@tomato/cosmokit",
+    "@tomato/schemastery"
+   ],
+   "events": [],
+   "docs": [
+    "docs/cordis-primer.zh.md",
+    "docs/cordis-tutorial/index.zh.md"
+   ]
+  },
+  {
+   "id": "F22.2",
+   "domain": "D22",
+   "name": "共享原子原语",
+   "layer": "底座",
+   "summary": "零依赖或极窄依赖的原语：原子写文件、品牌类型、分块列表、双端队列、错误基类、home 路径、启动环境分层、出站代理策略、懒加载、原生命令、输出保留、匿名身份、命令行交接。",
+   "packages": [
+    "@tomato/atomic-write",
+    "@tomato/branded",
+    "@tomato/chunked-list",
+    "@tomato/deque",
+    "@tomato/error",
+    "@tomato/home-paths",
+    "@tomato/launch-environment",
+    "@tomato/http-proxy",
+    "@tomato/lazy-require",
+    "@tomato/native-command",
+    "@tomato/output-retention",
+    "@tomato/cmdline",
+    "@tomato/anonymous-user-id",
+    "@tomato/util-code-language",
+    "@tomato/util-crypto",
+    "@tomato/util-file-drag",
+    "@tomato/util-ripgrep",
+    "@tomato/util-time",
+    "@tomato/util-values",
+    "@tomato/util-workspace-path"
+   ],
+   "docs": [
+    "docs/subsystems/persistence.zh.md"
+   ]
+  },
+  {
+   "id": "F22.3",
+   "domain": "D22",
+   "name": "客户端基础件",
+   "layer": "底座",
+   "summary": "Web 客户端的地基：无框架 store 契约、React 原子组件、可逆操作的停靠布局引擎、目录选择面与 Discover 插件市场页。",
+   "packages": [
+    "@tomato/client-store",
+    "@tomato/client-ui-primitives",
+    "@tomato/client-ui-dockkit",
+    "@tomato/client-ui-plugin-market"
+   ],
+   "docs": [
+    "docs/subsystems/web-client.zh.md",
+    "docs/web-styling.zh.md"
+   ]
+  },
+  {
+   "id": "F22.4",
+   "domain": "D22",
+   "name": "实验运行时与打包器",
+   "layer": "底座",
+   "summary": "默认不挂载的运行时实验：CPython 版 PTC 执行 seam、OAR 外部 subagent、Auto 权限的逐工具 LLM 复核、逐轮成本表，以及浏览器内 webworker 运行时与它的构建期打包器。",
+   "packages": [
+    "@tomato/experimental-ptc-runtime-python",
+    "@tomato/experimental-subagent-oar",
+    "@tomato/experimental-webworker-packer",
+    "@tomato/experimental-webworker-runtime"
+   ],
+   "docs": [
+    "docs/subsystems/ptc-runtime.zh.md"
+   ]
+  }
+ ],
+ "ignore": {
+  "seams": [],
+  "packages": []
+ }
+}

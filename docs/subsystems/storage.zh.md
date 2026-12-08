@@ -320,7 +320,7 @@ async refresh(): Promise<void>
  * Rank the view's active records against free text. A mounted embedding
  * provider blends vector similarity into the lexical score for the strongest
  * candidates; without one, or when the provider fails, ranking stays lexical.
- * Returned records count as used, which raises their value score.
+ * Returned records are marked used ({@link markUsed}), which raises their value score.
  * @param request - view, query text, optional alternative wordings, kind filter, and cancellation.
  * @returns at most `maxRecallResults` records, best match first.
  */
@@ -338,6 +338,17 @@ async recall(request: RecallRequest): Promise<readonly MemoryRecord[]>
  * @throws TypeError when `depth` is not an integer in range.
  */
 related(view: MemoryView, id: MemoryIdType, depth: number = 1): readonly RelatedMemory[]
+
+/**
+ * Count the records one search returned as used, so the next value score
+ * favors what this person actually reaches for. The count is durable: it
+ * survives a restart and reaches every Host process sharing the home. At
+ * most `maxRecallResults` records are written per call, and records the
+ * view does not see are skipped.
+ * @param view - owner and optional workspace the search ran in.
+ * @param ids - identities of the returned records.
+ */
+async markUsed(view: MemoryView, ids: readonly MemoryIdType[]): Promise<void>
 
 /**
  * Rank the view's candidates by descending value, newest first on a tie, so a
@@ -481,6 +492,38 @@ async promote(view: MemoryView): Promise<readonly PromotionOutcome[]>
 async markEpisodesPromoted(view: MemoryView, episodeIds: readonly string[], recordId: MemoryIdType): Promise<number>
 
 /**
+ * Apply the lifecycle rules of one view and report what changed: a candidate
+ * stated at least twice becomes active unless a person dismissed it, an
+ * unconfirmed candidate older than `candidateRetentionDays` is deleted, and
+ * an unpinned active record neither used nor updated for `idleDemoteDays`
+ * becomes a candidate again. Workspace
+ * active records that exceed `maxActivePerWorkspace` are demoted, lowest
+ * value first. The report goes to the debug log and never reaches a model.
+ * @param view - owner and optional workspace to settle.
+ * @returns how many records each rule changed.
+ */
+async settle(view: MemoryView): Promise<SettleReport>
+
+/**
+ * Directory rows of a view's active records: pinned first, then by value,
+ * then newest. Rows are added while their lines fit `maxChars` UTF-8 bytes.
+ * @param view - owner and optional workspace.
+ * @param maxChars - most UTF-8 bytes of line text; a non-positive or non-finite budget lists nothing.
+ * @returns the rows that fit.
+ */
+directory(view: MemoryView, maxChars: number): DirectoryEntry[]
+
+/**
+ * Markdown export of a view's active records: a `# Memory directory` title,
+ * then a `## Profile` and a `## Workspace` section, each row carrying its
+ * line, record id, and update date. Writing the text to a file is the
+ * caller's job.
+ * @param view - owner and optional workspace.
+ * @returns the Markdown text.
+ */
+exportDirectoryMarkdown(view: MemoryView): string
+
+/**
  * Read one episode the view can see.
  * @param view - owner and optional project.
  * @param id - episode identity.
@@ -500,7 +543,7 @@ listEpisodes(view: MemoryView): readonly EpisodeRecord[]
  * vector similarity. The same pool and fallback rules as record search apply.
  * `excludeSession` keeps the caller's own work out of the result, and
  * `minScore` drops weak single-word matches from recency-ordered pools.
- * Returned episodes count as used, which raises their value score.
+ * Episodes keep no usage count; the ranking reads their stored fields alone.
  * @param request - view, text, optional kinds, time bounds, session exclusion, match floor, limit, and cancellation.
  * @returns at most `limit` episodes, best match first.
  */
@@ -549,30 +592,58 @@ Source: [`packages/experimental/memory/src/index.ts`](../../packages/experimenta
 
 ### `ctx.memoryDream` — `MemoryDreamService`
 
-Dream consolidation service: checks when a run is due and consolidates memory episodes.
+Background memory consolidation service. Evaluates per-workspace gates on `turn/end`, coordinates cross-process CAS locks, runs the sandboxed four-phase consolidation agent in the background, and records both full run diagnostics and lightweight user notices.
 
 ```ts cordis-catalog
-/** Current cursor state.
- * @returns a copy of the cursor the next run starts from.
+/**
+ * Whether a dream run is currently executing for the given workspace view.
+ * @param view - memory view to check.
+ * @returns `true` if that workspace has an active consolidation in this process.
+ */
+isRunningFor(view: MemoryView): boolean
+
+/**
+ * Read the persisted consolidation state for one workspace view.
+ * Falls back to the legacy v1 global cursor when the workspace has not migrated yet.
+ * @param view - memory view to inspect.
+ * @returns a detached copy of that workspace's consolidation state.
+ */
+getWorkspaceState(view: MemoryView): DreamWorkspaceState
+
+/**
+ * Legacy global cursor accessor kept for backward compatibility with callers reading v1 metadata.
+ * @returns a copy of the legacy global cursor slot.
  */
 getCursor(): DreamCursor
 
 /**
- * Check whether a dream run is due based on time and episode count.
- * @param view - memory view to check.
- * @returns whether a run should start.
+ * Evaluate the full per-workspace gate status for diagnostics (`/memory dream status`)
+ * or scheduling.
+ * @param view - memory view to inspect.
+ * @param options - optional full inspection flag and cancellation signal.
+ * @returns the gate status snapshot for this workspace.
  */
-isDue(view: MemoryView): boolean
+async getStatus( view: MemoryView, options: { readonly inspectFull?: boolean | undefined; readonly signal?: AbortSignal | undefined } = {}, ): Promise<DreamGateStatus>
 
 /**
- * Run one dream consolidation cycle. Manual runs may start at any time; an
- * idle run passes the signal that a turn start aborts.
- * @param session - session that triggered this run (for logging).
+ * Check whether a dream run is currently due for `view` under the configured gates.
+ * @param view - memory view to check.
+ * @param signal - optional cancellation signal.
+ * @returns `true` when every gate passes.
+ */
+async isDue(view: MemoryView, signal?: AbortSignal): Promise<boolean>
+
+/**
+ * Run one four-phase dream consolidation cycle for `view`.
+ * Manual runs bypass time/activity gates and may override `applyMode` (e.g. `report`
+ * for dry-run previews). Background runs acquire the per-workspace CAS lock and
+ * roll back the lock mtime on failure so the time gate is not lost.
+ * @param session - Session that triggered or owns this run (receives the run record).
  * @param view - memory view to consolidate.
- * @param signal - cancellation of the in-flight model call.
+ * @param options - optional mode override, cancellation signal, and manual flag.
  * @returns the run outcome.
  */
-async run(session: Session, view: MemoryView, signal?: AbortSignal): Promise<DreamOutcome>
+async run( session: Session, view: MemoryView, options: DreamRunOptions = {}, ): Promise<DreamOutcome>
 ```
 
 Types: [Session](session.zh.md)

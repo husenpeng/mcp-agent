@@ -1,0 +1,16 @@
+# Bilingual-pair consistency record for guide.md (docs/i18n/README.md): per heading
+# section, a hash of its English and Chinese blocks outside code blocks and generated regions.
+# After editing either side, bring the other along and re-record with:
+#   pnpm run verify-translation-pairing --write docs/upgrade-guide/v0.2.2-rc.6/memory-progressive-disclosure/guide.md
+/:
+  en: 866e8e5c65324400
+  zh: 3c4751461259fef8
+/memory-directory-persisted-activity-and-new-memory-limits:
+  en: 68a8095dcba1f86e
+  zh: 8f19582e43959690
+/memory-directory-persisted-activity-and-new-memory-limits/change:
+  en: 5a33f9aae447a8b7
+  zh: 06eb112b58eb8f05
+/memory-directory-persisted-activity-and-new-memory-limits/migration:
+  en: 097618e29cb06851
+  zh: 32a0fa7223566515

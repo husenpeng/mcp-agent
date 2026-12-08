@@ -1,0 +1,16 @@
+# Bilingual-pair consistency record for guide.md (docs/i18n/README.md): per heading
+# section, a hash of its English and Chinese blocks outside code blocks and generated regions.
+# After editing either side, bring the other along and re-record with:
+#   pnpm run verify-translation-pairing --write docs/upgrade-guide/v0.2.2-rc.6/read-out-of-range-code/guide.md
+/:
+  en: 8c5432a43ba4246d
+  zh: 79b8c9bf4a093d0f
+/read-reports-an-out-of-range-offset-as-fs-out-of-range:
+  en: f649dd78b96efc8f
+  zh: 00fc598329fb70c0
+/read-reports-an-out-of-range-offset-as-fs-out-of-range/change:
+  en: a107248d24cf4675
+  zh: 1a2a5dc66e2cd44d
+/read-reports-an-out-of-range-offset-as-fs-out-of-range/migration:
+  en: 18a4f7443fdf1502
+  zh: bf7e2fe668f7f241

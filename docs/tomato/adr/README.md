@@ -34,3 +34,4 @@
 | [0015](0015-response-contract-in-presets.md) | 三个内置预设的 persona suffix 固定回答契约：结论先行、短答直说、长答三节、只留决策相关信息；minimal 不变 | Accepted |
 | [0016](0016-default-playwright-bundle.md) | Playwright 浏览器随安装分发、Web/桌面新建 profile 默认启用，桌面安装包自带 Chromium headless shell | Accepted |
 | [0017](0017-robot-conversations.md) | Rbot 一个会话一条 Session、标准 Chat 界面、每机器人独立记忆命名空间 | Accepted |
+| [0018](0018-session-cookie-lifetime.md) | 网关 `tomato_session` cookie 按 auth_service 绝对上限持久化，修订 0001 的会话级设定 | Accepted |

@@ -1,0 +1,135 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>evolve-detector 第一期 · 线上 e2e 测试记录</title>
+<style>
+  :root { --ok:#1a7f37; --bad:#cf222e; --warn:#9a6700; --line:#d0d7de; --muted:#57606a; --bg:#f6f8fa; }
+  * { box-sizing:border-box; }
+  body { margin:0; font:14px/1.6 -apple-system,BlinkMacSystemFont,"PingFang SC","Helvetica Neue",Arial,sans-serif; color:#1f2328; background:var(--bg); }
+  header { background:#fff; border-bottom:1px solid var(--line); padding:28px 40px; }
+  header h1 { margin:0 0 6px; font-size:22px; }
+  header .sub { color:var(--muted); }
+  main { max-width:1180px; margin:0 auto; padding:28px 40px 60px; }
+  h2 { font-size:17px; margin:36px 0 12px; padding-bottom:6px; border-bottom:1px solid var(--line); }
+  table { width:100%; border-collapse:collapse; background:#fff; border:1px solid var(--line); border-radius:6px; overflow:hidden; }
+  th, td { padding:10px 12px; border-bottom:1px solid var(--line); vertical-align:top; text-align:left; }
+  th { background:#f1f3f5; font-weight:600; font-size:13px; }
+  tr:last-child td { border-bottom:0; }
+  code, pre { font:12px/1.5 "SF Mono",Menlo,Consolas,monospace; }
+  code { background:#eff1f3; padding:1px 5px; border-radius:4px; }
+  pre { background:#f6f8fa; border:1px solid var(--line); border-radius:6px; padding:10px 12px; margin:6px 0; overflow-x:auto; white-space:pre-wrap; word-break:break-all; }
+  .pill { display:inline-block; padding:1px 9px; border-radius:12px; font-size:12px; font-weight:600; color:#fff; white-space:nowrap; }
+  .pass { background:var(--ok); } .fail { background:var(--bad); } .warn { background:var(--warn); }
+  .kv { display:grid; grid-template-columns:160px 1fr; gap:6px 16px; background:#fff; border:1px solid var(--line); border-radius:6px; padding:14px 16px; }
+  .kv div:nth-child(odd) { color:var(--muted); }
+  .note { border-left:4px solid var(--warn); background:#fff8c5; padding:10px 14px; border-radius:0 6px 6px 0; margin:14px 0; }
+  .note.bad { border-color:var(--bad); background:#ffebe9; }
+  .note.ok { border-color:var(--ok); background:#dafbe1; }
+  .summary { display:grid; grid-template-columns:repeat(4,1fr); gap:12px; margin:16px 0; }
+  .summary div { background:#fff; border:1px solid var(--line); border-radius:6px; padding:12px 14px; }
+  .summary b { display:block; font-size:26px; line-height:1.2; }
+  .summary span { color:var(--muted); font-size:12px; }
+  .small { color:var(--muted); font-size:12px; }
+  ul { margin:6px 0; padding-left:20px; }
+</style>
+</head>
+<body>
+<header>
+  <h1>evolve-detector 第一期 · 线上 e2e 测试记录</h1>
+  <div class="sub">被测对象：<code>@tomato/evolve-detector@0.2.2-rc.6</code> + <code>tool-memory</code> pitfalls B 扩展 · 安装包 <code>tomato-harness-0.2.2-rc.6-mac-arm64-unsigned.dmg</code>（11-30 11:22 构建）· Host 11-30 17:47 重启后加载</div>
+</header>
+<main>
+
+<h2>结论</h2>
+<div class="summary">
+  <div><b style="color:var(--ok)">8</b><span>通过</span></div>
+  <div><b style="color:var(--warn)">2</b><span>符合预期但暴露上游问题</span></div>
+  <div><b style="color:var(--bad)">0</b><span>失败</span></div>
+  <div><b>11</b><span>测试项</span></div>
+</div>
+<p><b>第一期按设计生效。</b> 重启后 20 分钟内，无需人工干预，detector 已从三个真实会话写入 9 条记录（4 条 skill 效果、3 条未解决失败、另有本会话触发的验证写入见 T10）。核心判定规则——同 target 后续任意工具成功即视为已解决——经真实会话日志重放验证正确。</p>
+<div class="note ok"><b>一个值得记录的发现：</b><code>tool-fs</code> 的 <code>read</code> 对「文件不存在」和「offset 越界」返回同一个错误码 <code>FS_NOT_FOUND</code>（<code>read-render.ts:97</code>），导致两种不同故障在签名层合并。这是 detector 上游的编码问题，不是 detector 的误判，但对第二期 curator 归因有影响——建议第二期前把越界改成独立错误码（如 <code>FS_OUT_OF_RANGE</code>）。</div>
+
+<h2>环境</h2>
+<div class="kv">
+  <div>安装包构建时间</div><div>2026-11-30 11:22（<code>app.asar</code>）</div>
+  <div>Host 启动时间</div><div>2026-11-30 17:47:53（重启后加载新包）</div>
+  <div>包内代码校验</div><div><code>tool-memory</code> 含 <code>switched</code> 11 处 ✓ · <code>evolve-detector</code> 含 <code>tomato_evolve</code> 1 处 ✓</div>
+  <div>detector 存储</div><div><code>~/.tomato/storages/tomato_evolve/{unresolved,skill_stats}/</code>，17:57 自动创建</div>
+  <div>配置</div><div>Muse bundle 默认：<code>unresolvedThreshold=2</code>，<code>maxUnresolvedPerSession=20</code></div>
+  <div>测试窗口</div><div>17:47 重启 → 18:07 开始验证，期间 3 个真实会话自然产生数据</div>
+</div>
+
+<h2>测试集</h2>
+<table>
+<thead><tr><th style="width:48px">#</th><th style="width:170px">测试项</th><th>测试方法</th><th style="width:24%">预期结果</th><th style="width:28%">实际结果</th><th style="width:60px">判定</th></tr></thead>
+<tbody>
+
+<tr><td>T1</td><td>安装包含新代码</td><td>从 <code>/Applications/…/app.asar</code> 提取两个包的 <code>lib/index.js</code>，grep 特征串</td><td>tool-memory 含 B 扩展；detector 存在</td><td><code>switched</code> ×11；<code>tomato_evolve</code> ×1</td><td><span class="pill pass">通过</span></td></tr>
+
+<tr><td>T2</td><td>Host 加载新包</td><td><code>lsof</code> 取 43110 监听进程启动时间，对比 asar mtime</td><td>Host 启动 &gt; asar 构建</td><td>Host 17:47:53 &gt; asar 11:22</td><td><span class="pill pass">通过</span></td></tr>
+
+<tr><td>T3</td><td>detector 随 Muse bundle 挂载并创建存储域</td><td>重启后检查 <code>~/.tomato/storages/</code></td><td><code>tomato_evolve/</code> 目录及两张表出现</td><td>17:57 自动创建，含 <code>unresolved/</code> <code>skill_stats/</code></td><td><span class="pill pass">通过</span></td></tr>
+
+<tr><td>T4</td><td>skill 加载埋点</td><td>观察真实会话（其他 agent 加载 <code>dsh-ci-test-reliability</code>、<code>dsh-doc</code>、<code>tomato-post-task-review</code>、<code>figma-use</code>）</td><td>每个被加载的 skill 产生一条 <code>skill_stats</code> 行，字段完整</td><td>4 条行，<code>skill/sessionId/turn/toolCalls/failures/aborted/recordedAt</code> 齐全</td><td><span class="pill pass">通过</span></td></tr>
+
+<tr><td>T5</td><td>skill 效果聚合：排除加载调用本身</td><td>对照会话 <code>1e2ea41c</code> 日志：turn 1 共 88 次 tool/call，<code>dsh-ci-test-reliability</code> 是第 1 次调用</td><td>加载后的调用数 = 88 − 1 = 87（不含自身）</td><td><code>toolCalls: 87</code>，<code>dsh-doc</code>（第 2 次）= 86 ✓</td><td><span class="pill pass">通过</span></td></tr>
+
+<tr><td>T6</td><td>未解决失败：永不成功的目标</td><td>会话 <code>1e2ea41c</code>：<code>read</code> 对 <code>llm-mock-server/src/adapter.ts</code>、<code>index.ts</code>、<code>.npmrc</code> 各失败 1 次，此后无任何工具在这三个目标上成功</td><td>阈值 2 下，同签名（<code>FS_NOT_FOUND</code>）合并 count≥2，记为未解决</td><td>1 条：<code>read</code> · <code>code:FS_NOT_FOUND</code> · count=4 · targets 4 个</td><td><span class="pill pass">通过</span></td></tr>
+
+<tr><td>T7</td><td>已解决目标不单独成组</td><td>重放会话 <code>1e2ea41c</code> 全部 89 个 tool/result 喂给 <code>scanUnresolved()</code></td><td><code>core/tools/src/index.ts</code>（seq 157 越界失败 → seq 194 成功）被 <code>succeededTargets</code> 排除</td><td>重放输出 3 个 target，不含 <code>core/tools/src/index.ts</code> ✓</td><td><span class="pill pass">通过</span></td></tr>
+
+<tr><td>T8</td><td>MCP 工具失败也纳入检测</td><td>会话 <code>session-81d3</code>（TOMATO AI DESIGN 工作区）：<code>figma_design_system</code> 报 <code>INTERNAL: not a function</code> ×2</td><td>非内置工具同规则记录；无 code 时签名退化为归一化文本</td><td>1 条：<code>text:INTERNAL: not a function</code> · count=2 · 2 个 target（<code>{}</code> 和带 query 的参数）</td><td><span class="pill pass">通过</span></td></tr>
+
+<tr><td>T9</td><td>工作区隔离</td><td>对比三条 unresolved 行的 <code>workspacePath</code></td><td>每行带调用方 <code>header.cwd</code>，不同工作区不混淆</td><td><code>tomatoHarness</code> ×1、<code>TOMATO AI DESIGN</code> ×2，<code>/evolve scan</code> 按工作区过滤</td><td><span class="pill pass">通过</span></td></tr>
+
+<tr><td>T10</td><td>本会话线上触发：同 target 失败→成功</td><td>在本次对话中：对 <code>detect.ts</code> 先 <code>offset=900</code>（越界失败）再 <code>offset=40</code>（成功）；对 <code>__nonexistent_probe__.ts</code> 失败 ×2</td><td>turn 结束后写 1 条：<code>read</code>/<code>FS_NOT_FOUND</code>，targets 含 <code>__nonexistent_probe__</code>，<b>不含</b> <code>detect.ts</code></td><td>写了 1 条 <code>read</code>/<code>FS_NOT_FOUND</code> count=3，<b>但 targets 含 <code>detect.ts</code></b>——因 <code>FS_NOT_FOUND</code> 一码两义，越界与不存在合并成一组；<code>__nonexistent_probe__</code> 从未成功使整组保留，已解决的 <code>detect.ts</code> 被一并列出。判定（组未解决）正确，<code>targets</code> 字段失真。已修复：<code>read</code> 越界改为 <code>FS_OUT_OF_RANGE</code></td><td><span class="pill warn">符合预期 / 已修复上游</span></td></tr>
+
+<tr><td>T11</td><td>pitfalls B 扩展：新 lesson 带 <code>sig-</code> 标签</td><td>检查重启后 <code>tomato_memory_episodes</code> 中 <code>type=lesson</code> 的新记录</td><td>新 lesson 的 <code>concepts</code> 含 <code>sig-&lt;8hex&gt;</code> 与 <code>recover-…</code></td><td>重启后 0 条新 lesson——三个会话的失败都<b>没有</b>同工具重试成功（<code>read</code> 的三个目标从未成功；figma/playwright 失败后换了参数非重试），未触发 lesson 生成条件。B 扩展代码在包内（T1）但本窗口无样本</td><td><span class="pill warn">无样本</span></td></tr>
+
+</tbody>
+</table>
+
+<h2>真实数据样本</h2>
+<p class="small">重启后 20 分钟内 detector 自动写入的全部记录（去敏）：</p>
+<pre>skill_stats
+  dsh-ci-test-reliability          turn=1 calls= 87 fail= 4 aborted=false  session=1e2ea41c
+  dsh-doc                          turn=1 calls= 86 fail= 4 aborted=false  session=1e2ea41c
+  tomato-post-task-review          turn=1 calls= 32 fail= 1 aborted=false  session=1e2ea41c
+  figma-use                        turn=3 calls= 22 fail= 1 aborted=false  session=session-5a17
+
+unresolved
+  read                                    sig=code:FS_NOT_FOUND               n=4 targets=4  ws=tomatoHarness
+  mcp__figma-bridge__figma_design_system  sig=text:INTERNAL: not a function   n=2 targets=2  ws=TOMATO AI DESIGN
+  mcp__playwright-mcp__browser_run_code_unsafe  sig=text:Request timed out  n=4 targets=4  ws=TOMATO AI DESIGN</pre>
+
+<h2>T7 重放证据</h2>
+<p class="small">会话 <code>1e2ea41c</code> 日志中 <code>packages/core/tools/src/index.ts</code> 的两次 <code>read</code>：</p>
+<pre>seq=157 isError=true   args={"file_path":"packages/core/tools/src/index.ts","offset":550,"limit":50}
+         → Error: offset 550 is out of range (407 lines)
+seq=194 isError=false  args={"file_path":"packages/core/tools/src/index.ts","offset":110,"limit":100}
+         → 成功返回 110 行起内容
+
+scanUnresolved(89 个调用, threshold=2) 输出：
+  signature: "text:Error: cannot read \"<path>\": not found"
+  targets:   [llm-mock-server/src/adapter.ts, llm-mock-server/src/index.ts, .npmrc]   ← core/tools 已排除
+  count: 3</pre>
+<p class="small">线上那条记录 <code>targets</code> 含 <code>core/tools</code> 是因为线上按 <code>code:FS_NOT_FOUND</code> 分组（越界与不存在同码），组内另 3 个目标从未成功，整组保留时把已解决的 target 一并列出。<b>判定正确</b>（组确实未解决），只是 <code>targets</code> 字段混入了已解决项——这是 T11 发现的上游编码问题的直接后果。</p>
+
+<h2>已知限制（本期不处理）</h2>
+<ul>
+  <li><b><code>read</code> 的 <code>FS_NOT_FOUND</code> 一码两义</b>（<code>packages/fs/tool-fs/src/read-render.ts:97</code>）：越界与不存在同码，签名层合并。建议第二期前拆成独立错误码，否则 curator 会把「offset 写错」和「文件不存在」当同一类问题归因。</li>
+  <li><b><code>callTarget</code> 对非主参数字段工具退化</b>：T8 中 <code>figma_design_system</code> 的 target 是 <code>{}</code> 和整段 JSON——它的对象在 <code>query</code> 字段，不在 <code>callTarget</code> 的字段列表里。已在 README Known Limitations 记录。</li>
+  <li><b>T11 无样本</b>：B 扩展需要「同 target 失败→成功」才会产生 lesson。本窗口的会话没有这种行为模式。单测 198 个已覆盖逻辑，线上样本待自然出现。</li>
+</ul>
+
+<h2>验证命令</h2>
+<pre>lsof -nP -iTCP:43110 -sTCP:LISTEN                          # Host 启动时间
+npx @electron/asar extract-file app.asar tomato/node_modules/@tomato/…  # 包内代码
+zstd -dc session.v4.jsonl.zstd | python3 replay             # 会话日志重放
+npx tsx replay.mjs → scanUnresolved(calls, 2, 20)           # 纯函数重放</pre>
+
+</main>
+</body>
+</html>

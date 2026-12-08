@@ -1,0 +1,16 @@
+# Bilingual-pair consistency record for guide.md (docs/i18n/README.md): per heading
+# section, a hash of its English and Chinese blocks outside code blocks and generated regions.
+# After editing either side, bring the other along and re-record with:
+#   pnpm run verify-translation-pairing --write docs/upgrade-guide/v0.2.2-rc.6/robot-crew-bundle-rename/guide.md
+/:
+  en: 995dba7d97ed927a
+  zh: d495237f073562ba
+/crew-bundle-renamed:
+  en: 86bdbeb6bb89d016
+  zh: 592412fdeaad7889
+/crew-bundle-renamed/change:
+  en: a4dd5903de9e0223
+  zh: 74c6cbfa6cc5499e
+/crew-bundle-renamed/migration:
+  en: adf4be1dbf983e98
+  zh: f137146c3406dd11

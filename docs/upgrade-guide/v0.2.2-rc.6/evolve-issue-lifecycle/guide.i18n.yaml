@@ -1,0 +1,16 @@
+# Bilingual-pair consistency record for guide.md (docs/i18n/README.md): per heading
+# section, a hash of its English and Chinese blocks outside code blocks and generated regions.
+# After editing either side, bring the other along and re-record with:
+#   pnpm run verify-translation-pairing --write docs/upgrade-guide/v0.2.2-rc.6/evolve-issue-lifecycle/guide.md
+/:
+  en: 25f669b20ae4d366
+  zh: 5cbd54d04944785a
+/evolve-issue-lifecycle-and-chinese-replies:
+  en: 22ee7f80058c945a
+  zh: 33febd74a718a617
+/evolve-issue-lifecycle-and-chinese-replies/change:
+  en: 099c9ebb249289e3
+  zh: 6aa4d6692ee9aa0e
+/evolve-issue-lifecycle-and-chinese-replies/migration:
+  en: 3173c33656b36cf4
+  zh: ae3eba9b3aedbcb0
