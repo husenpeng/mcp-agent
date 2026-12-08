@@ -412,31 +412,71 @@ describe('web e2e: markdown tables fill the column, wide ones break out and scro
     expect(touchConsole.pageErrors).toEqual([])
   })
 
-  it('reveals the wide table scrollbar on hover only', async () => {
+  it('keeps an overflowing wide table reachable without hover', async () => {
     onTestFailed(() => saveFailureShot(page, 'web-e2e-markdown-wide-table-scrollbar'))
     await sweep()
     await settleAt(1680)
     const wide = page.locator('[class*="tableScroll"]', { hasText: WIDE_MARKER })
-    // Chromium never repaints state-conditioned scrollbar STYLES, so the
-    // hover reveal toggles overflow-x itself; the resting padding matches
-    // the bar height so the swap does not move anything below. Both are
-    // ordinary properties whose computed values follow :hover.
-    const overflowState = () => wide.evaluate(element => [
-      getComputedStyle(element).overflowX,
-      getComputedStyle(element).paddingBottom,
-    ].join(' '))
-    // Park the pointer away and drop focus: the keyboard case above leaves
-    // the wrapper focused, and focus-visible also reveals the bar.
+    await wide.evaluate((element) => { element.scrollIntoView({ block: 'center', behavior: 'instant' }) })
+    // Park the pointer away and drop focus: the keyboard case above leaves the
+    // wrapper focused. A table wider than its column must stay scrollable from
+    // this resting state, because the clip alone reads as truncated text.
     await page.mouse.move(4, 4)
     await wide.evaluate((element) => { element.blur() })
-    await expect.poll(overflowState, { timeout: 5_000 }).toBe('hidden 5px')
-    // Resting hidden overflow keeps the scroll position reachable and intact.
-    expect(await wide.evaluate(element => element.scrollLeft)).toBeGreaterThanOrEqual(0)
-    await wide.hover()
-    await expect.poll(overflowState, { timeout: 5_000 }).toBe('scroll 0px')
-    // Pointer leaves: the bar rests hidden again.
+    const resting = () => wide.evaluate(element => ({
+      overflow: getComputedStyle(element).overflowX,
+      paddingBottom: getComputedStyle(element).paddingBottom,
+      hovering: element.matches(':hover'),
+    }))
+    // The resting bottom padding is the themed bar's height, so the bar the
+    // browser paints for the overflowing table fills that reservation instead
+    // of moving the content below.
+    await expect.poll(resting, { timeout: 5_000 })
+      .toEqual({ overflow: 'auto', paddingBottom: '5px', hovering: false })
+    // The themed bar occupies layout space inside the wrapper, which is the
+    // painted affordance: 5px of client box missing on an overflowing table.
+    expect(await wide.evaluate(element => (element as HTMLElement).offsetHeight - element.clientHeight)).toBe(5)
+    const box = await wide.boundingBox()
+    if (box === null) throw new Error('Wide table is not visible')
+    // A wheel input scrolls the resting table; an `overflow-x` hidden wrapper
+    // would ignore it and leave the clipped columns unreachable.
+    await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2)
+    await page.mouse.wheel(5_000, 0)
+    await expect.poll(() => wide.evaluate(element => element.scrollLeft), { timeout: 5_000 })
+      .toBeGreaterThan(0)
+    // Scrolled to the end, the last column sits inside the wrapper: the scroll
+    // range covers the whole table.
+    await expect.poll(() => wide.evaluate((element) => {
+      const last = element.querySelector('thead th:last-child')!
+      return last.getBoundingClientRect().right <= element.getBoundingClientRect().right + 1
+    })).toBe(true)
+    expect(tripwire.pageErrors).toEqual([])
+  }, 120_000)
+
+  it('keeps a wide table reachable where the breakout clamps to neutral', async () => {
+    onTestFailed(() => saveFailureShot(page, 'web-e2e-markdown-wide-table-narrow-scrollbar'))
+    await sweep()
+    // Below the message column there is no spare width to break out into, so
+    // the wrapper is exactly the column and the table's remaining columns live
+    // behind its own horizontal scroll — the embedded-conversation case.
+    await settleAt(640)
+    const wide = page.locator('[class*="tableScroll"]', { hasText: WIDE_MARKER })
+    await wide.evaluate((element) => { element.scrollIntoView({ block: 'center', behavior: 'instant' }) })
     await page.mouse.move(4, 4)
-    await expect.poll(overflowState, { timeout: 5_000 }).toBe('hidden 5px')
+    await wide.evaluate((element) => { element.blur() })
+    expect(await wide.evaluate(element => ({
+      overflow: getComputedStyle(element).overflowX,
+      scrolling: element.scrollWidth > element.clientWidth,
+    }))).toEqual({ overflow: 'auto', scrolling: true })
+    const box = await wide.boundingBox()
+    if (box === null) throw new Error('Wide table is not visible')
+    await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2)
+    await page.mouse.wheel(5_000, 0)
+    await expect.poll(() => wide.evaluate(element => element.scrollLeft)).toBeGreaterThan(0)
+    await expect.poll(() => wide.evaluate((element) => {
+      const last = element.querySelector('thead th:last-child')!
+      return last.getBoundingClientRect().right <= element.getBoundingClientRect().right + 1
+    })).toBe(true)
     expect(tripwire.pageErrors).toEqual([])
   }, 120_000)
 
@@ -449,6 +489,8 @@ describe('web e2e: markdown tables fill the column, wide ones break out and scro
     await short.evaluate((element) => { element.blur() })
     expect(await short.evaluate(element => element.classList.contains('md-table-wide'))).toBe(true)
     expect(await short.evaluate(element => element.scrollWidth - element.clientWidth)).toBeLessThanOrEqual(1)
+    // A wide table that fits paints no bar: the reservation stays empty space.
+    expect(await short.evaluate(element => (element as HTMLElement).offsetHeight - element.clientHeight)).toBe(0)
     const position = () => short.evaluate((element) => {
       const following = element.nextElementSibling
       if (following === null) throw new Error('short table has no following paragraph')

@@ -38,7 +38,7 @@ const SCAFFOLD_BUNDLES = ['@tomato/base', '@tomato/web-app', SCAFFOLD_DEFAULTS_B
  */
 const SHIPPED_BUNDLE_ROWS = [
   '@tomato/experimental-plugin-market-bundle', '@tomato/experimental-browser-use-playwright-bundle',
-  '@tomato/experimental-robot-app', '@tomato/experimental-muse-bundle', '@tomato/experimental-robot-crew-bundle',
+  '@tomato/experimental-robot-app', '@tomato/experimental-muse-bundle', '@tomato/robot-crew-bundle',
 ]
 
 /**

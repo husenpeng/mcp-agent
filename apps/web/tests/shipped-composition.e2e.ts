@@ -583,6 +583,7 @@ it('assembles the shipped Web transport, catalog, guidance, and defaults', async
       "maxRetries": 5,
       "mode": "normal",
       "retryableCodes": [
+        "CONTENT_FILTER",
         "EMPTY_RESPONSE",
         "RATE_LIMIT",
         "SERVER",

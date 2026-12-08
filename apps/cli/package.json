@@ -95,7 +95,7 @@
     "@tomato/tool-workflow": "workspace:*",
     "@tomato/web-app": "workspace:*",
     "@tomato/experimental-robot-app": "workspace:*",
-    "@tomato/experimental-robot-crew-bundle": "workspace:*",
+    "@tomato/robot-crew-bundle": "workspace:*",
     "@tomato/workflow-ptc": "workspace:*",
     "@tomato/schemastery": "workspace:~",
     "commander": "^15.0.0",
@@ -192,7 +192,8 @@
   "tomato": {
     "runtimePackages": [
       "tomato-market",
-      "tomato-work-bridge"
+      "tomato-work-bridge",
+      "@tomato/e2e-eval-bundle"
     ]
   }
 }

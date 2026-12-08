@@ -277,6 +277,8 @@ NSIS removes its temporary extraction tree during installation, before the compl
 
 ## Desktop runtime preparation
 
+[Electron preparation](../scripts/prepare-runtime.ts) supplies `@electron/get` with `checksums.json` from the same locked `electron` package as the requested version. Downloads and cache hits retain SHA-256 verification without fetching remote `SHASUMS256.txt`.
+
 Windows prepares Electron and primary-runtime concurrently; macOS prepares them serially. CLI preparation and `versions.json` publication require both payloads to succeed. If either Windows payload fails, preparation waits for the other to settle before reporting failure and publishes neither CLI resources nor versions. Nested preparation timings overlap and must not be added together.
 
 Preparation also installs the Chromium headless shell the Playwright provider launches. `prepare:playwright-browsers` runs the Playwright CLI pinned through the provider's `@playwright/mcp` dependency, installs `chromium --only-shell` into the shared `downloads/playwright-browsers` cache, and copies the complete installation to `runtime/playwright-browsers`. The Host receives `PLAYWRIGHT_BROWSERS_PATH` for that registry and `PLAYWRIGHT_MCP_EXECUTABLE_PATH` for its shell unless the launch environment already set the corresponding variable. macOS signing covers the registry's Mach-O files before the application is signed and puts the JIT entitlement on `chrome-headless-shell`; electron-builder ignores the directory, and the packaged smoke runs `chrome-headless-shell --version`.

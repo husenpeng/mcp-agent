@@ -275,6 +275,8 @@ NSIS 在安装阶段清理临时解压目录，完成后才显示完成页或自
 
 ## Desktop 运行时准备
 
+[Electron 准备](../scripts/prepare-runtime.ts)向 `@electron/get` 提供与请求版本来自同一锁定 `electron` 包的 `checksums.json`。下载与缓存命中均保留 SHA-256 校验，不获取远程 `SHASUMS256.txt`。
+
 Windows 并行准备 Electron 和 primary-runtime；macOS 串行准备二者。只有两份运行时资源均成功，才会准备 CLI 并写入 `versions.json`。任一 Windows 运行时准备失败时，流程会等待另一路结束后再报告失败，且不写入 CLI 资源或版本记录。嵌套准备阶段的计时存在重叠，不能直接相加。
 
 准备阶段还会安装 Playwright 提供方启动的 Chromium headless shell。`prepare:playwright-browsers` 运行由提供方 `@playwright/mcp` 依赖固定的 Playwright CLI，把 `chromium --only-shell` 装进共享的 `downloads/playwright-browsers` 缓存，再把完整安装复制到 `runtime/playwright-browsers`。除非启动环境已设置对应变量，Host 会收到指向该 registry 的 `PLAYWRIGHT_BROWSERS_PATH` 与指向其中 shell 的 `PLAYWRIGHT_MCP_EXECUTABLE_PATH`。macOS 在应用签名前签署 registry 内的 Mach-O，并为 `chrome-headless-shell` 加上 JIT entitlement；electron-builder 忽略该目录，打包 smoke 运行 `chrome-headless-shell --version`。

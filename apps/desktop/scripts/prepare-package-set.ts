@@ -37,6 +37,7 @@ const ROOT_PACKAGES = [TOMATO_PACKAGE, DESKTOP_HOST_PACKAGE] as const
 /** First-party packages the Desktop runtime needs but the public release family omits. */
 const EXTRA_PACKAGES = [
   '@tomato/plugin-tomato-market',
+  '@tomato/e2e-eval-bundle',
   '@tomato/account-service',
   '@tomato/brand',
   '@tomato/gateway',
@@ -52,6 +53,7 @@ const PRIVATE_RUNTIME_PACKAGES = [
   'packages/tomato/gateway',
   'packages/tomato/telemetry',
   'plugins/tomato-work-bridge',
+  'plugins/e2e-eval-bundle',
 ] as const
 
 /**
@@ -62,7 +64,7 @@ const PRIVATE_RUNTIME_PACKAGES = [
  * rows instead of composing absent modules.
  */
 const EXCLUDED_PACKAGES_BY_BUNDLE: Readonly<Record<string, readonly string[]>> = {
-  '@tomato/experimental-robot-crew-bundle': [
+  '@tomato/robot-crew-bundle': [
     '@tomato/api-robot-crew-controller',
     '@tomato/client-ui-robot-crew',
     '@tomato/experimental-robot-crew-local',

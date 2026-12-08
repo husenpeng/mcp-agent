@@ -2,6 +2,7 @@
 
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs'
 import { rm } from 'node:fs/promises'
+import { createRequire } from 'node:module'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
@@ -13,6 +14,7 @@ const state = vi.hoisted(() => ({
   failure: undefined as 'electron' | 'primary' | 'cli' | 'playwright' | undefined,
   preparePrimary: vi.fn(),
   preparePlaywright: vi.fn(),
+  downloadElectron: vi.fn(),
   extractElectron: vi.fn(),
   commandLink: vi.fn(),
 }))
@@ -23,7 +25,7 @@ vi.mock('../scripts/desktop-build-paths.mjs', async importOriginal => ({
     runtime: join(state.root, 'runtime'), electron: join(state.root, 'electron'), downloads: join(state.root, 'downloads'),
   }),
 }))
-vi.mock('@electron/get', () => ({ downloadArtifact: async () => 'electron.zip' }))
+vi.mock('@electron/get', () => ({ downloadArtifact: state.downloadElectron }))
 vi.mock('extract-zip', () => ({ default: state.extractElectron }))
 vi.mock('node:child_process', async importOriginal => ({
   ...await importOriginal<typeof import('node:child_process')>(),
@@ -58,6 +60,7 @@ beforeEach(() => {
   state.failure = undefined
   process.argv = [process.execPath, 'prepare-runtime.ts']
   vi.stubEnv('TOMATO_DESKTOP_PACKAGING_RUN_DIR', undefined)
+  state.downloadElectron.mockResolvedValue('electron.zip')
   state.extractElectron.mockImplementation(async () => {
     if (state.failure === 'electron') throw new Error('Electron extraction failed')
   })
@@ -92,6 +95,15 @@ it.each(['mac-arm64', 'mac-x64', 'win-x64'] as const)('prepares %s with one pnpm
   const runtime = join(state.root, 'runtime')
   mkdirSync(join(runtime, 'pnpm'), { recursive: true })
   await import('../scripts/prepare-runtime.ts')
+  const require = createRequire(import.meta.url)
+  const { version } = require('electron/package.json') as { version: string }
+  const checksums = require('electron/checksums.json') as Record<string, string>
+  const platform = windows ? 'win32' : 'darwin'
+  const arch = target === 'mac-arm64' ? 'arm64' : 'x64'
+  expect(checksums[`electron-v${version}-${platform}-${arch}.zip`]).toMatch(/^[a-f0-9]{64}$/u)
+  expect(state.downloadElectron).toHaveBeenCalledExactlyOnceWith({
+    version, platform, arch, artifactName: 'electron', cacheRoot: join(state.root, 'downloads'), checksums,
+  })
   expect(existsSync(join(runtime, 'pnpm'))).toBe(false)
   expect(existsSync(join(runtime, 'primary-runtime', 'dependencies', 'pnpm', 'bin', 'pnpm.mjs'))).toBe(true)
   expect(existsSync(join(runtime, 'bin', 'node'))).toBe(true)
