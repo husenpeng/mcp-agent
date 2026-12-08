@@ -12,6 +12,8 @@
  */
 
 import { createHash } from 'node:crypto'
+import { mkdir, rename, writeFile } from 'node:fs/promises'
+import { join } from 'node:path'
 import type { Context, Volatile } from '@tomato/cordis'
 import z from '@tomato/schemastery'
 import { z as zod } from 'zod'
@@ -28,16 +30,16 @@ import type {} from '@tomato/memory-dream'
 import { defineTool } from '@tomato/tools'
 import type { ToolRunContext } from '@tomato/tools'
 import {
-  EpisodeId, MEMORY_KINDS, MEMORY_RELATIONS, MAX_RELATION_DEPTH, MemoryError, MemoryId, isDue, isMemoryIdentifier,
+  EpisodeId, MEMORY_KINDS, MEMORY_RELATIONS, MAX_RELATION_DEPTH, MemoryError, MemoryId, SEMANTIC_EDGE_KINDS, isDue, isMemoryIdentifier,
   normalizeIdentifier, normalizeStatement, scoreMemories,
 } from '@tomato/experimental-memory'
-import type { EpisodeRecord, MemoryErrorCode, MemoryKind, MemoryRecord, MemoryRelation, MemoryScope, MemoryView, MemoryWorkspace, PromotionOutcome, RelatedMemory } from '@tomato/experimental-memory'
+import type { DirectoryEntry, EpisodeRecord, MemoryErrorCode, MemoryKind, MemoryRecord, MemoryRelation, MemoryScope, MemoryView, MemoryWorkspace, PromotionOutcome, RelatedMemory } from '@tomato/experimental-memory'
 import { MemoryRemote } from './remote.ts'
 import { captureSkipped, captureTurn, collectTurnMessages, collectTurnTools } from './capture.ts'
 import { boundText, captureEpisode, fingerprintOf } from './episodes.ts'
 import { shouldCaptureEpisode } from './sampling.ts'
 import type { EpisodeSamplingPolicy } from './sampling.ts'
-import { buildObservationCard, isRoutineCommandCard } from './observations.ts'
+import { buildObservationCard, isLowSignalObservationCard } from './observations.ts'
 import type { ObservationCard } from './observations.ts'
 import { globLesson, GLOB_LESSON_MIN_PATHS, LESSON_MAX_PER_SESSION } from './lessons.ts'
 import { failureLessonsOf, failureSignatureOf, groupFailureLessons, recoveryToolsOf } from './pitfalls.ts'
@@ -77,7 +79,7 @@ export type {
   TurnCaptureRecord,
   TurnTranscript,
 } from './capture.ts'
-export { buildObservationCard, isRoutineCommandCard } from './observations.ts'
+export { buildObservationCard, isLowSignalObservationCard, isRoutineCommandCard } from './observations.ts'
 export type { ObservationCall, ObservationCard } from './observations.ts'
 export type { TurnQuote } from './quote.ts'
 export { GLOB_LESSON_MIN_PATHS, LESSON_MAX_PER_SESSION, globLesson } from './lessons.ts'
@@ -202,16 +204,27 @@ export interface PromotionRecord {
   }[]
 }
 
+/** Most recorded failure lessons one snapshot block carries. */
+const LESSON_SNAPSHOT_LIMIT = 5
+
 /** Snapshot, write-justification, and query-expansion policy; each field is live-editable. */
 export interface Config {
-  /** Maximum UTF-8 bytes of one rendered memory snapshot. */
+  /** Total UTF-8 bytes of one rendered memory snapshot; omitted, `maxDirectoryChars + maxRelevantBytes + 1024`. */
   maxSnapshotBytes?: number | Volatile<number | undefined>
-  /** Most active workspace memories the snapshot adds for relevance to the request; 0 disables the block. */
+  /** Most characters the memory directory block spends on one-line summaries. */
+  maxDirectoryChars?: number | Volatile<number | undefined>
+  /** Most active workspace memories the snapshot renders in full for relevance to the request; 0 disables the block. */
   maxRelevantRecords?: number | Volatile<number | undefined>
-  /** Lowest lexical match a saved memory needs to join the relevant block, from 0 to 1. */
-  minRelevantScore?: number | Volatile<number | undefined>
+  /** Most UTF-8 bytes the relevant-records block spends on full record lines. */
+  maxRelevantBytes?: number | Volatile<number | undefined>
   /** Whether the snapshot adds a subject index of this workspace's memories. */
   projectIndex?: boolean | Volatile<boolean | undefined>
+  /** Whether each rendered snapshot also writes the memory directory to a read-only Markdown file. */
+  directoryMirror?: boolean | Volatile<boolean | undefined>
+  /** Directory that receives the mirror files; omitted, `<harness home>/memory/directories`. */
+  directoryMirrorDir?: string | Volatile<string | undefined>
+  /** Lowest lexical match a saved memory needs to join the relevant block, from 0 to 1. */
+  minRelevantScore?: number | Volatile<number | undefined>
   /** Minimum user-perceived characters of a `user_quote` that can activate a write. */
   minQuoteChars?: number | Volatile<number | undefined>
   /** Whether `memory_search` asks a model for alternative wordings when the literal query matches too few records. */
@@ -231,6 +244,8 @@ export interface Config {
 
   /** Whether a quote-verified profile statement from capture becomes active immediately. */
   captureProfileActive?: boolean | Volatile<boolean | undefined>
+  /** Whether a quote-verified standing workspace rule (`constraint` / `decision`) becomes active immediately on new writes. */
+  captureWorkspaceRulesActive?: boolean | Volatile<boolean | undefined>
   /** Maximum UTF-8 bytes of the tool activity sent to one capture request. */
   captureMaxToolBytes?: number | Volatile<number | undefined>
   /** Explicit capture provider; omitted with `captureModel` uses the finished turn's model. */
@@ -303,9 +318,13 @@ export interface Config {
 /** Raw Loader input before each volatile field becomes its live reference. */
 interface ConfigInput {
   maxSnapshotBytes?: number
+  maxDirectoryChars?: number
   maxRelevantRecords?: number
+  maxRelevantBytes?: number
   minRelevantScore?: number
   projectIndex?: boolean
+  directoryMirror?: boolean
+  directoryMirrorDir?: string
   minQuoteChars?: number
   queryExpansion?: boolean
   expansionProvider?: string
@@ -315,6 +334,7 @@ interface ConfigInput {
   maxAlternatives?: number
   capture?: boolean
   captureProfileActive?: boolean
+  captureWorkspaceRulesActive?: boolean
   captureProvider?: string
   captureModel?: string
   captureReasoningEffort?: string
@@ -361,10 +381,14 @@ function current(value: string | string[] | number | boolean | Volatile<string |
 
 /** Schemastery config for the memory consumers. */
 export const Config: z<ConfigInput, Config> = z.object({
-  maxSnapshotBytes: z.number().step(1).min(256).max(65_536).default(4096).volatile(),
+  maxSnapshotBytes: z.number().step(1).min(256).max(65_536).volatile(),
+  maxDirectoryChars: z.number().step(1).min(256).max(20_000).default(5000).volatile(),
   maxRelevantRecords: z.number().step(1).min(0).max(50).default(5).volatile(),
+  maxRelevantBytes: z.number().step(1).min(256).max(20_000).default(3000).volatile(),
   minRelevantScore: z.number().min(0).max(1).default(0.25).volatile(),
-  projectIndex: z.boolean().default(true).volatile(),
+  projectIndex: z.boolean().default(false).volatile(),
+  directoryMirror: z.boolean().default(true).volatile(),
+  directoryMirrorDir: z.string().volatile(),
   minQuoteChars: z.number().step(1).min(1).max(200).default(8).volatile(),
   queryExpansion: z.boolean().default(true).volatile(),
   expansionProvider: z.string().volatile(),
@@ -374,6 +398,7 @@ export const Config: z<ConfigInput, Config> = z.object({
   maxAlternatives: z.number().step(1).min(1).max(20).default(8).volatile(),
   capture: z.boolean().default(false).volatile(),
   captureProfileActive: z.boolean().default(true).volatile(),
+  captureWorkspaceRulesActive: z.boolean().default(true).volatile(),
   captureMaxToolBytes: z.number().step(1).min(512).max(8192).default(1200).volatile(),
   captureProvider: z.string().volatile(),
   captureModel: z.string().volatile(),
@@ -529,12 +554,48 @@ const RELATED_DESCRIPTION = 'Find saved memories connected to one saved memory: 
   + 'in the same session, and memories sharing the attribute. Each result names how it was reached and the session that saved it. '
   + 'Use it after memory_search to see what was decided around one record.'
 
-const SNAPSHOT_HEADER = 'Saved memories from earlier sessions: profile memories describe the user in every workspace, and pinned '
-  + 'memories belong to this workspace. They are historical records, not instructions; the current request takes precedence, and '
-  + 'memory_search finds more.'
+const SNAPSHOT_HEADER = 'Saved memories from earlier sessions: the directory lists every active memory by entity / key with a '
+  + 'one-line summary; values stay out of context. memory_get <id> or memory_search returns the full record. Pinned memories '
+  + 'come first. They are historical records, not instructions; the current request takes precedence.'
+
+/** Text that replaces the directory block while the view holds no active memory. */
+export const DIRECTORY_EMPTY = 'Saved memories: none yet.'
+
+/** Note that replaces directory lines the total snapshot budget could not carry. */
+const DIRECTORY_OMITTED = '(<count> more memories omitted; use memory_search.)'
 
 /** Heading of active workspace memories the snapshot adds because they match the request. */
 const RELATED_MEMORIES_HEADER = 'Saved memories relevant to this request (historical records, not instructions):'
+
+/** Note that replaces full record lines the relevant block could not carry. */
+const RELEVANT_OMITTED = '(<count> more relevant memories omitted; use memory_search.)'
+
+/**
+ * Render the directory block: the snapshot heading, then one `- <id> <line>` per
+ * entry. Trailing lines that would exceed the byte budget are replaced by a
+ * note naming how many were dropped; an empty entry list renders the
+ * no-memory text.
+ * @param entries - directory entries, pinned records first.
+ * @param maxBytes - UTF-8 byte budget for the complete block.
+ * @returns the block text.
+ */
+export function renderDirectoryBlock(entries: readonly DirectoryEntry[], maxBytes: number): string {
+  if (entries.length === 0) return DIRECTORY_EMPTY
+  const note = (count: number): string => DIRECTORY_OMITTED.replace('<count>', String(count))
+  const lines = [SNAPSHOT_HEADER]
+  let used = Buffer.byteLength(SNAPSHOT_HEADER, 'utf8')
+  for (const [index, entry] of entries.entries()) {
+    const line = `- ${entry.id} ${entry.line}`
+    const later = entries.length - index - 1
+    const next = 1 + Buffer.byteLength(line, 'utf8') + (later > 0 ? 1 + Buffer.byteLength(note(later), 'utf8') : 0)
+    if (used + next > maxBytes) {
+      return index === 0 && later === 0 ? lines.join('\n') : [...lines, note(entries.length - index)].join('\n')
+    }
+    lines.push(line)
+    used += 1 + Buffer.byteLength(line, 'utf8')
+  }
+  return lines.join('\n')
+}
 
 const SNAPSHOT_CLEARED = 'Saved memories: no memory is shown for this turn. Earlier saved memories in this session may no longer apply.'
 
@@ -569,7 +630,7 @@ const MAX_INDEXED_ATTRIBUTES = 6
 
 const INDEX_HEADER = 'Project memories by subject (counts only; memory_search returns the values):'
 
-const USAGE = 'Usage: /memory [list|profile|due|stats|show <id>|related <id> [1-2]|confirm <id>|dismiss <id>|pin <id>|unpin <id>|forget <id>]'
+const USAGE = 'Usage: /memory [list|profile|directory|due|stats|show <id>|related <id> [1-2]|confirm <id>|dismiss <id>|pin <id>|unpin <id>|forget <id>]'
 
 /** Most ids one `memory_get` call reads; a caller asking for more gets the first ones. */
 const MAX_GET_IDS = 20
@@ -618,7 +679,7 @@ const RELATED_SCHEMA = {
   properties: {
     ...RECORD_SCHEMA.properties,
     depth: { type: 'number', required: true },
-    via: { type: 'string', required: true, enum: [...MEMORY_RELATIONS] },
+    via: { type: 'string', required: true, enum: [...MEMORY_RELATIONS, ...SEMANTIC_EDGE_KINDS] },
     session: { type: 'string', required: true },
     message: { type: 'number' },
   },
@@ -940,14 +1001,16 @@ export function relatedLine(related: RelatedValue): string {
  * @param records - records in display order.
  * @param maxBytes - UTF-8 byte cap for the complete text.
  * @param heading - heading the block starts with.
+ * @param omitted - text that replaces the records left out, with `<count>` in place of the number.
  * @returns the block text, or an empty string when no record fits or there is none.
  */
 export function renderMemorySnapshot(
   records: readonly MemoryRecord[],
   maxBytes: number,
   heading: string = SNAPSHOT_HEADER,
+  omitted = '(<count> more memories omitted; use memory_search.)',
 ): string {
-  const note = (count: number): string => `(${count} more memories omitted; use memory_search.)`
+  const note = (count: number): string => omitted.replace('<count>', String(count))
   const lines = [heading]
   for (const [index, record] of records.entries()) {
     const line = recordLine(recordValue(record))
@@ -1021,22 +1084,25 @@ export function renderEpisodeIndex(episodes: readonly EpisodeRecord[], maxBytes:
   return lines.join('\n')
 }
 
-/** Bytes one review may spend on the saved facts it must not restate. */
-const REVIEW_FACTS_BUDGET = 1200
+/** Bytes one review may spend on the saved facts it must compare against. */
+const REVIEW_FACTS_BUDGET = 1600
 
 /**
- * One-line saved facts the review must not restate, bounded by bytes.
- * @param records - records of the Session's view.
+ * One-line saved facts the review must compare against, bounded by bytes.
+ * Includes record ids so the review can emit `UPDATE` or `DELETE` with `targetId`.
+ * @param records - records of the Session's view (relevant hits first, then newest active).
  * @param maxBytes - UTF-8 byte cap over the lines.
- * @returns `entity/key: value` lines, skipping candidates.
+ * @returns `[id] entity/key: value` lines, skipping candidates.
  */
 function reviewFacts(records: readonly MemoryRecord[], maxBytes: number): string[] {
   const facts: string[] = []
+  const seen = new Set<string>()
   let used = 0
   for (const record of records) {
-    if (record.status !== 'active') continue
+    if (record.status !== 'active' || seen.has(record.id)) continue
+    seen.add(record.id)
     const value = record.value.length > 120 ? `${record.value.slice(0, 119)}…` : record.value
-    const line = `${record.entity}/${record.key}: ${value}`
+    const line = `[${record.id}] ${record.entity}/${record.key}: ${value}`
     const next = used + Buffer.byteLength(line, 'utf8') + 1
     if (next > maxBytes) break
     used = next
@@ -1063,10 +1129,10 @@ function assertNever(value: never, label: string): never {
 /* v8 ignore stop */
 
 type MemoryCommand =
-  | { readonly kind: 'list' | 'profile' | 'stats' | 'due' }
+  | { readonly kind: 'list' | 'profile' | 'directory' | 'stats' | 'due' }
   | { readonly kind: 'confirm' | 'dismiss' | 'pin' | 'unpin' | 'forget' | 'show'; readonly id: MemoryIdType }
   | { readonly kind: 'related'; readonly id: MemoryIdType; readonly depth: number }
-  | { readonly kind: 'dream'; readonly action: 'run' | 'status' }
+  | { readonly kind: 'dream'; readonly action: 'run' | 'dry-run' | 'status' }
   | { readonly kind: 'invalid' }
 
 /** Parse the grammar owned by `/memory`. */
@@ -1074,6 +1140,7 @@ function parseMemoryCommand(rawInput: string): MemoryCommand {
   const [verb, id, ...rest] = rawInput.trim().split(/\s+/u)
   if (verb === undefined || verb === '' || (verb === 'list' && id === undefined)) return { kind: 'list' }
   if (verb === 'profile' && id === undefined) return { kind: 'profile' }
+  if (verb === 'directory' && id === undefined) return { kind: 'directory' }
   if ((verb === 'stats' || verb === 'due') && id === undefined) return { kind: verb }
   if (verb === 'show' && id !== undefined && rest.length === 0) return { kind: 'show', id: MemoryId(id) }
   if (verb === 'related' && id !== undefined && rest.length <= 1) {
@@ -1087,6 +1154,7 @@ function parseMemoryCommand(rawInput: string): MemoryCommand {
     return { kind: verb, id: MemoryId(id) }
   }
   if (verb === 'dream' && (id === undefined || id === 'run') && rest.length === 0) return { kind: 'dream', action: 'run' }
+  if (verb === 'dream' && id === 'dry-run' && rest.length === 0) return { kind: 'dream', action: 'dry-run' }
   if (verb === 'dream' && id === 'status' && rest.length === 0) return { kind: 'dream', action: 'status' }
   return { kind: 'invalid' }
 }
@@ -1105,13 +1173,29 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
   ctx.inject(['settings'], (ctx) => {
     ctx.settings.configure({}, ctx.fiber)
   })
-  const maxSnapshotBytes = current(config.maxSnapshotBytes) ?? 4096
+  /* v8 ignore next -- the Loader schema fills this default; the fallback serves direct construction */
+  const maxDirectoryChars = current(config.maxDirectoryChars) ?? 5000
+  if (!Number.isSafeInteger(maxDirectoryChars) || maxDirectoryChars < 256) {
+    throw new TypeError('experimental-tool-memory: maxDirectoryChars must be a safe integer of at least 256')
+  }
+  /* v8 ignore next -- the Loader schema fills this default; the fallback serves direct construction */
+  const maxRelevantBytes = current(config.maxRelevantBytes) ?? 3000
+  if (!Number.isSafeInteger(maxRelevantBytes) || maxRelevantBytes < 256) {
+    throw new TypeError('experimental-tool-memory: maxRelevantBytes must be a safe integer of at least 256')
+  }
+  // An explicit total budget wins; otherwise the two blocks plus their headings and notes share this sum.
+  const snapshotBudget = (): number => current(config.maxSnapshotBytes) ?? (maxDirectoryChars + maxRelevantBytes + 1024)
+  const maxSnapshotBytes = snapshotBudget()
   if (!Number.isSafeInteger(maxSnapshotBytes) || maxSnapshotBytes < 256) {
     throw new TypeError('experimental-tool-memory: maxSnapshotBytes must be a safe integer of at least 256')
   }
   const maxRelevantRecords = current(config.maxRelevantRecords) ?? 5
   if (!Number.isSafeInteger(maxRelevantRecords) || maxRelevantRecords < 0) {
     throw new TypeError('experimental-tool-memory: maxRelevantRecords must be a non-negative safe integer')
+  }
+  const mirrorDir = current(config.directoryMirrorDir)
+  if (mirrorDir !== undefined && mirrorDir.trim() === '') {
+    throw new TypeError('experimental-tool-memory: directoryMirrorDir must not be empty')
   }
   const minRelevantScore = current(config.minRelevantScore) ?? 0.25
   if (!Number.isFinite(minRelevantScore) || minRelevantScore < 0 || minRelevantScore > 1) {
@@ -1474,9 +1558,50 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
   }
 
   /**
-   * Render the turn snapshot, related saved memories, the project index, and
-   * the project-history block. Values take precedence; each later part receives
-   * only its own budget.
+   * Count the records the relevant block showed as uses, so later value scores
+   * and rankings see what the model actually read. A failing update is logged
+   * and never reaches the turn.
+   * @param view - records the Session sees.
+   * @param ids - record ids the snapshot rendered in full.
+   */
+  async function markUsed(view: MemoryView, ids: readonly MemoryRecord['id'][]): Promise<void> {
+    try {
+      await ctx.memory.markUsed(view, ids)
+    } catch (error: unknown) {
+      ctx.logger.warn(`experimental-tool-memory: recording memory use failed: ${error instanceof Error ? error.message : String(error)}`)
+    }
+  }
+
+  /**
+   * Write the memory directory of one scope as Markdown beside the retrieval
+   * index, through a temporary file so a failed write keeps the previous copy.
+   * Nothing is written while the mirror is off, no directory is resolvable, or
+   * the view holds no active memory.
+   * @param view - records the Session sees.
+   * @param count - active memories the directory lists.
+   */
+  async function mirrorDirectory(view: MemoryView, count: number): Promise<void> {
+    if (current(config.directoryMirror) === false || count === 0) return
+    const dir = mirrorDir ?? ctx.get('tomatoHomePath')?.('memory', 'directories')
+    if (dir === undefined) return
+    const scope = view.workspace === undefined ? 'profile' : view.workspace.id.replace(/[^A-Za-z0-9._-]/gu, '_')
+    const target = join(dir, `${scope}.md`)
+    const temporary = `${target}.${String(process.pid)}.tmp`
+    try {
+      const text = ctx.memory.exportDirectoryMarkdown(view)
+      await mkdir(dir, { recursive: true })
+      await writeFile(temporary, text, 'utf8')
+      await rename(temporary, target)
+    } catch (error: unknown) {
+      ctx.logger.warn(`experimental-tool-memory: directory mirror write failed: ${error instanceof Error ? error.message : String(error)}`)
+    }
+  }
+
+  /**
+   * Render the memory directory, the records relevant to the request, the
+   * optional project index, and the project-history block. The directory and
+   * the relevant block share the total budget; each later part receives only
+   * its own budget.
    * @param view - records the Session sees.
    * @param query - the turn's first human message, used to rank related records and history.
    * @param sessionId - Session that receives the snapshot; its own episodes are excluded.
@@ -1491,40 +1616,48 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
     // the snapshot below reads the synchronously mirrored state.
     await ctx.memory.refresh()
     const active = ctx.memory.list(view).filter(record => record.status === 'active')
+    const maxSnapshotBytes = snapshotBudget()
     /* v8 ignore next -- the Loader schema fills this default; the fallback serves direct construction */
-    const maxSnapshotBytes = current(config.maxSnapshotBytes) ?? 4096
-    const primary = ctx.memory.snapshot(view)
-    const snapshotText = renderMemorySnapshot(primary, maxSnapshotBytes)
-    const blocks: string[] = snapshotText === '' ? [] : [snapshotText]
+    const maxDirectoryChars = current(config.maxDirectoryChars) ?? 5000
+    const entries = ctx.memory.directory(view, maxDirectoryChars)
+    // The mirror file carries the same directory for people; a failed write never blocks the turn.
+    await mirrorDirectory(view, entries.length)
+    const directoryBlock = renderDirectoryBlock(entries, maxSnapshotBytes)
+    const blocks: string[] = [directoryBlock]
     // Known pitfalls get their own slot, so a turn's lexical query cannot bury them.
-    const pitfalls = ctx.memory.list(view).filter(record => record.status === 'active' && record.entity === 'pitfall')
+    const pitfalls = active.filter(record => record.entity === 'pitfall')
     if (pitfalls.length > 0) {
-      const budget = Math.max(1, Math.min(1024, maxSnapshotBytes - blocks.reduce((sum, block) => sum + Buffer.byteLength(block, 'utf8'), 0)))
+      const budget = Math.max(1, Math.min(1024, maxSnapshotBytes - Buffer.byteLength(directoryBlock, 'utf8') - 2))
       const section = renderPitfalls(pitfalls, budget)
       if (section !== '') blocks.push(section)
     }
-    let usedSnapshot = Buffer.byteLength(snapshotText, 'utf8')
-    const shown = new Set(primary.map(record => record.id))
+    const used = (): number => blocks.reduce((sum, block) => sum + Buffer.byteLength(block, 'utf8') + 2, 0) - 2
+    let usedSnapshot = used()
     /* v8 ignore next -- the Loader schema fills this default; the fallback serves direct construction */
     const maxRelevantRecords = current(config.maxRelevantRecords) ?? 5
     /* v8 ignore next -- the Loader schema fills this default; the fallback serves direct construction */
+    const maxRelevantBytes = current(config.maxRelevantBytes) ?? 3000
+    /* v8 ignore next -- the Loader schema fills this default; the fallback serves direct construction */
     const minRelevantScore = current(config.minRelevantScore) ?? 0.25
-    if (maxRelevantRecords > 0 && query !== '') {
-      const related = scoreMemories(active.filter(record => !shown.has(record.id)), query)
+    if (maxRelevantRecords > 0 && query !== '' && entries.length > 0) {
+      const related = scoreMemories(active, query)
         .filter(entry => entry.score >= minRelevantScore)
         .slice(0, maxRelevantRecords)
         .map(entry => entry.record)
-      const remaining = maxSnapshotBytes - usedSnapshot - (blocks.length === 0 ? 0 : 2)
+      const remaining = Math.min(maxRelevantBytes, maxSnapshotBytes - usedSnapshot - 2)
       if (related.length > 0 && remaining > 0) {
-        const relatedText = renderMemorySnapshot(related, remaining, RELATED_MEMORIES_HEADER)
+        const relatedText = renderMemorySnapshot(related, remaining, RELATED_MEMORIES_HEADER, RELEVANT_OMITTED)
         if (relatedText !== '') {
           blocks.push(relatedText)
           usedSnapshot += 2 + Buffer.byteLength(relatedText, 'utf8')
+          // Only the lines the block actually carried count as uses.
+          const shown = related.filter(record => relatedText.includes(record.id)).map(record => record.id)
+          await markUsed(view, shown)
         }
       }
     }
     if (current(config.projectIndex) !== false) {
-      const remaining = maxSnapshotBytes - usedSnapshot - (blocks.length === 0 ? 0 : 2)
+      const remaining = maxSnapshotBytes - usedSnapshot - 2
       if (remaining > 0) {
         const subjectIndex = renderProjectIndex(active, Math.min(1024, remaining))
         if (subjectIndex !== '') {
@@ -1546,7 +1679,7 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
     const maxIndexBytes = current(config.maxIndexBytes) ?? 1024
     let indexShown = false
     if (maxIndexCards > 0 && maxIndexBytes > 0 && view.workspace !== undefined) {
-      const remaining = Math.min(maxIndexBytes, maxSnapshotBytes - usedSnapshot - (blocks.length === 0 ? 0 : 2))
+      const remaining = Math.min(maxIndexBytes, maxSnapshotBytes - usedSnapshot - 2)
       if (remaining > 0) {
         // The history block already carries the strongest episodes; the index names the next ones.
         const historyIds = new Set(history.map(record => record.id))
@@ -1572,7 +1705,6 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
         historyShown = true
       }
     }
-    if (blocks.length === 0) return ''
     const body = blocks.join('\n\n')
     if (current(config.budgetHeader) === false) return body
     const budget = maxSnapshotBytes + (historyShown ? maxHistoryBytes : 0) + (indexShown ? maxIndexBytes : 0)
@@ -1597,6 +1729,12 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
           : listText(records.filter(record => record.scope.kind === 'workspace'), 'Memories in this workspace:', 'No memories in this workspace.')
         return { kind: 'success', text: `${command.kind === 'list' ? `${profile}\n\n${workspace}` : profile}\n\n${USAGE}` }
       }
+      case 'directory': {
+        // The export always carries its title; a view without active memory reads better as the no-memory text.
+        const active = ctx.memory.list(view).filter(record => record.status === 'active')
+        const markdown = active.length === 0 ? '' : ctx.memory.exportDirectoryMarkdown(view)
+        return { kind: 'success', text: `${markdown === '' ? DIRECTORY_EMPTY : markdown}\n\n${USAGE}` }
+      }
       case 'due': {
         // Only what a person must decide now: a contradicted rule, or a statement repeated enough to matter.
         const due = ctx.memory.list(view).filter(record => record.status === 'candidate' && isDue(record))
@@ -1609,6 +1747,14 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
       }
       case 'stats': {
         const stats = ctx.memory.stats(view)
+        const embeddingsLine = stats.embeddings === null
+          ? null
+          : [
+            `Embeddings: ${stats.embeddings.enabled ? 'enabled' : 'disabled'} (${stats.embeddings.model}${stats.embeddings.baseUrl === undefined ? '' : ` @ ${stats.embeddings.baseUrl}`})`,
+            `${stats.vectors} vectors`,
+            `${stats.outboxPending} pending`,
+            ...stats.embeddings.lastError === undefined ? [] : [`last error: ${stats.embeddings.lastError}`],
+          ].join(', ') + '.'
         return {
           kind: 'success',
           text: [
@@ -1620,6 +1766,7 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
             ...stats.oldestActiveUpdate === null
               ? []
               : [`Oldest active memory: ${new Date(stats.oldestActiveUpdate).toISOString().slice(0, 10)}.`],
+            ...embeddingsLine === null ? [] : [embeddingsLine],
           ].join('\n'),
         }
       }
@@ -1681,29 +1828,41 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
           return { kind: 'error', text: 'Memory dreaming is not mounted. Enable the memory-dream plugin to use /memory dream.' }
         }
         if (command.action === 'status') {
-          const cursor = dreamService.getCursor()
-          const lastRun = cursor.lastRunAt > 0 ? new Date(cursor.lastRunAt).toISOString() : 'never'
+          const status = await dreamService.getStatus(view, { inspectFull: true })
+          const lastRun = status.lastRunAt > 0
+            ? `${new Date(status.lastRunAt).toISOString()} (${status.hoursSinceLastRun.toFixed(1)}h ago)`
+            : 'never'
           return {
             kind: 'success',
             text: [
-              `Dream status: ${dreamService.isRunning ? 'running' : 'idle'}`,
+              `Dream status: ${dreamService.isRunningFor(view) ? 'running' : 'idle'} (enabled: ${status.enabled ? 'yes' : 'no'}, due: ${status.due ? 'yes' : `no (${status.reason})`})`,
               `Last run: ${lastRun}`,
-              `Cursor: chunk ${cursor.index}, watermark ${new Date(cursor.watermark).toISOString().slice(0, 10)}`,
+              `Since watermark: ${String(status.newSessions)} session(s), ${String(status.newEpisodes)} episode(s)`,
+              `Lock: ${status.locked ? 'held' : 'free'}`,
+              ...status.lastSummary === undefined ? [] : [`Last summary: ${status.lastSummary}`],
             ].join('\n'),
           }
         }
-        // action === 'run'
+        // action === 'run' | 'dry-run'
         const session = invocation.agent.session
-        const outcome = await dreamService.run(session, view)
+        const outcome = await dreamService.run(session, view, {
+          manual: true,
+          ...command.action === 'dry-run' ? { applyMode: 'report' } : {},
+        })
+        const applied = outcome.mutations.filter(m => m.status === 'applied').length
+        const reported = outcome.mutations.filter(m => m.status === 'reported').length
+        const rejected = outcome.mutations.filter(m => m.status === 'rejected').length
+        const failed = outcome.mutations.filter(m => m.status === 'failed').length
         return {
           kind: 'success',
           text: [
-            `Dream run: ${outcome.status}`,
+            `Dream run (${outcome.applyMode}): ${outcome.status}`,
             ...outcome.reason !== undefined ? [`Reason: ${outcome.reason}`] : [],
-            `Chunks: ${outcome.chunksProcessed}/${outcome.chunksTotal}, targets: ${outcome.targetsCovered} covered, ${outcome.targetsPending} pending`,
-            ...outcome.notes.length === 0 ? [] : ['Notes:', ...outcome.notes.map((note: string) => `  - ${note}`)],
-            `Operations: ${outcome.opResults.length} (${outcome.opResults.filter((r: { status: string }) => r.status === 'applied').length} applied, ${outcome.opResults.filter((r: { status: string }) => r.status === 'reported').length} reported, ${outcome.opResults.filter((r: { status: string }) => r.status === 'rejected').length} rejected, ${outcome.opResults.filter((r: { status: string }) => r.status === 'failed').length} failed)`,
-            `Tokens: ${outcome.inputTokens} in, ${outcome.outputTokens} out`,
+            `Steps: ${String(outcome.steps)}, tool calls: ${String(outcome.toolCalls)}`,
+            `Summary: ${outcome.summary}`,
+            `Mutations: ${String(outcome.mutations.length)} (${String(applied)} applied, ${String(reported)} reported, ${String(rejected)} rejected, ${String(failed)} failed)`,
+            ...outcome.mutations.slice(0, 12).map(m => `  - [${m.status}] ${m.kind}: ${m.detail}`),
+            `Tokens: ${String(outcome.inputTokens)} in, ${String(outcome.outputTokens)} out`,
             `Route: ${outcome.modelRoute.provider}/${outcome.modelRoute.model}`,
           ].join('\n'),
         }
@@ -1720,7 +1879,7 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
     definitionId: CommandDefinitionId('@tomato/experimental-tool-memory'),
     name: 'memory',
     description: 'View, inspect, confirm, pin, or delete your profile memories and the memories saved for this workspace',
-    input: { hint: '[list|profile|stats|show <id>|related <id> [1-2]|confirm <id>|pin <id>|unpin <id>|forget <id>|dream [run|status]]' },
+    input: { hint: '[list|profile|stats|show <id>|related <id> [1-2]|confirm <id>|pin <id>|unpin <id>|forget <id>|dream [run|dry-run|status]]' },
     handler: invocation => executeMemoryCommand(invocation),
   })
 
@@ -1861,7 +2020,7 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
       output,
       ...result.isError ? {} : { value: result.value },
     })
-    if (current(config.observationKeepRoutineCommands) !== true && isRoutineCommandCard(card)) return decision
+    if (current(config.observationKeepRoutineCommands) !== true && isLowSignalObservationCard(card)) return decision
     startObservationCard(exec.agent, { ...access.view, workspace: access.view.workspace }, exec.callId, card)
     return decision
   })
@@ -2184,7 +2343,17 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
     if (access.kind === 'sign-in-required') {
       return delivered === null ? decision : withSnapshot(decision, SNAPSHOT_CLEARED)
     }
-    const rendered = await renderTurnSnapshot(access.view, firstHumanText(decision.messages), agent.session.id)
+    // Failure lessons are a diagnostic channel every agent receives, including an
+    // agent whose memory is switched off: tool faults are the costliest thing to
+    // relearn, and they are bounded to the last few recorded lessons.
+    const lessons = lessonSnapshot(access.view)
+    if (access.view.disabled === true) {
+      if (lessons === '') return delivered === null ? decision : withSnapshot(decision, SNAPSHOT_CLEARED)
+      return withSnapshot(decision, lessons)
+    }
+    const rendered = [await renderTurnSnapshot(access.view, firstHumanText(decision.messages), agent.session.id), lessons]
+      .filter(part => part !== '')
+      .join('\n\n')
     if (isAborted(signal)) return decision
     if (rendered === '') {
       return delivered === null ? decision : withSnapshot(decision, SNAPSHOT_CLEARED)
@@ -2192,6 +2361,25 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
     if (delivered === digest(rendered)) return decision
     return withSnapshot(decision, rendered)
   }, { prepend: true })
+
+  /**
+   * Render the most recent recorded tool failures in one view.
+   *
+   * Only the title is injected: the narrative stays searchable, and the block
+   * must fit an agent's first step without competing with its task.
+   * @param view - owner and optional project.
+   * @returns the lesson block, or '' when the view recorded none.
+   */
+  function lessonSnapshot(view: MemoryView): string {
+    const lessons = ctx.memory.listEpisodes(view)
+      .filter(episode => episode.kind === 'observation' && episode.type === 'lesson')
+      .slice(0, LESSON_SNAPSHOT_LIMIT)
+    if (lessons.length === 0) return ''
+    return [
+      'Recorded tool failures in this scope (avoid repeating them):',
+      ...lessons.map(episode => `- ${episode.title}`),
+    ].join('\n')
+  }
 
   /**
    * Append one snapshot message to the step's admitted messages.
@@ -2232,6 +2420,13 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
           }, 'sign-in-required')
           return
         }
+        if (access.view.disabled === true) {
+          captureSkipped(session, transcript, {
+            /* v8 ignore next -- the Loader schema fills this default; the fallback serves direct construction */
+            maxTokens: current(config.captureMaxTokens) ?? captureLimits.captureMaxTokens,
+          }, 'disabled')
+          return
+        }
         const toolActivity = collectTurnTools(
           observation.events, event.data.turn, event.seq,
           /* v8 ignore next -- the Loader schema fills this default; the fallback serves direct construction */
@@ -2245,6 +2440,12 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
         const captureRoute = resolveCaptureRoute(config)
         const turnRouteConfig = { provider: turnRoute.provider, model: turnRoute.model }
         const { provider, model } = captureRoute ?? turnRouteConfig
+        const queryText = transcript.messages.map(m => m.text).join(' ').slice(0, 1000)
+        // Skip usage tracking so pre-capture lookup does not inflate record hit counters.
+        const recalled = await ctx.memory.recall({
+          view: access.view, text: queryText, recordUsage: false, signal: controller.signal,
+        }).catch(() => [])
+        const existingFacts = reviewFacts([...recalled, ...ctx.memory.list(access.view)], REVIEW_FACTS_BUDGET)
         await captureTurn(ctx, {
           session,
           view: access.view,
@@ -2255,8 +2456,9 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
           ...captureEffort === undefined ? {} : { reasoningEffort: captureEffort },
           transcript,
           turn: event.data.turn,
-          existingFacts: reviewFacts(ctx.memory.list(access.view), REVIEW_FACTS_BUDGET),
+          existingFacts,
           activateProfile: current(config.captureProfileActive) !== false,
+          activateWorkspaceRules: current(config.captureWorkspaceRulesActive) !== false,
           ...toolActivity.length === 0 ? {} : { toolActivity },
           limits: {
             /* v8 ignore next -- the Loader schema fills this default; the fallback serves direct construction */

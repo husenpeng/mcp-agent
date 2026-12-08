@@ -218,3 +218,14 @@ export function buildObservationCard(call: ObservationCall): ObservationCard {
 export function isRoutineCommandCard(card: ObservationCard): boolean {
   return card.type === 'command' && card.facts.every(fact => /^exit 0$/u.test(fact))
 }
+
+/**
+ * Whether an observation card is low-signal routine activity whose detail is
+ * already superseded by turn summaries: exit-0 shell commands or successful
+ * single-file edits/writes with no failure or non-zero exit code.
+ * @param card - the card a finished call produced.
+ * @returns `true` when storing the card would add routine noise.
+ */
+export function isLowSignalObservationCard(card: ObservationCard): boolean {
+  return isRoutineCommandCard(card) || card.type === 'file-change'
+}

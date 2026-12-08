@@ -15,7 +15,7 @@ import type { Session, SessionEvent } from '@tomato/session'
 import { BlockAssembler, createUserMessage } from '@tomato/llm'
 import { LlmError } from '@tomato/llm'
 import type { Message, ReasoningEffortId } from '@tomato/llm'
-import { isMemoryIdentifier, MemoryError, normalizeIdentifier, normalizeStatement } from '@tomato/experimental-memory'
+import { MemoryId, isMemoryIdentifier, MemoryError, normalizeIdentifier, normalizeStatement } from '@tomato/experimental-memory'
 import type { MemoryRecord, MemoryKind, MemoryScope, MemoryView } from '@tomato/experimental-memory'
 import { deadline } from '@tomato/timeout'
 import { messageText, normalizeQuote, quotedMessage } from './quote.ts'
@@ -64,7 +64,9 @@ export const CAPTURE_SYSTEM = [
   'Return only one JSON object with exactly these keys: summary, candidates.',
   'summary is null when the turn accomplished nothing durable, otherwise an object with exactly these keys: title, narrative, facts, concepts, filesModified.',
   'title is one line under 80 characters naming what the turn achieved; narrative is under 600 characters explaining what was done, why, and what happened; facts lists at most 5 durable statements the turn established; concepts lists at most 6 searchable keywords; filesModified lists at most 8 project-relative paths.',
-  'candidates is an array of at most 3 objects, each with exactly these keys: scope, kind, entity, key, value, quote.',
+  'candidates is an array of at most 3 objects, each with keys: scope, kind, entity, key, value, quote, and optional action ("ADD" | "UPDATE" | "DELETE" | "NOOP") and targetId (existing record id when updating or deleting).',
+  'Before proposing a candidate, compare against "Saved facts" below: emit action "NOOP" (or omit) when already covered; emit "UPDATE" with targetId when the user supersedes or corrects an existing fact; emit "DELETE" with targetId when the user explicitly retracts or invalidates an existing fact; otherwise emit "ADD".',
+  'Durability test: keep ONLY standing preferences, lasting constraints, architecture/tooling decisions, or stable environment facts that matter in future sessions. Reject one-off task instructions, temporary execution plans ("do B then A then C"), debugging progress, or single-turn bug reports.',
   'scope is "profile" for a lasting preference, constraint, or fact about the person that holds in every workspace (language, role, writing style), otherwise "workspace".',
   'kind is one of "preference", "constraint", "decision", "fact".',
   'When the person states how they want work done (tone, language, format, tools, approvals), prefer a "preference" or "constraint" candidate with scope "profile" over a task-specific fact; a rule for this project alone stays "workspace".',
@@ -84,6 +86,8 @@ export type CaptureOutcome =
     readonly summaryId?: string
     /** Ids stored active rather than as unconfirmed candidates. */
     readonly activated?: readonly string[]
+    /** Ids retracted by an explicit DELETE resolution. */
+    readonly deleted?: readonly string[]
   }
   | { readonly status: 'empty'; readonly summaryError?: string | undefined }
   | { readonly status: 'skipped'; readonly reason: string }
@@ -172,6 +176,9 @@ export interface TurnTranscript {
   readonly messages: readonly CapturedMessage[]
 }
 
+/** Atomic resolution action a capture review may assign to one candidate. */
+export type CaptureAction = 'ADD' | 'UPDATE' | 'DELETE' | 'NOOP'
+
 /** One durable statement the capture model proposed. */
 export interface CaptureCandidate {
   /** Where the statement applies. */
@@ -186,6 +193,10 @@ export interface CaptureCandidate {
   readonly value: string
   /** Exact person words that support it. */
   readonly quote: string
+  /** Resolution operation relative to existing memories; defaults to `ADD`. */
+  readonly action?: CaptureAction
+  /** Existing record id referenced by `UPDATE` or `DELETE`. */
+  readonly targetId?: string
 }
 
 const captureCandidateSchema = z.object({
@@ -195,6 +206,8 @@ const captureCandidateSchema = z.object({
   key: z.string(),
   value: z.string(),
   quote: z.string(),
+  action: z.enum(['ADD', 'UPDATE', 'DELETE', 'NOOP']).optional(),
+  targetId: z.string().min(1).optional(),
 }).strict()
 
 const captureSummarySchema = z.object({
@@ -350,16 +363,26 @@ function candidatesOf(items: readonly z.infer<typeof captureCandidateSchema>[]):
   const seen = new Set<string>()
   const candidates: CaptureCandidate[] = []
   for (const item of items) {
+    if (item.action === 'NOOP') continue
     const entity = normalizeIdentifier(item.entity)
     const key = normalizeIdentifier(item.key)
     const value = normalizeStatement(item.value)
-    if (value === '' || value.length > MAX_CAPTURE_VALUE_CHARS) continue
+    if (item.action !== 'DELETE' && (value === '' || value.length > MAX_CAPTURE_VALUE_CHARS)) continue
     if (!isMemoryIdentifier(entity) || !isMemoryIdentifier(key)) continue
     if (normalizeQuote(item.quote) === '') continue
-    const identity = `${item.scope}|${entity}|${key}`
+    const identity = `${item.scope}|${entity}|${key}|${item.action ?? 'ADD'}|${item.targetId ?? ''}`
     if (seen.has(identity)) continue
     seen.add(identity)
-    candidates.push({ scope: item.scope, kind: item.kind, entity, key, value, quote: item.quote })
+    candidates.push({
+      scope: item.scope,
+      kind: item.kind,
+      entity,
+      key,
+      value,
+      quote: item.quote,
+      ...item.action === undefined ? {} : { action: item.action },
+      ...item.targetId === undefined ? {} : { targetId: item.targetId.trim() },
+    })
     if (candidates.length === CAPTURE_MAX_CANDIDATES) break
   }
   return candidates
@@ -435,6 +458,8 @@ export interface CaptureTurnOptions {
   readonly existingFacts: readonly string[]
   /** Whether a quote-verified profile preference or constraint becomes active immediately. */
   readonly activateProfile: boolean
+  /** Whether a quote-verified standing workspace rule (`constraint` / `decision` / `preference`) activates immediately on new writes. */
+  readonly activateWorkspaceRules?: boolean
   /** Bounded tool activity lines for the summary. */
   readonly toolActivity?: readonly string[]
   /** Output and time limits. */
@@ -476,7 +501,7 @@ function reasonOf(error: unknown): string {
 export async function captureTurn(ctx: Context, options: CaptureTurnOptions): Promise<CaptureOutcome> {
   const {
     session, view, route, fallbackRoute, transcript, turn, existingFacts, activateProfile,
-    toolActivity = [], limits, reasoningEffort, signal,
+    activateWorkspaceRules = false, toolActivity = [], limits, reasoningEffort, signal,
   } = options
   let usedRoute = route
   const record = (outcome: CaptureOutcome, reply?: string): void => {
@@ -568,39 +593,59 @@ export async function captureTurn(ctx: Context, options: CaptureTurnOptions): Pr
   const stored = ctx.memory.list(view)
   const ids: string[] = []
   const activated: string[] = []
+  const deleted: string[] = []
   for (const candidate of review.candidates) {
+    const action = candidate.action ?? 'ADD'
+    if (action === 'NOOP') continue
+    const seq = quotedMessage(quotes, candidate.quote, CAPTURE_MIN_QUOTE_CHARS)
+    if (seq === undefined) continue
+    if (action === 'DELETE') {
+      const target = candidate.targetId === undefined
+        ? stored.find(item => item.entity === candidate.entity && item.key === candidate.key)
+        : stored.find(item => item.id === candidate.targetId)
+      if (target === undefined) continue
+      const forgotten = await ctx.memory.forget(view, MemoryId(target.id))
+      if (forgotten) deleted.push(target.id)
+      continue
+    }
     const scope: MemoryScope | undefined = candidate.scope === 'profile'
       ? { kind: 'profile' }
       : view.workspace === undefined ? undefined : { kind: 'workspace', workspaceId: view.workspace.id, path: view.workspace.path }
     if (scope === undefined) continue
-    const activating = activateProfile && candidate.scope === 'profile'
-    const existing = stored.find(record => sameScope(record, scope)
-      && record.entity === candidate.entity && record.key === candidate.key)
-    let entity = candidate.entity
-    let key = candidate.key
+    const existingByTarget = action === 'UPDATE' && candidate.targetId !== undefined
+      ? stored.find(item => item.id === candidate.targetId)
+      : undefined
+    const targetScope = existingByTarget?.scope ?? scope
+    const targetEntity = existingByTarget?.entity ?? candidate.entity
+    const targetKey = existingByTarget?.key ?? candidate.key
+    const existing = existingByTarget ?? stored.find(record => sameScope(record, targetScope)
+      && record.entity === targetEntity && record.key === targetKey)
+    const standingRule = candidate.kind === 'constraint' || candidate.kind === 'decision'
+    const activating = (activateProfile && targetScope.kind === 'profile')
+      || (activateWorkspaceRules && targetScope.kind === 'workspace' && standingRule && existing === undefined)
+    let entity = targetEntity
+    let key = targetKey
     let proposalFor: ProposalTarget | undefined
     if (existing !== undefined) {
       const sameValue = normalizeStatement(existing.value) === normalizeStatement(candidate.value)
       // A confirmed rule already states this, so the capture adds nothing.
       if (sameValue && existing.status === 'active') continue
-      // A workspace statement never replaces what a person already confirmed; it waits as a proposal beside it.
-      if (!activating && !sameValue) {
+      // A workspace statement never silently overwrites what a person already confirmed; it waits as a proposal beside it.
+      if (!(activateProfile && targetScope.kind === 'profile') && !sameValue) {
         if (existing.status !== 'active') continue
         entity = PROPOSAL_ENTITY
         key = proposalKey(existing.id)
         proposalFor = existing.id
       }
     } else if (ctx.memory.duplicates({
-      owner: view.owner, scope, kind: candidate.kind, entity: candidate.entity, key: candidate.key, value: candidate.value,
+      owner: view.owner, scope: targetScope, kind: candidate.kind, entity: targetEntity, key: targetKey, value: candidate.value,
     }).length > 0) {
       continue
     }
-    const seq = quotedMessage(quotes, candidate.quote, CAPTURE_MIN_QUOTE_CHARS)
-    if (seq === undefined) continue
     try {
       const saved = await ctx.memory.remember({
         owner: view.owner,
-        scope,
+        scope: targetScope,
         kind: candidate.kind,
         entity,
         key,
@@ -616,7 +661,7 @@ export async function captureTurn(ctx: Context, options: CaptureTurnOptions): Pr
       if (!(error instanceof MemoryError)) throw error
     }
   }
-  const outcome: CaptureOutcome = ids.length === 0 && summaryId === undefined
+  const outcome: CaptureOutcome = ids.length === 0 && deleted.length === 0 && summaryId === undefined
     ? review.summary === undefined && summaryError === undefined
       ? { status: 'skipped', reason: 'nothing new to store' }
       : { status: 'empty', ...summaryError === undefined ? {} : { summaryError } }
@@ -625,6 +670,7 @@ export async function captureTurn(ctx: Context, options: CaptureTurnOptions): Pr
       ids,
       ...summaryId === undefined ? {} : { summaryId },
       ...activated.length === 0 ? {} : { activated },
+      ...deleted.length === 0 ? {} : { deleted },
     }
   record(outcome, reply)
   return outcome

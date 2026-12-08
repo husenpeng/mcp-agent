@@ -21,8 +21,8 @@
   en: a8ba41a42da997cc
   zh: 8eb51f2b2e5f3554
 /tomato-experimental-tool-memory/use-this-package/configuration:
-  en: 9cb919ba7f5bf1c9
-  zh: 17ad3bdda9e7c9ac
+  en: b5fe5ce73422f6b9
+  zh: 6fa3aa6fda6598cd
 /tomato-experimental-tool-memory/use-this-package/what-a-paired-phone-can-do:
   en: 75f830336812cce7
   zh: 81419df9dbb1219c
@@ -33,11 +33,11 @@
   en: 991b7e19ee4f54ea
   zh: 18ce7b41fedf24ee
 /tomato-experimental-tool-memory/use-this-package/the-memory-command:
-  en: 256fd6e7cf09f3dc
-  zh: b1bb91930273821e
+  en: 8525e0cd4249a0cc
+  zh: 01ebec224747a0fb
 /tomato-experimental-tool-memory/understand-the-implementation:
-  en: ff387ae7448ef55f
-  zh: e36c2187a1c79d1e
+  en: 6d230e07b3f7cfd6
+  zh: e1d9a32e32488c02
 /tomato-experimental-tool-memory/further-exploration:
   en: bae1a4f9fcf7d44d
   zh: ce4a36158e406424
@@ -84,8 +84,8 @@
   en: 6c52d79601a000ee
   zh: 7d61cee1caa2e769
 /tomato-experimental-tool-memory/model-experience/memory-snapshot/what-the-model-sees:
-  en: f74b623910551fec
-  zh: c0acc17c6dba5a77
+  en: 6c86fc2835c74e1a
+  zh: 703ab42626dbd3b6
 /tomato-experimental-tool-memory/model-experience/memory-snapshot/what-the-model-sees/snapshot-heading:
   en: 130d583c5dc12785
   zh: ecc383256af5355b
@@ -93,8 +93,8 @@
   en: b65f6ab1950d37b2
   zh: 153dee2cfbf59a63
 /tomato-experimental-tool-memory/model-experience/memory-snapshot/token-effect:
-  en: 99bc9ca46418e191
-  zh: 541925400bc3335f
+  en: f25f8a454b80e9fb
+  zh: a3d809be8256c9f0
 /tomato-experimental-tool-memory/model-experience/memory-snapshot/kv-cache-effect:
   en: cc4f7cacbbf60941
   zh: 016afad98bc77a84
@@ -141,8 +141,8 @@
   en: 46ba04d15d8dd680
   zh: aaa161ca71499aa5
 /tomato-experimental-tool-memory/known-limitations-and-deferred-work:
-  en: eff5fce25603ba9d
-  zh: d4b4ebb8cf12ca3c
+  en: 8a208ac2b0bdfe39
+  zh: 4d5d052d064a7a61
 /tomato-experimental-tool-memory/known-limitations-and-deferred-work/dev-note:
   en: e67f633dc6fe7773
   zh: 8ec3e73528ddb1a6

@@ -1,6 +1,6 @@
 /** Deterministic observation cards for finished tool calls, without a model or Context. */
 import { describe, expect, it } from 'vitest'
-import { buildObservationCard, isRoutineCommandCard } from '@tomato/experimental-tool-memory'
+import { buildObservationCard, isLowSignalObservationCard, isRoutineCommandCard } from '@tomato/experimental-tool-memory'
 
 describe('buildObservationCard', () => {
   it('names a shell command and records its exit code', () => {
@@ -111,5 +111,8 @@ describe('isRoutineCommandCard', () => {
     expect(isRoutineCommandCard(nonZero)).toBe(false)
     const changed = buildObservationCard({ tool: 'edit', arguments: { file_path: '/repo/a.ts' }, failed: false, output: '' })
     expect(isRoutineCommandCard(changed)).toBe(false)
+    expect(isLowSignalObservationCard(changed)).toBe(true)
+    expect(isLowSignalObservationCard(failed)).toBe(false)
+    expect(isLowSignalObservationCard(nonZero)).toBe(false)
   })
 })
