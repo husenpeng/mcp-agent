@@ -212,6 +212,11 @@ final class ChatModel: ObservableObject {
     private let seededBlank: Bool
     /// Guards the backfill that closes a hole a socket drop left behind.
     private var isFillingGap = false
+    /// Debounced persistence task for live events so bursts coalesce into one
+    /// cache write while `turn/end` and `stop()` flush immediately.
+    private var cacheWriteTask: Task<Void, Never>?
+    /// Whether `events` has changed since the last `onTranscriptRead` publish.
+    private var cacheDirty = false
     /// The view the follow request named, so the opening snapshot can say
     /// whether the Host applied it.
     private var followRequestedView: String?
@@ -454,6 +459,7 @@ final class ChatModel: ObservableObject {
 
     /// Stop following; the screen is leaving.
     func stop() {
+        flushCacheIfDirty()
         generation += 1
         streamTask?.cancel()
         streamTask = nil
@@ -473,16 +479,20 @@ final class ChatModel: ObservableObject {
         AppLog.debug(.chat, "会话 \(sessionId.prefix(8)) 停止跟随")
     }
 
-    /// Restart a stream that a suspension or a long outage left dead.
+    /// Restart a stream that a suspension, a backoff wait, or a long outage
+    /// left inactive.
     ///
-    /// A follow already in flight — connecting, live, or waiting between
-    /// retries — is the connection this screen needs. Through a tunnel the
-    /// handshake takes seconds, and replacing it on each return to the
-    /// foreground left a reader who switched apps meanwhile without a
-    /// conversation.
+    /// A follow already connecting or live is kept — through a tunnel the
+    /// handshake takes seconds, and replacing an in-flight handshake on each
+    /// foreground return prevented connection. A stream sitting in `.retrying`
+    /// backoff is reopened immediately so foreground or network recovery does
+    /// not wait out the pause.
     /// - Parameter hub: the client bound to the paired Host.
     func resume(hub: HubClient?) {
-        guard let hub, streamTask == nil else { return }
+        guard let hub else { return }
+        if streamTask != nil {
+            guard case .retrying = link else { return }
+        }
         AppLog.info(.chat, "会话 \(sessionId.prefix(8)) 恢复跟随", detail: "link=\(link)")
         stop()
         start(hub: hub)
@@ -757,7 +767,12 @@ extension ChatModel {
     // MARK: Frames
 
     private func run(hub: HubClient, generation id: Int) async {
-        await loadFirstPage(hub)
+        // Fetch the opening HTTP page concurrently with the WebSocket follow
+        // handshake so a slow tunnel does not pay both round trips serially.
+        let firstPage = Task { @MainActor [weak self] in
+            await self?.loadFirstPage(hub)
+        }
+        defer { firstPage.cancel() }
         var attempt = 0
         streamLoop: while !Task.isCancelled {
             do {
@@ -871,11 +886,11 @@ extension ChatModel {
 
     /// Ask the HTTP carrier whether the paired cookie is still accepted.
     /// - Parameter hub: the client bound to the paired Host.
-    /// - Returns: true only when the Host answered `401` to an ordinary call;
+    /// - Returns: true only when the Host answered `401` to a lightweight probe;
     ///   a probe that could not complete proves nothing either way.
     private func cookieRejected(_ hub: HubClient) async -> Bool {
         do {
-            _ = try await hub.listSessions()
+            try await hub.probeAuth()
             return false
         } catch HubError.unauthorized {
             return true
@@ -1128,10 +1143,46 @@ extension ChatModel {
             apply(event, to: &folded)
             scheduleFlush()
         }
-        if event["type"]?.stringValue == "assistant/message" {
+        if type == "assistant/message" {
             pendingStreamText = ""
             streamingText = ""
         }
+        if type == "turn/end" || type == "assistant/message" || type == "user/message" {
+            flushCacheNow()
+        } else {
+            scheduleCacheWrite()
+        }
+    }
+
+    /// Persist the current events after a short debounce so bursts of live
+    /// frames share one cache write.
+    private func scheduleCacheWrite() {
+        guard !events.isEmpty else { return }
+        cacheDirty = true
+        cacheWriteTask?.cancel()
+        cacheWriteTask = Task { @MainActor [weak self] in
+            try? await Task.sleep(nanoseconds: 1_000_000_000)
+            guard let self, !Task.isCancelled else { return }
+            flushCacheIfDirty()
+        }
+    }
+
+    /// Persist immediately when a meaningful turn boundary or page arrives.
+    private func flushCacheNow() {
+        guard !events.isEmpty else { return }
+        cacheWriteTask?.cancel()
+        cacheWriteTask = nil
+        cacheDirty = false
+        onTranscriptRead?(events)
+    }
+
+    /// Flush any pending debounced cache write (e.g. when leaving the screen).
+    private func flushCacheIfDirty() {
+        cacheWriteTask?.cancel()
+        cacheWriteTask = nil
+        guard cacheDirty, !events.isEmpty else { return }
+        cacheDirty = false
+        onTranscriptRead?(events)
     }
 
     /// Merge one page that may overlap events already held.
@@ -1148,11 +1199,9 @@ extension ChatModel {
             // A page from the Host closes the opening; a page restored from the
             // cache only paints — the newest messages are still on their way,
             // and the composer has to stay closed until they land.
-            if !page.isEmpty {
-                if source == .network {
-                    isOpening = false
-                }
-                onTranscriptRead?(events)
+            if !page.isEmpty, source == .network {
+                isOpening = false
+                flushCacheNow()
             }
         }
         guard !page.isEmpty else {
@@ -1255,6 +1304,7 @@ extension ChatModel {
         events.sort { ($0["seq"]?.doubleValue ?? -1) < ($1["seq"]?.doubleValue ?? -1) }
         seenSeqs.formUnion(page.compactMap { $0["seq"]?.doubleValue })
         rebuild()
+        flushCacheNow()
     }
 
     /// Rebuild rows from the whole log; used when a page arrives out of order.
@@ -1293,6 +1343,9 @@ extension ChatModel {
         seenSeqs.formUnion(older.compactMap { $0["seq"]?.doubleValue })
         loadedEarlier = true
         foldOlderPage(older)
+        if !older.isEmpty {
+            flushCacheNow()
+        }
     }
 
     /// Prepend one older page without replaying the log this screen already

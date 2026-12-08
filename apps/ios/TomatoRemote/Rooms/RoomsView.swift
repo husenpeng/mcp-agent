@@ -110,10 +110,16 @@ final class RoomListModel: ObservableObject {
         isFollowing = false
     }
 
-    /// Reopen the stream after the app returns from the background.
+    /// Reopen the stream after the app returns from the background or network
+    /// recovers. A stream sleeping in retry backoff is cancelled and reconnected
+    /// immediately rather than waiting out the pause.
     /// @param hub - client bound to the paired Host.
     func resume(hub: HubClient?) {
-        guard streamTask == nil else { return }
+        guard let hub else { return }
+        if streamTask != nil, isFollowing {
+            return
+        }
+        stop()
         start(hub: hub)
     }
 

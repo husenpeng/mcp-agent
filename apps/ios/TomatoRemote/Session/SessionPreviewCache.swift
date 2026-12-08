@@ -44,10 +44,24 @@ final class SessionPreviewCache {
     }
 
     /// Store one Session's page, evicting the least recently read entry.
+    ///
+    /// Refuses to regress an already-warm entry to a strictly older watermark
+    /// (e.g. a late prefetch landing after live events were cached).
     /// - Parameters:
-    ///   - events: the newest page the Host returned.
+    ///   - events: the newest page the Host returned or the screen folded.
     ///   - sessionId: Session the page belongs to.
     func store(_ events: [JSONValue], for sessionId: String) {
+        if let existing = pages[sessionId],
+           let existingNewest = existing.compactMap({ $0["seq"]?.doubleValue }).max(),
+           let incomingNewest = events.compactMap({ $0["seq"]?.doubleValue }).max()
+        {
+            if incomingNewest < existingNewest {
+                return
+            }
+            if incomingNewest == existingNewest, events.count < existing.count {
+                return
+            }
+        }
         pages[sessionId] = events
         touch(sessionId)
         while order.count > Self.capacity {

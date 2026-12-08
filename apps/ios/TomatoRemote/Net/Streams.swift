@@ -356,9 +356,14 @@ final class RemoteSocket: NSObject, URLSessionWebSocketDelegate, @unchecked Send
     }
 
     /// Keep an idle link alive through tunnels that close silent sockets.
+    ///
+    /// When a ping times out or fails, the socket is closed immediately so the
+    /// blocked `receive()` unblocks and the outer reconnect loop takes over
+    /// instead of hanging on a half-open TCP link.
     /// @param interval - seconds between pings.
+    /// @param timeout - seconds to wait for a single pong before declaring the link dead.
     /// @returns the task that pings until the socket stops answering.
-    func startHeartbeat(interval: TimeInterval) -> Task<Void, Never> {
+    func startHeartbeat(interval: TimeInterval, timeout: TimeInterval = 10) -> Task<Void, Never> {
         Task { [weak self] in
             while !Task.isCancelled {
                 try? await Task.sleep(nanoseconds: UInt64(interval * 1_000_000_000))
@@ -366,25 +371,33 @@ final class RemoteSocket: NSObject, URLSessionWebSocketDelegate, @unchecked Send
                     return
                 }
                 guard let self else { return }
-                let alive = await ping()
+                let alive = await ping(timeout: timeout)
                 if !alive {
-                    AppLog.warning(.stream, "心跳无响应，连接判定为断开")
+                    AppLog.warning(.stream, "心跳无响应，主动断开重连")
+                    close()
                     return
                 }
             }
         }
     }
 
+    /// @param timeout - maximum wait before treating a silent peer as dead.
     /// @returns false when the peer no longer answers, which ends the heartbeat.
-    private func ping() async -> Bool {
+    private func ping(timeout: TimeInterval) async -> Bool {
         let once = Once()
         return await withCheckedContinuation { continuation in
+            let timer = Task {
+                try? await Task.sleep(nanoseconds: UInt64(timeout * 1_000_000_000))
+                guard once.take() else { return }
+                continuation.resume(returning: false)
+            }
             socket.sendPing { error in
                 // CFNetwork reports a pong twice when the socket is cancelled
                 // while one is in flight, and a checked continuation traps on
                 // the second resume: that trap ended two runs on the test device
                 // (2026-11-11 and 11-13).
                 guard once.take() else { return }
+                timer.cancel()
                 continuation.resume(returning: error == nil)
             }
         }
@@ -477,20 +490,38 @@ final class RemoteSocket: NSObject, URLSessionWebSocketDelegate, @unchecked Send
         }
     }
 
-    /// Put the pairing cookie into the shared store so CFNetwork attaches it to
-    /// the upgrade request.
-    /// @param cookie - complete `name=value` header value from the Keychain.
+    /// Put each cookie from the header into the shared store so CFNetwork
+    /// attaches them to the upgrade request without mangling multi-cookie headers.
+    /// @param cookie - `name=value` or `a=1; b=2` cookie header value.
     /// @param url - the mux URL the handshake addresses.
     private static func storeCookie(_ cookie: String, for url: URL) {
-        let pair = cookie.split(separator: "=", maxSplits: 1).map(String.init)
-        guard pair.count == 2, let host = url.host, let stored = HTTPCookie(properties: [
-            .domain: host,
-            .path: "/",
-            .name: pair[0],
-            .value: pair[1],
-            .secure: url.scheme == "https" ? "TRUE" : "FALSE",
-            .expires: Date(timeIntervalSinceNow: 60 * 60 * 24 * 30),
-        ]) else { return }
-        HTTPCookieStorage.shared.setCookie(stored)
+        guard let host = url.host else { return }
+        for part in Self.parseCookiePairs(cookie) {
+            guard let stored = HTTPCookie(properties: [
+                .domain: host,
+                .path: "/",
+                .name: part.name,
+                .value: part.value,
+                .secure: url.scheme == "https" ? "TRUE" : "FALSE",
+                .expires: Date(timeIntervalSinceNow: 60 * 60 * 24 * 30),
+            ]) else { continue }
+            HTTPCookieStorage.shared.setCookie(stored)
+        }
+    }
+
+    /// Split a `Cookie` header (`a=1; b=2`) into individual `(name, value)` pairs.
+    /// - Parameter header: raw `Cookie` header string.
+    /// - Returns: trimmed non-empty name/value pairs in order.
+    static func parseCookiePairs(_ header: String) -> [(name: String, value: String)] {
+        header.split(separator: ";").compactMap { segment in
+            let trimmed = segment.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !trimmed.isEmpty,
+                  let eq = trimmed.firstIndex(of: "=")
+            else { return nil }
+            let name = String(trimmed[..<eq]).trimmingCharacters(in: .whitespacesAndNewlines)
+            let value = String(trimmed[trimmed.index(after: eq)...]).trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !name.isEmpty else { return nil }
+            return (name, value)
+        }
     }
 }

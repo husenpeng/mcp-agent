@@ -268,6 +268,10 @@ struct MainTabs: View {
     // must keep receiving registry frames after the list disappears.
     @StateObject private var robots = RobotListModel()
     @StateObject private var rooms = RoomListModel()
+    @StateObject private var reachability = NetworkReachability()
+    /// Whether `$events` has connected at least once in this session, so only
+    /// subsequent reconnects trigger a catch-up session list refresh.
+    @State private var interactionsConnectedOnce = false
 
     var body: some View {
         TabView(selection: tabSelection) {
@@ -296,6 +300,7 @@ struct MainTabs: View {
         // and used none of this app's surfaces.
         .toolbar(.hidden, for: .tabBar)
         .task {
+            reachability.start()
             interactions.start(hub: model.hub)
             robots.start(hub: model.hub)
             rooms.start(hub: model.hub)
@@ -332,22 +337,35 @@ struct MainTabs: View {
             AppLog.info(.ui, "切换到 \(Self.label(for: tab))", detail: "占用 \(MemoryFootprint.text())")
         }
         // A suspended app receives no frames. The sockets may have ended while
-        // the app was away, so returning to the foreground reopens the ones
-        // that stopped.
+        // the app was away, so returning to the foreground reopens any stream
+        // that is no longer connected (including ones sleeping in backoff).
         .onChange(of: scenePhase) { _, phase in
             guard phase == .active else { return }
             interactions.resume(hub: model.hub)
             robots.resume(hub: model.hub)
             rooms.resume(hub: model.hub)
         }
+        // Network recovery or Wi-Fi <-> cellular handoff wakes all streams and
+        // refreshes the list immediately instead of waiting out a long backoff.
+        .onChange(of: reachability.recoveryTick) { _, _ in
+            interactions.resume(hub: model.hub)
+            robots.resume(hub: model.hub)
+            rooms.resume(hub: model.hub)
+            Task { await model.refreshSessions(force: true) }
+        }
         // A reopened stream delivers new changes only, so the rows that changed
         // while it was down are read again. The first connection needs no read:
         // the list's own opening read covers it.
         .onChange(of: interactions.isConnected) { was, connected in
-            guard was, connected else { return }
-            Task { await model.refreshSessions(force: true) }
+            guard !was, connected else { return }
+            if interactionsConnectedOnce {
+                Task { await model.refreshSessions(force: true) }
+            } else {
+                interactionsConnectedOnce = true
+            }
         }
         .onDisappear {
+            reachability.stop()
             robots.stop()
             rooms.stop()
             interactions.stop()
@@ -686,6 +704,25 @@ final class AppModel: ObservableObject {
                 let path = arguments[index + 1]
                 debugPreview = DeliveredFile(path: path, description: nil, seq: nil)
             }
+            // `-TOMATO_SPEECH_DOWNLOAD` runs the whole on-device model prepare
+            // path at launch, so one run proves probe, download, verification
+            // and the final move without opening the settings page.
+            if arguments.contains("-TOMATO_SPEECH_DOWNLOAD") {
+                LocalSpeechRecognizer.shared.prepareModel()
+            }
+            // `-TOMATO_SPEECH_SELFTEST` recognizes `Documents/selftest.wav` and
+            // logs the text, proving the native model loads and decodes here.
+            if arguments.contains("-TOMATO_SPEECH_SELFTEST") {
+                Task { @MainActor in
+                    let url = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
+                        .appendingPathComponent("selftest.wav")
+                    guard let data = try? Data(contentsOf: url) else {
+                        AppLog.warning(.app, "端侧语音自检缺少样本", detail: url.path)
+                        return
+                    }
+                    await LocalSpeechRecognizer.shared.runSelfTest(wav: data)
+                }
+            }
         #endif
     }
 
@@ -920,6 +957,7 @@ final class AppModel: ObservableObject {
         sessionsError = nil
         // A buffered list belongs to the Host just forgotten; keeping it would
         // paint another Host's conversations at the next pairing.
+        previews.clear()
         HostSnapshots.removeAll()
         phase = .pairing
         AppLog.shared.recordEnvironment(host: "未配对")
@@ -1232,7 +1270,8 @@ final class AppModel: ObservableObject {
         previews.page(for: sessionId) ?? []
     }
 
-    /// The cached page, reading disk off the main actor when not already warm.
+    /// The cached page, reading disk off the main actor when not already warm,
+    /// and warming memory with the result so subsequent revisits hit memory.
     /// - Parameter sessionId: Session whose preview is read.
     /// - Returns: the cached page, or an empty array.
     func cachedEventsAsync(_ sessionId: String) async -> [JSONValue] {
@@ -1241,17 +1280,24 @@ final class AppModel: ObservableObject {
         }
         guard let hub else { return [] }
         let host = hub.base.absoluteString
-        let page = await SessionTranscriptCache.readDetached(sessionId: sessionId, host: host)
-        return page?.events ?? []
+        guard let page = await SessionTranscriptCache.readDetached(sessionId: sessionId, host: host),
+              !page.events.isEmpty
+        else { return [] }
+        previews.store(page.events, for: sessionId)
+        return page.events
     }
 
-    /// Keep the newest part of one conversation for the next cold open.
+    /// Keep the newest part of one conversation in both memory and disk so
+    /// leaving and re-entering the conversation, or relaunching the app, never
+    /// falls back to an older prefetch snapshot.
     /// - Parameters:
     ///   - events: the transcript as the screen holds it, oldest first.
     ///   - sessionId: Session the events belong to.
     func cacheTranscript(_ events: [JSONValue], sessionId: String) {
         guard let hub, !events.isEmpty else { return }
-        SessionTranscriptCache.write(events, sessionId: sessionId, host: hub.base.absoluteString)
+        let tail = Array(events.suffix(SessionTranscriptCache.eventsPerSession))
+        previews.store(tail, for: sessionId)
+        SessionTranscriptCache.write(tail, sessionId: sessionId, host: hub.base.absoluteString)
     }
 
     func rename(_ summary: SessionSummary, to title: String) async {

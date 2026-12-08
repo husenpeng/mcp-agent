@@ -2,16 +2,18 @@
 //  TurnCard.swift
 //  Tomato Remote
 //
-//  One Turn on the transcript: what the person asked, the Agent's conclusion,
-//  and one line about the work between them.
+//  One Turn on the transcript: what the person asked, one status line about
+//  the Turn's work, and the Agent's words under it.
 //
 
 import SwiftUI
 
-/// A Turn's prompt, its conclusion, and the line under it that says how the
-/// Turn went. While the Turn runs, the conclusion's place holds the answer
-/// being written and the line counts its steps.
-struct TurnCard: View {
+/// A Turn's prompt, a status line directly under it, and the Agent's words
+/// under that. While the Turn runs the line names the step it is on and the
+/// words are the ones being written; once it ended the line says how it went
+/// and the words are its conclusion. The line opens the Turn's process below
+/// it, where the work happened.
+struct TurnCard: View, Equatable {
     let entry: TurnEntry
     /// The answer being written right now; empty once its message is durable.
     let streaming: String
@@ -19,6 +21,10 @@ struct TurnCard: View {
     let build: (ChatItem) -> AnyView
     /// Opens or closes what the Agent said on the way to its conclusion.
     let toggle: () -> Void
+
+    static func == (lhs: TurnCard, rhs: TurnCard) -> Bool {
+        lhs.entry == rhs.entry && lhs.streaming == rhs.streaming
+    }
 
     private var isRunning: Bool {
         entry.isRunning
@@ -30,11 +36,11 @@ struct TurnCard: View {
             if let prompt = entry.prompt {
                 TranscriptItemRow(item: prompt, build: build)
             }
+            line
             if entry.open, entry.hasProcess {
                 process
             }
             conclusion
-            line
         }
         .frame(maxWidth: .infinity, alignment: .leading)
     }
@@ -50,7 +56,8 @@ struct TurnCard: View {
     }
 
     /// What the Agent said before its conclusion, each as the row it always
-    /// was, with the tools it used named once under them.
+    /// was, with the tools it used named once under them. It opens under the
+    /// line, where the work happened: between the prompt and the answer.
     private var process: some View {
         VStack(alignment: .leading, spacing: 12) {
             ForEach(entry.process) { item in
@@ -65,8 +72,9 @@ struct TurnCard: View {
         .padding(.leading, 12)
     }
 
-    /// A caption line with the status dot and how the Turn went. It opens the
-    /// Turn's process when there is one to open.
+    /// The Turn's one status line, under its prompt and over everything the
+    /// Agent did: the step it is on while it runs, how the Turn went once it
+    /// ended. It opens the Turn's process, below it, when there is one to open.
     @ViewBuilder
     private var line: some View {
         if isRunning {

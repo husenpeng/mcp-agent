@@ -1322,11 +1322,23 @@ struct PhoneAgentView: View {
     }
 
     /// Put the spoken sentence at the end of the draft for review.
+    ///
+    /// When the on-device sherpa-onnx (SenseVoiceSmall) model is installed,
+    /// refine the captured WAV locally before merging into the draft so Claude
+    /// sessions benefit from high-accuracy Chinese/English recognition even
+    /// without a paired Mac.
     private func finishVoice() {
         Task { @MainActor in
             let capture = await dictation.finish()
             guard capture.text != nil || capture.audio != nil else { return }
-            guard let spoken = capture.text, !spoken.isEmpty else {
+            var spoken = capture.text ?? ""
+            if let audio = capture.audio, LocalSpeechRecognizer.shared.isAvailableForUse,
+               let refined = await LocalSpeechRecognizer.shared.transcribe(wav: audio),
+               !refined.isEmpty
+            {
+                spoken = refined
+            }
+            guard !spoken.isEmpty else {
                 dictation.note("没有听清，请再说一次")
                 return
             }

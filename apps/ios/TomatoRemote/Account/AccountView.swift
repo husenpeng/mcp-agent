@@ -39,6 +39,7 @@ struct AccountView: View {
 
     private static let memoryRoute = "memory"
     private static let desktopRoute = "desktop"
+    private static let speechRoute = "speech"
     private static let logsRoute = "logs"
 
     var body: some View {
@@ -77,6 +78,7 @@ struct AccountView: View {
                 switch route {
                 case Self.memoryRoute: MemoryView()
                 case Self.desktopRoute: DesktopStatusView()
+                case Self.speechRoute: LocalSpeechSettingsView()
                 case Self.logsRoute: DiagnosticsView()
                 default: EmptyView()
                 }
@@ -248,6 +250,18 @@ struct AccountView: View {
                 ) {
                     path.append(Self.desktopRoute)
                 }
+
+                rowDivider
+
+                AccountSettingRow(
+                    icon: "waveform.badge.mic",
+                    title: "离线语音识别",
+                    desc: LocalSpeechRecognizer.shared.isModelInstalled ? "SenseVoiceSmall 已就绪" : "按需下载 sherpa-onnx 模型",
+                    trailing: { settingsChevron }
+                ) {
+                    path.append(Self.speechRoute)
+                }
+                .accessibilityIdentifier("account.speech")
 
                 rowDivider
 

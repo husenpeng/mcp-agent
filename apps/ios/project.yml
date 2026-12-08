@@ -7,6 +7,11 @@ options:
   createIntermediateGroups: true
   groupSortPosition: top
 
+packages:
+  sherpa-onnx:
+    url: https://github.com/k2-fsa/sherpa-onnx
+    exactVersion: 1.13.8
+
 settings:
   base:
     SWIFT_VERSION: "5.0"
@@ -64,6 +69,8 @@ targets:
     dependencies:
       - target: TomatoRemoteWidgets
         embed: true
+      - package: sherpa-onnx
+        product: sherpa-onnx
     scheme:
       testTargets:
         - TomatoRemoteTests

@@ -148,10 +148,16 @@ final class InteractionCenter: ObservableObject {
         AppLog.debug(.stream, "关闭交互事件流")
     }
 
-    /// Reopen the stream after the app returns from the background.
+    /// Reopen the stream after the app returns from the background or network
+    /// recovers. If the stream is disconnected (for instance sleeping in a
+    /// long retry backoff), tear down the sleeping task and reconnect now.
     /// - Parameter hub: client bound to the paired Host.
     func resume(hub: HubClient?) {
-        guard streamTask == nil else { return }
+        guard let hub else { return }
+        if streamTask != nil, isConnected {
+            return
+        }
+        stop()
         start(hub: hub)
     }
 

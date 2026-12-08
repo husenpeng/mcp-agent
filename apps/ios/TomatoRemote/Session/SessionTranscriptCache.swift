@@ -26,9 +26,10 @@ struct SessionTranscriptPage: Codable, Sendable {
 }
 
 enum SessionTranscriptCache {
-    /// Events kept per conversation. Two opening pages: enough to paint
-    /// something readable, small enough that a cold read costs a frame at most.
-    static let eventsPerSession = 120
+    /// Events kept per conversation on disk. Holds multiple trimmed pages so
+    /// scrolled-back history and newly streamed turns survive relaunches while
+    /// keeping cold decode fast.
+    static let eventsPerSession = 400
     /// Conversations kept on disk. A reader revisits a handful; older files are
     /// dropped first so the folder cannot grow without limit.
     static let sessions = 24

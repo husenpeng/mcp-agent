@@ -11,7 +11,42 @@
 //  snapshot never blocks pairing or a first read.
 //
 
+import CryptoKit
 import Foundation
+
+/// Serial disk actor so concurrent writes to the same snapshot key land in
+/// arrival order and pruning runs off the main actor.
+private actor SnapshotDiskQueue {
+    static let shared = SnapshotDiskQueue()
+
+    func write(_ data: Data, to url: URL) {
+        RenderProbe.measure("HostSnapshots.write", detail: "\(data.count) 字节") {
+            try? data.write(to: url, options: .atomic)
+        }
+    }
+
+    func prune(in folder: URL, safePrefix: String, keep: Int) {
+        let files = (try? FileManager.default.contentsOfDirectory(
+            at: folder,
+            includingPropertiesForKeys: [.contentModificationDateKey],
+            options: [.skipsHiddenFiles]
+        )) ?? []
+        let mine = files.filter { $0.lastPathComponent.hasPrefix(safePrefix) }
+        guard mine.count > keep else { return }
+        let ordered = mine.sorted { lhs, rhs in
+            let l = (try? lhs.resourceValues(forKeys: [.contentModificationDateKey]))?.contentModificationDate ?? .distantPast
+            let r = (try? rhs.resourceValues(forKeys: [.contentModificationDateKey]))?.contentModificationDate ?? .distantPast
+            return l > r
+        }
+        for url in ordered.dropFirst(keep) {
+            try? FileManager.default.removeItem(at: url)
+        }
+    }
+
+    func removeAll(in folder: URL) {
+        try? FileManager.default.removeItem(at: folder)
+    }
+}
 
 /// Disk buffer for Host reads the app can show before revalidating them.
 ///
@@ -54,8 +89,9 @@ enum HostSnapshots {
 
     /// Replace one snapshot, ignoring a write the file system refuses.
     ///
-    /// The encode and the write leave the main actor: a list large enough to be
-    /// worth buffering is also large enough to cost a frame.
+    /// Encoding and disk I/O leave the main actor, and writes funnel through a
+    /// serial actor so rapid updates cannot overwrite a newer snapshot with an
+    /// older one.
     /// - Parameters:
     ///   - value: decoded value to store.
     ///   - key: identity of the read.
@@ -65,13 +101,11 @@ enum HostSnapshots {
             guard let data = RenderProbe.measure("HostSnapshots.encode", work: {
                 try? JSONEncoder().encode(value)
             }) else { return }
-            RenderProbe.measure("HostSnapshots.write", detail: "\(data.count) 字节") {
-                try? data.write(to: url, options: .atomic)
-            }
+            await SnapshotDiskQueue.shared.write(data, to: url)
         }
     }
 
-    /// Drop the oldest snapshots whose key starts with a prefix.
+    /// Drop the oldest snapshots whose key starts with a prefix, off the main actor.
     ///
     /// One file per conversation means the folder grows with every Session ever
     /// opened; pruning by write time keeps the newest `keep` and drops the rest.
@@ -80,20 +114,9 @@ enum HostSnapshots {
     ///   - keep: how many of the newest files to leave in place.
     static func prune(prefix: String, keep: Int) {
         guard let folder else { return }
-        let files = (try? FileManager.default.contentsOfDirectory(
-            at: folder,
-            includingPropertiesForKeys: [.contentModificationDateKey],
-            options: [.skipsHiddenFiles]
-        )) ?? []
-        let mine = files.filter { $0.lastPathComponent.hasPrefix(safe(prefix)) }
-        guard mine.count > keep else { return }
-        let ordered = mine.sorted { lhs, rhs in
-            let l = (try? lhs.resourceValues(forKeys: [.contentModificationDateKey]))?.contentModificationDate ?? .distantPast
-            let r = (try? rhs.resourceValues(forKeys: [.contentModificationDateKey]))?.contentModificationDate ?? .distantPast
-            return l > r
-        }
-        for url in ordered.dropFirst(keep) {
-            try? FileManager.default.removeItem(at: url)
+        let safePrefix = safe(prefix)
+        Task.detached(priority: .utility) {
+            await SnapshotDiskQueue.shared.prune(in: folder, safePrefix: safePrefix, keep: keep)
         }
     }
 
@@ -111,7 +134,28 @@ enum HostSnapshots {
     /// Drop every buffered read; called when the phone forgets its Host.
     static func removeAll() {
         guard let folder else { return }
-        try? FileManager.default.removeItem(at: folder)
+        Task.detached(priority: .utility) {
+            await SnapshotDiskQueue.shared.removeAll(in: folder)
+        }
+    }
+
+    /// Stable, collision-free file name for a key.
+    ///
+    /// Preserves a readable prefix (used by `prune(prefix:keep:)`) and appends
+    /// a SHA-256 digest when the escaped key exceeds 100 characters, so long
+    /// tunnel Host URLs cannot truncate away the trailing `sessionId`.
+    /// - Parameter key: identity of the read.
+    /// - Returns: the file name (including `.json`).
+    static func fileName(for key: String) -> String {
+        let escaped = safe(key)
+        if escaped.count <= 100 {
+            return escaped + ".json"
+        }
+        let digest = SHA256.hash(data: Data(key.utf8))
+            .prefix(8)
+            .map { String(format: "%02x", $0) }
+            .joined()
+        return String(escaped.prefix(80)) + "-" + digest + ".json"
     }
 
     /// One file per key, in a name no key can escape.
@@ -119,11 +163,6 @@ enum HostSnapshots {
     /// - Returns: the file address, or nil when the folder is unavailable.
     private static func file(for key: String) -> URL? {
         guard let folder else { return nil }
-        let safe = key.unicodeScalars.map { scalar -> Character in
-            CharacterSet.alphanumerics.contains(scalar) || scalar == "-" || scalar == "_"
-                ? Character(scalar)
-                : "_"
-        }
-        return folder.appendingPathComponent(String(safe).prefix(120) + ".json")
+        return folder.appendingPathComponent(fileName(for: key))
     }
 }

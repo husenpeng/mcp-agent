@@ -28,7 +28,7 @@ struct HubClient: Sendable {
         return cookie.isEmpty ? accountCookie : "\(cookie); \(accountCookie)"
     }
 
-    private static let transport: URLSession = {
+    static let transport: URLSession = {
         let configuration = URLSessionConfiguration.default
         configuration.timeoutIntervalForRequest = 30
         configuration.timeoutIntervalForResource = 120
@@ -61,19 +61,32 @@ struct HubClient: Sendable {
     func sessionList(cursor: String? = nil) async throws -> SessionListValue {
         let client = self
         let request = SessionListRequest(cursor: cursor)
-        return try await Task.detached(priority: .userInitiated) {
+        let worker = Task.detached(priority: .userInitiated) {
             let value = try await client.call(
                 "session/list",
                 argName: "_request",
                 body: request,
                 as: SessionListValue.self
             )
+            try Task.checkCancellation()
             // The newest-first order is part of the answer: sorting six thousand
             // rows on the main actor cost a frame per refresh.
             return RenderProbe.measure("SessionList.sort", detail: "\(value.items.count) 行") {
                 SessionListValue(items: value.items.sorted { $0.updatedAt > $1.updatedAt })
             }
-        }.value
+        }
+        return try await withTaskCancellationHandler {
+            try await worker.value
+        } onCancel: {
+            worker.cancel()
+        }
+    }
+
+    /// Lightweight cookie check used after a WebSocket upgrade is refused:
+    /// avoids downloading the ~600 KB session list just to learn whether the
+    /// pairing credential got a `401`.
+    func probeAuth() async throws {
+        _ = try await request(path: "/api/desktop/status", method: "GET", body: nil)
     }
 
     func createSession(cwd: String? = nil, agentPreset: String? = nil) async throws -> SessionCreateValue {

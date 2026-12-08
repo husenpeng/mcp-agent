@@ -62,6 +62,7 @@ struct ChatView: View {
     /// scrolls up releases it until the reader asks to come back.
     @State private var followsBottom = true
     @State private var scrollTask: Task<Void, Never>?
+    @State private var reanchorTask: Task<Void, Never>?
     @State private var scrollWanted = false
     /// Whether the opening viewport was placed on the newest turn already.
     @State private var anchored = false
@@ -76,24 +77,6 @@ struct ChatView: View {
     /// Raw geometry is deliberately not published: every fractional layout
     /// measurement would otherwise invalidate this view and start another pass.
     @State private var scrollMetrics = TranscriptScrollMetrics()
-    /// Which edge the transcript aligns to for the content it holds.
-    ///
-    /// Recomputed when the content changes, never when the dock changes the
-    /// viewport height. The dock grows on every keystroke, on every phase of
-    /// dictation, and on every staged attachment; an anchor that followed that
-    /// height would re-apply itself on each of those changes, so the page jumps
-    /// to its other edge — the conversation the reader was reading is pushed out
-    /// of the transcript area, and the lazy rows the jump leaves behind are
-    /// released, so part of that area draws nothing at all.
-    @State private var contentAnchor: UnitPoint = .top
-
-    /// Where the scroll view aligns its content whenever that content changes
-    /// size. The end only while the transcript follows it: otherwise the top,
-    /// so a page landed on its newest Turn is not pulled back to the end each
-    /// time a lazy row takes its real height.
-    private var scrollAnchor: UnitPoint {
-        followsBottom ? contentAnchor : .top
-    }
 
     private var transcriptHeight: CGFloat {
         get { scrollMetrics.transcriptHeight }
@@ -237,6 +220,7 @@ struct ChatView: View {
                                             build: { AnyView(row($0)) },
                                             toggle: { toggle(entry, record: record) }
                                         )
+                                        .equatable()
                                     }
                                 }
                                 .id(record.id)
@@ -267,11 +251,11 @@ struct ChatView: View {
                     )
                 }
                 .coordinateSpace(name: "sessionTranscriptScroll")
-                // A conversation shorter than the screen reads from the top;
-                // pinning it to the bottom left a blank band above the first
-                // message. Only an overflowing transcript starts at the newest
-                // line, and only its content decides that — see `contentAnchor`.
-                .defaultScrollAnchor(scrollAnchor)
+                // Keep `.top` invariant instead of flipping `.defaultScrollAnchor`
+                // between `.top` and `.bottom` at runtime: runtime anchor flips
+                // during keyboard/composer height changes displace LazyVStack's
+                // realized window and leave the viewport blank until a pull-down.
+                .defaultScrollAnchor(.top)
                 .background(
                     GeometryReader { geometry in
                         Color.clear.preference(key: ViewportHeightKey.self, value: geometry.size.height)
@@ -294,6 +278,8 @@ struct ChatView: View {
                             if followsBottom {
                                 followsBottom = false
                             }
+                            reanchorTask?.cancel()
+                            reanchorTask = nil
                             anchorHolds = false
                             landed = true
                         }
@@ -361,7 +347,9 @@ struct ChatView: View {
                 // must keep it on screen instead of leaving blank space above
                 // the dock.
                 .onChange(of: composerFocused) { _, focused in
-                    if focused {
+                    if focused,
+                       transcriptOverflowsViewport(contentHeight: transcriptHeight, viewportHeight: viewportHeight)
+                    {
                         reanchorToBottom(proxy)
                     }
                 }
@@ -371,14 +359,20 @@ struct ChatView: View {
                 .onPreferenceChange(ViewportHeightKey.self) { height in
                     trackViewportHeight(height, proxy: proxy)
                 }
-                .task { await anchorNewestTurn(proxy) }
-                .onAppear { openConversation() }
+                .task {
+                    scrollProxy = proxy
+                    await anchorNewestTurn(proxy)
+                }
+                .onAppear {
+                    scrollProxy = proxy
+                    openConversation()
+                }
                 // Debug-only hooks: their helpers compile out of a release
                 // build, so the call sites must be guarded too.
                 #if DEBUG
-                    // One entry point: six chained `.task` modifiers pushed this
-                    // view past the type-checker's budget.
-                    .task { await runDebugHooks(proxy) }
+                // One entry point: six chained `.task` modifiers pushed this
+                // view past the type-checker's budget.
+                .task { await runDebugHooks(proxy) }
                 #endif
             }
             // The composer sits on the screen's own bottom safe area. That
@@ -506,6 +500,10 @@ struct ChatView: View {
             // The edge swipe leaves this screen before the keyboard reacts; let
             // go of it here so the list does not open with the dock's inset.
             composerFocused = false
+            reanchorTask?.cancel()
+            reanchorTask = nil
+            scrollTask?.cancel()
+            scrollTask = nil
             chat.stop()
             Task { await live.end() }
         }
@@ -941,7 +939,6 @@ extension ChatView {
             followsBottom: followsBottom
         ) else { return }
         transcriptHeight = update.height
-        updateContentAnchor()
         if update.shouldFollowBottom {
             scheduleScroll(proxy)
         }
@@ -970,7 +967,7 @@ extension ChatView {
     /// reader is reading them.
     private func trackViewportHeight(_ height: CGFloat, proxy: ScrollViewProxy) {
         RenderProbe.count("ChatView.trackViewportHeight")
-        guard height.isFinite, viewportHeight != height else { return }
+        guard height.isFinite, abs(viewportHeight - height) > 0.5 else { return }
         let wasScrollable = transcriptOverflowsViewport(
             contentHeight: transcriptHeight,
             viewportHeight: viewportHeight
@@ -978,20 +975,6 @@ extension ChatView {
         viewportHeight = height
         guard wasScrollable else { return }
         reanchorToBottom(proxy)
-    }
-
-    /// Point the transcript at the edge its content needs now.
-    ///
-    /// Called for the content's own height changes only; the dock's height
-    /// changes arrive through `trackViewportHeight` and must leave the anchor
-    /// alone. Publishing only a different value keeps a streaming answer, which
-    /// measures a new height several times a second, from invalidating the view
-    /// for nothing.
-    private func updateContentAnchor() {
-        guard viewportHeight > 0, transcriptHeight > 0 else { return }
-        let anchor = transcriptContentAnchor(contentHeight: transcriptHeight, viewportHeight: viewportHeight)
-        guard anchor != contentAnchor else { return }
-        contentAnchor = anchor
     }
 
     #if DEBUG
@@ -1161,50 +1144,37 @@ extension ChatView {
     ///   - record: the position that draws it.
     private func toggle(_ entry: TurnEntry, record: TranscriptRecord) {
         guard entry.hasProcess else { return }
-        // A reader up in history stays where they are; one following the end
-        // keeps following it.
         withAnimation(.easeOut(duration: 0.18)) {
             chat.setFold(record.id, open: !entry.open)
         }
-        guard let proxy = scrollProxy else { return }
-        // Keep the line the reader tapped on screen: the process it opens
-        // grows above it. One following the end keeps following the end.
-        let plan: TranscriptScrollPlan = followsBottom ? followPlan() : .follow(id: entryBelow(record))
-        scrollTranscript(proxy, plan: plan, force: true, animated: false)
-    }
-
-    /// The position after one record: what to bring to the top edge so the
-    /// record's own last line stays on screen.
-    /// - Parameter record: the position whose bottom should stay in view.
-    /// - Returns: the next record's identity, or the end of the page.
-    private func entryBelow(_ record: TranscriptRecord) -> String {
-        let records = chat.transcript.entries
-        guard let index = records.firstIndex(where: { $0.id == record.id }),
-              records.indices.contains(index + 1)
-        else { return transcriptBottomID }
-        return records[index + 1].id
+        // The process opens under the line the reader tapped, so the line
+        // stays where it is; one following the end keeps following it as the
+        // page grows below.
+        if followsBottom, let proxy = scrollProxy {
+            scheduleScroll(proxy)
+        }
     }
 
     /// Put a followed transcript back on its newest line after a layout change.
     ///
-    /// The keyboard appearing or the dock growing changes the viewport after
-    /// the scroll position was already clamped, and a lazy stack keeps drawing
-    /// nothing where the rows no longer reach. The dock animates to its new
-    /// height, so the viewport keeps shrinking for the whole animation: one
-    /// attempt at a fixed delay lands mid-way, and the page then stops above the
-    /// newest line with the dock's band empty under it. Retry until the end of
-    /// the page is on screen again, then stop.
+    /// Cancels any previous in-flight reanchor task so keyboard animation and
+    /// multi-line composer growth coalesce into a single bottom settle after the
+    /// viewport stops moving, instead of piling up concurrent `scrollTo` bursts
+    /// that fight `LazyVStack` layout and blank the visible rows.
     /// - Parameter proxy: the transcript's scroll proxy.
     private func reanchorToBottom(_ proxy: ScrollViewProxy) {
         guard followsBottom else { return }
-        Task { @MainActor in
-            for _ in 0 ..< 5 {
-                try? await Task.sleep(nanoseconds: 90_000_000)
-                // Every attempt reads the state the previous layout left behind:
-                // the animation may have taken the last line off screen again.
-                guard followsBottom, transcriptHeight > viewportHeight + 4, !bottomVisible else { return }
-                scrollTranscript(proxy, plan: followPlan(), force: false, animated: false)
-            }
+        reanchorTask?.cancel()
+        reanchorTask = Task { @MainActor in
+            // Let the keyboard / composer height change settle before scrolling.
+            try? await Task.sleep(nanoseconds: 220_000_000)
+            guard !Task.isCancelled, followsBottom, transcriptOverflowsViewport(
+                contentHeight: transcriptHeight,
+                viewportHeight: viewportHeight
+            ) else { return }
+            // Anchor on the last real transcript entry (or bottom sentinel) so
+            // LazyVStack always realizes the newest visible content.
+            scrollTranscript(proxy, plan: followPlan(), force: false, animated: false)
         }
     }
 
@@ -1216,10 +1186,14 @@ extension ChatView {
     /// burst.
     /// - Returns: the plan for the current stream and entry list.
     private func followPlan() -> TranscriptScrollPlan {
-        transcriptScrollPlan(
-            streamingID: chat.streamingText.isEmpty ? nil : "streaming",
+        // Pin the last concrete transcript record when available so LazyVStack
+        // always realizes real message content instead of landing solely on a
+        // 1pt clear sentinel below evicted rows.
+        let target = chat.transcript.entries.last?.id ?? transcriptBottomID
+        return transcriptScrollPlan(
+            streamingID: chat.streamingText.isEmpty ? nil : target,
             entries: chat.transcript.entries.map(\.id),
-            bottomID: transcriptBottomID
+            bottomID: target
         )
     }
 

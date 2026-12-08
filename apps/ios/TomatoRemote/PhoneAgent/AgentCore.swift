@@ -1491,14 +1491,21 @@ final class PhoneAgentModel: ObservableObject {
     #if DEBUG
         /// Put two sample conversations in an empty history for a UI test or a
         /// design check; present only with `-TOMATO_PHONE_SAMPLE_HISTORY`.
+        ///
+        /// `-TOMATO_PHONE_LONG_TITLE` names the newest one with a long address,
+        /// the shape a conversation takes when its first prompt was a link and
+        /// the service titled it with what it read.
         func seedSampleHistoryIfAsked() {
             let arguments = ProcessInfo.processInfo.arguments
             guard arguments.contains("-TOMATO_PHONE_SAMPLE_HISTORY"), conversations.isEmpty else { return }
             let now = Date.now
+            let newestTitle = arguments.contains("-TOMATO_PHONE_LONG_TITLE")
+                ? "读取 https://thetomato.feishu.cn/docx/QW4wd7Xb7oNQeExdT0pc8SPvnFf"
+                : "整理这周的发布说明"
             let samples = [
                 PhoneConversation(
                     id: "sample-release-notes",
-                    title: "整理这周的发布说明",
+                    title: newestTitle,
                     createdAt: now.addingTimeInterval(-600),
                     updatedAt: now.addingTimeInterval(-60),
                     messages: [

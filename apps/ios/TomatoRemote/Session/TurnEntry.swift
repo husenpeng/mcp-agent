@@ -7,8 +7,8 @@
 //
 //  A phone reads conclusions. An agent Turn takes most of its steps through
 //  tools and reasoning that draw nothing here, so the Turn's work is one line
-//  under its answer — how many steps, how long, how it ended — and what the
-//  Agent said on the way is one tap away.
+//  under its prompt — how many steps, how long, how it ended — and what the
+//  Agent said on the way is one tap away, under that line.
 //
 
 import Foundation
@@ -41,7 +41,7 @@ struct TurnFacts: Equatable {
         return (endedAt - startedAt) / 1000
     }
 
-    /// One line under a settled Turn's answer.
+    /// One line for a settled Turn: how much it did, how long, how it ended.
     var summary: String {
         switch outcome {
         case .running:

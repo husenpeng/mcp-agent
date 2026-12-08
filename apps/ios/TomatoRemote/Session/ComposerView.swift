@@ -263,7 +263,10 @@ struct ComposerView: View {
                 .fill(TomatoLine.hairline)
                 .frame(height: 1)
         }
-        .animation(.easeOut(duration: 0.16), value: isFocused.wrappedValue)
+        // Avoid animating the dock's height on focus changes: animating `chipsRow`
+        // insertion/removal simultaneously with the system keyboard animation
+        // churns the sibling ScrollView's viewport height mid-flight and can
+        // evict LazyVStack rows into a blank viewport.
         .animation(.easeOut(duration: 0.18), value: dictation.isActive)
         .animation(.easeOut(duration: 0.18), value: mode)
         // A starter goes into the field, not onto the wire: the reader can edit it first.
@@ -690,7 +693,8 @@ extension ComposerView {
         dragUp = 0
         isFocused.wrappedValue = false
 
-        guard let audio = capture.audio, let hub else {
+        let localReady = LocalSpeechRecognizer.shared.isAvailableForUse
+        guard let audio = capture.audio, localReady || hub != nil else {
             if live.isEmpty {
                 transcriptDraft = nil
                 dictation.note("没有听到声音，请再试一次")
@@ -721,18 +725,28 @@ extension ComposerView {
         invalidateRefinement()
     }
 
-    /// Send the recording to the Host and refine the intermediate sentence if
-    /// the owner has not edited it meanwhile.
+    /// Refine the intermediate sentence: prefer the on-device sherpa-onnx
+    /// SenseVoiceSmall model when installed and enabled (fast, offline, zero
+    /// network jitter), otherwise fall back to the paired Mac Host.
     /// - Parameters:
     ///   - audio: canonical WAV of the sentence.
-    ///   - hub: paired Host.
+    ///   - hub: paired Host, used when the on-device model is unavailable.
+    ///   - choice: preferred Host speech provider, if discovered.
     ///   - live: Apple's live transcript, empty when it heard nothing.
-    private func refine(_ audio: Data, using hub: HubClient, choice: SpeechProviderChoice?, live: String) {
+    private func refine(_ audio: Data, using hub: HubClient?, choice: SpeechProviderChoice?, live: String) {
         let token = sentenceToken
         refinementTask?.cancel()
         isRefining = true
         refinementTask = Task { @MainActor in
-            let refined = await Self.transcribe(audio, using: hub, choice: choice)
+            let refined: String? = if LocalSpeechRecognizer.shared.isAvailableForUse,
+                                      let local = await LocalSpeechRecognizer.shared.transcribe(wav: audio)
+            {
+                local
+            } else if let hub {
+                await Self.transcribe(audio, using: hub, choice: choice)
+            } else {
+                nil
+            }
             guard !Task.isCancelled else { return }
             isRefining = false
             guard token == sentenceToken, var draft = transcriptDraft else { return }
@@ -741,7 +755,7 @@ extension ComposerView {
                 if live.isEmpty {
                     dictation.note("没有听清，可直接输入或重新录音")
                 } else {
-                    dictation.note("Mac 精修未完成，已保留手机识别，可直接修改")
+                    dictation.note("精修未完成，已保留手机识别，可直接修改")
                 }
                 return
             }

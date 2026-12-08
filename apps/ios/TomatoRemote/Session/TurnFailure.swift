@@ -5,9 +5,8 @@
 //  One line for a turn the Host ended with an error.
 //
 //  The Host words a failure for a developer: a status code, then the
-//  provider's JSON error object with a request id. The status line under a
-//  conversation has room for one sentence, so only what the reader can act on
-//  survives.
+//  provider's JSON error object with a request id. The Turn's status line has
+//  room for one sentence, so only what the reader can act on survives.
 //
 
 import Foundation

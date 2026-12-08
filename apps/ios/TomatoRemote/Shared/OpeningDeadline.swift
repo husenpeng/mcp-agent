@@ -17,7 +17,9 @@ import Foundation
 /// content.
 enum OpeningDeadline {
     /// Seconds an opening may stay silent before the reader is told it failed.
-    static let seconds: TimeInterval = 8
+    /// Exceeds the single WebSocket handshake timeout (15 s) so a slow tunnel
+    /// handshake is not reported failed before it has had a chance to answer.
+    static let seconds: TimeInterval = 18
 
     /// What the reader is told when an opening never arrived.
     static let message = "这个会话的内容没有载入。检查 Host 是否在运行，或点重试重新打开。"

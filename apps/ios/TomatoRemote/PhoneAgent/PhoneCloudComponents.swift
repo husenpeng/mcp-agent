@@ -112,6 +112,15 @@ struct CloudConversationHead<MenuContent: View>: View {
     let onNewChat: () -> Void
     @ViewBuilder let menuContent: MenuContent
 
+    /// Width the leading controls take before a title may start: the head's
+    /// horizontal padding, the back button, the gap after it, and the menu
+    /// button. The title is inset by this on both sides, so it truncates
+    /// inside a band that stays centered on the screen and never runs under
+    /// the buttons; the trailing control is narrower and stays clear.
+    private static var titleInset: CGFloat {
+        14 + 38 + 4 + 38
+    }
+
     init(
         title: String,
         onBack: @escaping () -> Void,
@@ -168,7 +177,8 @@ struct CloudConversationHead<MenuContent: View>: View {
                 .font(.system(size: 17, weight: .semibold))
                 .foregroundStyle(TomatoInk.primary)
                 .lineLimit(1)
-                .padding(.horizontal, 58)
+                .truncationMode(.tail)
+                .padding(.horizontal, Self.titleInset)
                 .allowsHitTesting(false)
                 .accessibilityIdentifier("phone.chat.title")
         }

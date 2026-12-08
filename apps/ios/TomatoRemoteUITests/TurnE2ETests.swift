@@ -101,44 +101,44 @@ final class TurnE2ETests: XCTestCase {
             XCTAssertTrue(lines(app).last?.label.hasPrefix("进行中") == true, "the replayed Turn should still be running")
         }
 
-        if plan.live == true {
-            return
-        }
-
-        // 3. Reaching the top loads the page before it with no second gesture.
-        //    The top marker carries the number of rows held, which the page
-        //    that lands above it changes.
-        func topMarker() -> XCUIElement {
-            app.descendants(matching: .any).matching(identifier: "chat.transcriptTop").firstMatch
-        }
-        var reached = false
-        for _ in 0 ..< 90 where !reached {
-            // A fast flick carries further than a drag, which matters on a
-            // conversation dozens of screens long.
-            app.swipeDown(velocity: .fast)
-            settle(0.5)
-            let top = topMarker()
-            reached = top.exists && top.frame.minY >= 0 && top.frame.minY < app.frame.maxY
-        }
-        XCTAssertTrue(reached, "the top of the held history never came on screen")
-        let held = topMarker().value as? String ?? ""
-        try shoot(app, plan, "05-reached-top")
-        settle(3.5)
-        for _ in 0 ..< 3 where topMarker().exists == false {
-            app.swipeDown()
-            settle(0.5)
-        }
-        let loaded = topMarker().value as? String ?? ""
-        // The page lands above the row the reader is on, which stays put; a
-        // few flicks show what arrived.
-        for _ in 0 ..< 4 {
-            app.swipeDown(velocity: .fast)
-            settle(0.4)
-        }
-        settle(0.8)
-        try shoot(app, plan, "06-older-page")
+        //    Only a plan that says the Host holds more Turns than the opening
+        //    page carries asks for it.
         if plan.expectOlderPage == true {
-            XCTAssertNotEqual(loaded, held, "reaching the top did not load the page before it (\(held) → \(loaded))")
+            /// 3. Reaching the top loads the page before it with no second gesture.
+            ///    The top marker carries the number of rows held, which the page
+            ///    that lands above it changes.
+            func topMarker() -> XCUIElement {
+                app.descendants(matching: .any).matching(identifier: "chat.transcriptTop").firstMatch
+            }
+            var reached = false
+            for _ in 0 ..< 90 where !reached {
+                // A fast flick carries further than a drag, which matters on a
+                // conversation dozens of screens long.
+                app.swipeDown(velocity: .fast)
+                settle(0.5)
+                let top = topMarker()
+                reached = top.exists && top.frame.minY >= 0 && top.frame.minY < app.frame.maxY
+            }
+            XCTAssertTrue(reached, "the top of the held history never came on screen")
+            let held = topMarker().value as? String ?? ""
+            try shoot(app, plan, "05-reached-top")
+            settle(3.5)
+            for _ in 0 ..< 3 where topMarker().exists == false {
+                app.swipeDown()
+                settle(0.5)
+            }
+            let loaded = topMarker().value as? String ?? ""
+            // The page lands above the row the reader is on, which stays put; a
+            // few flicks show what arrived.
+            for _ in 0 ..< 4 {
+                app.swipeDown(velocity: .fast)
+                settle(0.4)
+            }
+            settle(0.8)
+            try shoot(app, plan, "06-older-page")
+            if plan.expectOlderPage == true {
+                XCTAssertNotEqual(loaded, held, "reaching the top did not load the page before it (\(held) → \(loaded))")
+            }
         }
 
         // 4. A Turn's process, opened from its line.

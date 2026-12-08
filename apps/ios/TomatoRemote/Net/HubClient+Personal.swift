@@ -288,10 +288,16 @@ extension HubClient {
         guard let url = components?.url else { throw HubError.invalidBaseURL }
         var request = URLRequest(url: url)
         request.httpMethod = "GET"
-        if !cookie.isEmpty {
-            request.setValue(cookie, forHTTPHeaderField: "Cookie")
+        if !cookieHeader.isEmpty {
+            request.setValue(cookieHeader, forHTTPHeaderField: "Cookie")
         }
-        let (data, response) = try await URLSession.shared.data(for: request)
+        let data: Data
+        let response: URLResponse
+        do {
+            (data, response) = try await Self.transport.data(for: request)
+        } catch {
+            throw HubError.transport(from: error)
+        }
         guard let http = response as? HTTPURLResponse, (200 ..< 300).contains(http.statusCode) else {
             throw HubError.transport("无法下载 \(URL(fileURLWithPath: path).lastPathComponent)")
         }
@@ -347,11 +353,17 @@ extension HubClient {
         if let contentType {
             request.setValue(contentType, forHTTPHeaderField: "Content-Type")
         }
-        if !cookie.isEmpty {
-            request.setValue(cookie, forHTTPHeaderField: "Cookie")
+        if !cookieHeader.isEmpty {
+            request.setValue(cookieHeader, forHTTPHeaderField: "Cookie")
         }
         request.httpBody = body
-        let (data, response) = try await URLSession.shared.data(for: request)
+        let data: Data
+        let response: URLResponse
+        do {
+            (data, response) = try await Self.transport.data(for: request)
+        } catch {
+            throw HubError.transport(from: error)
+        }
         guard let http = response as? HTTPURLResponse else { throw HubError.transport("非 HTTP 响应") }
         switch http.statusCode {
         case 200 ..< 300:

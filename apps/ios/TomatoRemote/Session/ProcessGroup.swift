@@ -93,7 +93,7 @@ enum ProcessFolding {
 enum TranscriptEntry: Identifiable, Equatable {
     case single(ChatItem)
     case process(ProcessHole)
-    /// One Turn: its prompt, its answer, and the line under it.
+    /// One Turn: its prompt, its status line, and the Agent's words under it.
     case turn(TurnEntry)
 
     var id: String {
