@@ -18,6 +18,9 @@
       "path": "../../../vendor/schemastery"
     },
     {
+      "path": "../../util/branded"
+    },
+    {
       "path": "../../llm/llm"
     },
     {
@@ -34,6 +37,9 @@
     },
     {
       "path": "../../storage/storage-domain"
+    },
+    {
+      "path": "../../settings/settings"
     },
     {
       "path": "../memory"

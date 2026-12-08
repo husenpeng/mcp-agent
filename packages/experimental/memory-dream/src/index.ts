@@ -1,54 +1,63 @@
 /**
- * Memory dream: offline memory consolidation.
- * Collects a session window, backfills missing summaries, integrates across
- * sessions via structured model calls, and curates the injection layer. A
- * scheduled run waits until no turn is in flight and yields to the first turn
- * that starts, so consolidation never competes with conversation.
+ * Memory dream: background four-phase memory consolidation agent modeled on
+ * Claude Code AutoDream (Orient -> Gather -> Consolidate -> Prune & Index).
+ *
+ * Evaluates a cost-ordered five-gate cascade per `(owner, workspace)` at turn
+ * boundaries, coordinates concurrent Host processes with a file-based CAS lock
+ * (`mtime` = last consolidation timestamp, body = PID), runs a sandboxed
+ * multi-step tool loop in the background without aborting on new user turns,
+ * logs every run to the triggering Session, and posts a concise notice when
+ * background consolidation modifies stored memories.
  * @module @tomato/memory-dream
  */
 
 import { Context, Service } from '@tomato/cordis'
 import type { Volatile } from '@tomato/cordis'
+import { brandString } from '@tomato/branded'
+import { boundContextSummary, createUserMessage, type ReasoningEffortId } from '@tomato/llm'
 import type { Session, SessionEvent } from '@tomato/session'
 import { appendPluginRecord } from '@tomato/session'
 import type {} from '@tomato/session-query'
+import type {} from '@tomato/settings'
 import type { MemoryView } from '@tomato/experimental-memory'
 import type { Domain } from '@tomato/storage-domain'
 import z from '@tomato/schemastery'
-import { dreamDomain, INITIAL_CURSOR } from './cursor.ts'
-import type { DreamCursor, DreamOpResult, DreamOutcome, DreamTarget } from './types.ts'
-import { collectWindowSessions, assembleSummaryChains } from './collect.ts'
-import { detectBackfillGaps } from './backfill.ts'
-import { buildWorklist } from './worklist.ts'
-import { chunkWorklist, worklistDigest } from './chunk.ts'
-import { renderChunk } from './render.ts'
-import { dreamCall } from './call.ts'
-import type { DreamCallResult } from './call.ts'
-import { applyPlan } from './apply.ts'
-import type { ApplyMode } from './apply.ts'
-import { DREAM_SYSTEM } from './prompt.ts'
-
-/** Between the rendered inputs of two chunks in the logged record. */
-export const DREAM_INPUT_SEPARATOR = '\n\n── next chunk ──\n\n'
-
-/** Reason an idle run reports when a turn started while it was consolidating. */
-export const DREAM_INTERRUPTED_REASON = 'interrupted by a new turn'
+import { dreamDomain, INITIAL_CURSOR, INITIAL_WORKSPACE_STATE, workspaceStateKey } from './state.ts'
+import {
+  lockPathForKey,
+  tryAcquireConsolidationLock,
+  type ConsolidationLockHandle,
+} from './lock.ts'
+import { evaluateDreamGates } from './gate.ts'
+import { buildDreamSystemPrompt } from './prompt.ts'
+import { planUnit } from './units.ts'
+import { createDreamToolset } from './tools.ts'
+import { runDreamAgent } from './agent.ts'
+import type {
+  ApplyMode,
+  DreamCursor,
+  DreamGateStatus,
+  DreamOutcome,
+  DreamRunOptions,
+  DreamToolTrace,
+  DreamWorkspaceState,
+} from './types.ts'
 
 export const name = 'memory-dream'
 export const inject = ['memory', 'llm', 'sessionQuery', 'storageDomain']
 
 export type * from './types.ts'
-export { DREAM_SYSTEM } from './prompt.ts'
-export { parseDreamPlan, validatePlanOps } from './plan.ts'
-export { estimateTokens } from './render.ts'
-export { buildWorklist } from './worklist.ts'
-export { chunkWorklist, worklistDigest } from './chunk.ts'
-export { collectWindowSessions, assembleSummaryChains } from './collect.ts'
-export { detectBackfillGaps, formatSummaryChain } from './backfill.ts'
-export { dreamDomain, INITIAL_CURSOR } from './cursor.ts'
-export { dreamCall } from './call.ts'
-export { applyPlan } from './apply.ts'
-export type { ApplyMode } from './apply.ts'
+export { dreamDomain, INITIAL_CURSOR, INITIAL_WORKSPACE_STATE, dreamCursorSchema, dreamWorkspaceStateSchema, workspaceStateKey } from './state.ts'
+export { defaultIsPidAlive, inspectConsolidationLock, lockPathForKey, tryAcquireConsolidationLock } from './lock.ts'
+export type { ConsolidationLockHandle, ConsolidationLockOptions } from './lock.ts'
+export { countWorkspaceEpisodesSince, countWorkspaceSessionsSince, evaluateDreamGates } from './gate.ts'
+export type { GateEvaluation, GateInput, GatePolicy } from './gate.ts'
+export { buildDreamSystemPrompt } from './prompt.ts'
+export type { DreamPromptOptions } from './prompt.ts'
+export { createDreamToolset, globToRegExp, MAX_TOOL_OUTPUT_CHARS } from './tools.ts'
+export type { DreamToolOutcome, DreamToolset, DreamToolsetOptions } from './tools.ts'
+export { runDreamAgent, MAX_SUMMARY_CHARS } from './agent.ts'
+export type { DreamAgentOptions, DreamAgentResult } from './agent.ts'
 
 declare module '@tomato/cordis' {
   interface Context {
@@ -61,7 +70,7 @@ declare module '@tomato/llm' {
     'memory-dream': true
   }
   interface MessageSourceMap {
-    /** Dream consolidation request input; never part of a conversation surface.
+    /** Dream consolidation request input or background notice.
      * @persistenceAttribution
      */
     'experimental-memory-dream': { kind: 'experimental-memory-dream' } & import('@tomato/llm').ContextFormed
@@ -70,19 +79,19 @@ declare module '@tomato/llm' {
 
 declare module '@tomato/session/types' {
   interface PluginRecordMap {
-    /** One dream run: its route, input, plan, and outcome. */
+    /** One dream consolidation run: its route, prompt, tool trace, and outcome. */
     'plugin:memory-dream/run': DreamRunRecord
   }
 }
 
-/** Logged record of one dream run. */
+/** Logged record of one dream run (format v2; historical v1 records remain readable in session logs). */
 export interface DreamRunRecord {
+  /** Schema tag for v2 multi-step agent runs. */
+  readonly version: 2
   readonly route: { readonly provider: string; readonly model: string }
   readonly system: string
-  readonly input: string
-  /** Raw model replies of this run, in chunk order. */
-  readonly replies: readonly string[]
-  readonly maxTokens: number
+  readonly initialPrompt: string
+  readonly trace: readonly DreamToolTrace[]
   readonly outcome: DreamOutcome
 }
 
@@ -96,126 +105,127 @@ function current(value: string | number | boolean | Volatile<string | number | b
 
 /** Settings the Memory Dream bundle passes to this plugin. */
 export interface Config {
-  /** Whether automatic idle runs are enabled. */
+  /** Whether automatic background consolidation is enabled. */
   enabled?: boolean | Volatile<boolean | undefined>
-  /** Quiet time after the last turn ends before an automatic run starts. */
-  idleDelayMs?: number | Volatile<number | undefined>
-  /** How aggressively to apply plans. */
+  /** `full` commits consolidations directly; `report` records dry-run intents without mutating memory. */
   applyMode?: string | Volatile<string | undefined>
   /** Explicit provider; must be paired with `model`. */
   provider?: string | Volatile<string | undefined>
   /** Explicit model; must be paired with `provider`. */
   model?: string | Volatile<string | undefined>
-  /** Output-token cap per call. */
-  maxTokens?: number | Volatile<number | undefined>
-  /** Maximum estimated input tokens one chunk may carry. */
-  maxTokensPerChunk?: number | Volatile<number | undefined>
-  /** Deadline per call in milliseconds. */
-  timeoutMs?: number | Volatile<number | undefined>
-  /** Maximum targets per chunk. */
-  maxTargetsPerChunk?: number | Volatile<number | undefined>
-  /** Maximum plan operations per call. */
-  maxPlanOps?: number | Volatile<number | undefined>
-  /** Maximum chunks to process per run. */
-  maxChunksPerRun?: number | Volatile<number | undefined>
-  /** Hours between automatic runs. */
+  /** Optional adapter-owned reasoning effort for dream calls. */
+  reasoningEffort?: string | Volatile<string | undefined>
+  /** Minimum hours between successful consolidations of the same workspace. */
   minIntervalHours?: number | Volatile<number | undefined>
-  /** Minimum new episodes since last run to trigger. */
+  /** Minimum new workspace sessions since the last watermark to satisfy the activity gate. */
+  minNewSessions?: number | Volatile<number | undefined>
+  /** Minimum new workspace episodes since the last watermark to satisfy the activity gate. */
   minNewEpisodes?: number | Volatile<number | undefined>
-  /** Age in days after which a lone-evidence candidate becomes a worklist target. */
-  staleCandidateDays?: number | Volatile<number | undefined>
-  /** Repetitions across episodes before a fact becomes a promotion target. */
-  minRepeatedFactEvidence?: number | Volatile<number | undefined>
-  /** Pinned workspace records above which the pin list becomes a worklist target. */
+  /** Minimum milliseconds between activity scans when the time gate passed but activity did not. */
+  scanThrottleMs?: number | Volatile<number | undefined>
+  /** Milliseconds after which a held cross-process lock file is reclaimed as stale. */
+  lockStaleMs?: number | Volatile<number | undefined>
+  /** Optional directory for file-based CAS lock files; omitted derives `<tomatoHome>/memory/locks`. */
+  lockDir?: string | Volatile<string | undefined>
+  /** Maximum agent steps per consolidation run. */
+  maxSteps?: number | Volatile<number | undefined>
+  /** Maximum output tokens per model step. */
+  maxTokensPerStep?: number | Volatile<number | undefined>
+  /** Total prompt + output token budget across all steps in one run. */
+  maxTotalTokens?: number | Volatile<number | undefined>
+  /** Total token budget for one run over an agent namespace (one robot's memory). */
+  robotMaxTotalTokens?: number | Volatile<number | undefined>
+  /** Most bounded units one consolidation trigger processes before yielding to the next session. */
+  maxUnitsPerRun?: number | Volatile<number | undefined>
+  /** Wall-clock deadline for one complete consolidation run in milliseconds. */
+  timeoutMs?: number | Volatile<number | undefined>
+  /** Target upper bound for pinned workspace records in the startup memory snapshot. */
   pinnedBudget?: number | Volatile<number | undefined>
-  /** Maximum characters a session summary chain can carry before backfill. */
-  maxChainChars?: number | Volatile<number | undefined>
-  /** Safety margin in tokens subtracted from the context window. */
-  safetyTokens?: number | Volatile<number | undefined>
 }
 
 interface ConfigInput {
   enabled?: boolean
-  idleDelayMs?: number
   applyMode?: string
   provider?: string
   model?: string
-  maxTokens?: number
-  maxTokensPerChunk?: number
-  timeoutMs?: number
-  maxTargetsPerChunk?: number
-  maxPlanOps?: number
-  maxChunksPerRun?: number
+  reasoningEffort?: string
   minIntervalHours?: number
+  minNewSessions?: number
   minNewEpisodes?: number
-  staleCandidateDays?: number
-  minRepeatedFactEvidence?: number
+  scanThrottleMs?: number
+  lockStaleMs?: number
+  lockDir?: string
+  maxSteps?: number
+  maxTokensPerStep?: number
+  maxTotalTokens?: number
+  robotMaxTotalTokens?: number
+  maxUnitsPerRun?: number
+  timeoutMs?: number
   pinnedBudget?: number
-  maxChainChars?: number
-  safetyTokens?: number
 }
 
 export const Config: z<ConfigInput, Config> = z.object({
   enabled: z.boolean().default(true).volatile(),
-  idleDelayMs: z.number().step(1).min(1000).max(600000).default(20000).volatile(),
-  applyMode: z.string().default('report').volatile(),
+  applyMode: z.string().default('full').volatile(),
   provider: z.string().volatile(),
   model: z.string().volatile(),
-  maxTokens: z.number().step(1).min(256).max(8192).default(1500).volatile(),
-  maxTokensPerChunk: z.number().step(1).min(1000).max(32000).default(4000).volatile(),
-  timeoutMs: z.number().step(1).min(5000).max(120000).default(30000).volatile(),
-  maxTargetsPerChunk: z.number().step(1).min(1).max(50).default(12).volatile(),
-  maxPlanOps: z.number().step(1).min(1).max(30).default(12).volatile(),
-  maxChunksPerRun: z.number().step(1).min(1).max(10).default(1).volatile(),
+  reasoningEffort: z.string().volatile(),
   minIntervalHours: z.number().step(1).min(1).max(168).default(24).volatile(),
-  minNewEpisodes: z.number().step(1).min(1).max(100).default(8).volatile(),
-  staleCandidateDays: z.number().step(1).min(1).max(3650).default(30).volatile(),
-  minRepeatedFactEvidence: z.number().step(1).min(1).max(10).default(2).volatile(),
+  minNewSessions: z.number().step(1).min(1).max(100).default(5).volatile(),
+  minNewEpisodes: z.number().step(1).min(1).max(200).default(8).volatile(),
+  scanThrottleMs: z.number().step(1).min(0).max(3_600_000).default(600_000).volatile(),
+  lockStaleMs: z.number().step(1).min(10_000).max(86_400_000).default(3_600_000).volatile(),
+  lockDir: z.string().volatile(),
+  maxSteps: z.number().step(1).min(1).max(30).default(12).volatile(),
+  maxTokensPerStep: z.number().step(1).min(256).max(16384).default(4096).volatile(),
+  maxTotalTokens: z.number().step(1).min(2000).max(500_000).default(100_000).volatile(),
+  robotMaxTotalTokens: z.number().step(1).min(2000).max(500_000).default(30_000).volatile(),
+  maxUnitsPerRun: z.number().step(1).min(1).max(10).default(3).volatile(),
+  timeoutMs: z.number().step(1).min(5_000).max(600_000).default(180_000).volatile(),
   pinnedBudget: z.number().step(1).min(1).max(100).default(20).volatile(),
-  maxChainChars: z.number().step(1).min(1000).max(50000).default(10000).volatile(),
-  safetyTokens: z.number().step(1).min(100).max(5000).default(500).volatile(),
 })
 
-/** Resolved limits from config; a field left out of a direct `Config` takes its default. */
+/** Resolved operational limits for dream scheduling and execution. */
 export interface DreamLimits {
-  readonly idleDelayMs: number
-  readonly maxTokens: number
-  readonly maxTokensPerChunk: number
-  readonly timeoutMs: number
-  readonly maxTargetsPerChunk: number
-  readonly maxPlanOps: number
-  readonly maxChunksPerRun: number
+  readonly enabled: boolean
+  readonly applyMode: ApplyMode
   readonly minIntervalHours: number
+  readonly minNewSessions: number
   readonly minNewEpisodes: number
-  readonly staleCandidateDays: number
-  readonly minRepeatedFactEvidence: number
+  readonly scanThrottleMs: number
+  readonly lockStaleMs: number
+  readonly maxSteps: number
+  readonly maxTokensPerStep: number
+  readonly maxTotalTokens: number
+  readonly robotMaxTotalTokens: number
+  readonly maxUnitsPerRun: number
+  readonly timeoutMs: number
   readonly pinnedBudget: number
-  readonly maxChainChars: number
-  readonly safetyTokens: number
 }
 
 /**
- * Resolve every configured limit, applying the documented default where a
- * direct caller left a field out.
+ * Resolve every configured dream limit, applying defaults where a direct caller omitted fields.
  * @param config - plugin configuration, plain or Loader-published.
- * @returns the resolved limits.
+ * @returns resolved operational limits.
  */
 export function resolveDreamLimits(config: Config): DreamLimits {
+  const rawMode = current(config.applyMode)
+  const applyMode: ApplyMode = rawMode === 'report' ? 'report' : 'full'
   return {
-    idleDelayMs: current(config.idleDelayMs) ?? 20000,
-    maxTokens: current(config.maxTokens) ?? 1500,
-    maxTokensPerChunk: current(config.maxTokensPerChunk) ?? 4000,
-    timeoutMs: current(config.timeoutMs) ?? 30000,
-    maxTargetsPerChunk: current(config.maxTargetsPerChunk) ?? 12,
-    maxPlanOps: current(config.maxPlanOps) ?? 12,
-    maxChunksPerRun: current(config.maxChunksPerRun) ?? 1,
+    enabled: current(config.enabled) ?? true,
+    applyMode,
     minIntervalHours: current(config.minIntervalHours) ?? 24,
+    minNewSessions: current(config.minNewSessions) ?? 5,
     minNewEpisodes: current(config.minNewEpisodes) ?? 8,
-    staleCandidateDays: current(config.staleCandidateDays) ?? 30,
-    minRepeatedFactEvidence: current(config.minRepeatedFactEvidence) ?? 2,
+    scanThrottleMs: current(config.scanThrottleMs) ?? 600_000,
+    lockStaleMs: current(config.lockStaleMs) ?? 3_600_000,
+    maxSteps: current(config.maxSteps) ?? 12,
+    maxTokensPerStep: current(config.maxTokensPerStep) ?? 4096,
+    maxTotalTokens: current(config.maxTotalTokens) ?? 100_000,
+    robotMaxTotalTokens: current(config.robotMaxTotalTokens) ?? 30_000,
+    maxUnitsPerRun: current(config.maxUnitsPerRun) ?? 3,
+    timeoutMs: current(config.timeoutMs) ?? 180_000,
     pinnedBudget: current(config.pinnedBudget) ?? 20,
-    maxChainChars: current(config.maxChainChars) ?? 10000,
-    safetyTokens: current(config.safetyTokens) ?? 500,
   }
 }
 
@@ -228,37 +238,51 @@ function resolveRoute(config: Config): { provider: string; model: string } | und
   return provider === undefined || model === undefined ? undefined : { provider, model }
 }
 
-/** Tally one run reports back, including the bounded input and replies it logged. */
-interface RunState {
-  chunksProcessed: number
-  chunksTotal: number
-  targetsCovered: number
-  readonly opResults: DreamOpResult[]
-  readonly notes: string[]
-  inputTokens: number
-  outputTokens: number
-  readonly renderedInputs: string[]
-  readonly replies: string[]
+function resolveReasoningEffort(config: Config): ReasoningEffortId | undefined {
+  const effort = current(config.reasoningEffort)
+  if (effort === undefined || effort.trim() === '') return undefined
+  return brandString<ReasoningEffortId>(effort.trim())
 }
 
-/** The session and view a scheduled run consolidates. */
-interface IdleCandidate {
-  readonly session: Session
-  readonly view: MemoryView
+/**
+ * Build a concise one-line notice summarizing applied background mutations.
+ * @param outcome - completed run outcome to summarize.
+ * @returns one-line notice when at least one mutation was applied, or `undefined` when nothing changed.
+ */
+export function formatDreamNotice(outcome: DreamOutcome): string | undefined {
+  const applied = outcome.mutations.filter(m => m.status === 'applied')
+  if (applied.length === 0) return undefined
+  const counts = { save: 0, confirm: 0, delete: 0, pin: 0, unpin: 0, link: 0 }
+  for (const mutation of applied) counts[mutation.kind] += 1
+  const parts: string[] = []
+  /* v8 ignore start -- each mutation kind contributes its label when non-zero */
+  if (counts.save > 0) parts.push(`${String(counts.save)} updated`)
+  if (counts.confirm > 0) parts.push(`${String(counts.confirm)} confirmed`)
+  if (counts.delete > 0) parts.push(`${String(counts.delete)} pruned`)
+  if (counts.pin + counts.unpin > 0) parts.push(`${String(counts.pin + counts.unpin)} re-indexed`)
+  if (counts.link > 0) parts.push(`${String(counts.link)} linked`)
+  /* v8 ignore stop */
+  const summary = outcome.summary.replaceAll(/\s+/gu, ' ').trim()
+  const detail = summary === '' ? '' : ` — ${summary}`
+  return `Dreaming improved ${String(applied.length)} memories (${parts.join(', ')})${detail}`
 }
 
-/** Dream consolidation service: checks when a run is due and consolidates memory episodes. */
+/**
+ * Background memory consolidation service.
+ * Evaluates per-workspace gates on `turn/end`, coordinates cross-process CAS locks,
+ * runs the sandboxed four-phase consolidation agent in the background, and records
+ * both full run diagnostics and lightweight user notices.
+ */
 export class MemoryDreamService extends Service {
   static inject = ['memory', 'llm', 'sessionQuery', 'storageDomain']
-  private cursor: DreamCursor = INITIAL_CURSOR
+
   private dreamDomain: Domain<typeof dreamDomain> | undefined
-  private running = false
-  private turnsInFlight = 0
-  /** Bumped by every turn start, so a pending arm from an earlier turn is dropped. */
-  private generation = 0
-  private idleTimer: ReturnType<typeof setTimeout> | undefined
-  private idleCandidate: IdleCandidate | undefined
-  private runController: AbortController | undefined
+  /** Active in-process runs keyed by workspace state key (or `'manual'` for workspace-less manual calls). */
+  private readonly activeRuns = new Map<string, AbortController>()
+  /** Last activity scan timestamp per workspace key (for 10-minute scan throttling). */
+  private readonly lastScanAt = new Map<string, number>()
+  /** In-flight background promises tracked so disposal can settle cleanly. */
+  private readonly backgroundRuns = new Set<Promise<unknown>>()
 
   constructor(ctx: Context, private readonly config: Config = {}) {
     super(ctx, 'memoryDream')
@@ -266,378 +290,436 @@ export class MemoryDreamService extends Service {
   }
 
   protected async [Service.init](): Promise<void> {
+    // This class is the Loader entry whose id also names the form, so the
+    // Plugins page edits the gates and budgets a run actually resolves.
+    this.ctx.inject(['settings'], (ctx) => {
+      ctx.settings.configure({}, this.ctx.fiber)
+    })
     this.dreamDomain = await this.ctx.storageDomain.open(dreamDomain)
-    this.cursor = this.dreamDomain.global.get()
     this.ctx.effect(() => async () => {
-      this.clearIdleTimer()
-      this.abortRun()
+      for (const controller of this.activeRuns.values()) controller.abort()
+      this.activeRuns.clear()
+      await Promise.allSettled([...this.backgroundRuns])
       await this.dreamDomain?.close()
     }, 'memory-dream: close dream domain')
-    this.ctx.effect(() => this.watchTurns(), 'memory-dream: idle scheduling')
+    this.ctx.effect(() => this.watchTurns(), 'memory-dream: background scheduling')
   }
 
-  /** Whether a dream run is currently in progress. */
+  /** Whether any dream consolidation run is currently in progress in this process. */
   get isRunning(): boolean {
-    return this.running
+    return this.activeRuns.size > 0
   }
 
-  /** Current cursor state.
-   * @returns a copy of the cursor the next run starts from.
+  /**
+   * Whether a dream run is currently executing for the given workspace view.
+   * @param view - memory view to check.
+   * @returns `true` if that workspace has an active consolidation in this process.
+   */
+  isRunningFor(view: MemoryView): boolean {
+    const key = workspaceStateKey(view)
+    return key !== undefined && this.activeRuns.has(key)
+  }
+
+  /**
+   * Read the persisted consolidation state for one workspace view.
+   * Falls back to the legacy v1 global cursor when the workspace has not migrated yet.
+   * @param view - memory view to inspect.
+   * @returns a detached copy of that workspace's consolidation state.
+   */
+  getWorkspaceState(view: MemoryView): DreamWorkspaceState {
+    const domain = this.dreamDomain
+    /* v8 ignore next -- domain opens during Service.init */
+    if (domain === undefined) return { ...INITIAL_WORKSPACE_STATE }
+    const key = workspaceStateKey(view)
+    if (key === undefined) return { ...INITIAL_WORKSPACE_STATE }
+    const stored = domain.table('workspaces').get(key)
+    if (stored !== undefined) return { ...stored }
+    return { ...INITIAL_WORKSPACE_STATE }
+  }
+
+  /**
+   * Legacy global cursor accessor kept for backward compatibility with callers reading v1 metadata.
+   * @returns a copy of the legacy global cursor slot.
    */
   getCursor(): DreamCursor {
-    return { ...this.cursor }
+    /* v8 ignore next -- domain opens during Service.init */
+    return { ...(this.dreamDomain?.global.get() ?? INITIAL_CURSOR) }
   }
 
   /**
-   * Check whether a dream run is due based on time and episode count.
-   * @param view - memory view to check.
-   * @returns whether a run should start.
+   * Evaluate the full per-workspace gate status for diagnostics (`/memory dream status`)
+   * or scheduling.
+   * @param view - memory view to inspect.
+   * @param options - optional full inspection flag and cancellation signal.
+   * @returns the gate status snapshot for this workspace.
    */
-  isDue(view: MemoryView): boolean {
-    const enabled = current(this.config.enabled) ?? true
-    if (!enabled) return false
-    if (this.running) return false
-
+  async getStatus(
+    view: MemoryView,
+    options: { readonly inspectFull?: boolean | undefined; readonly signal?: AbortSignal | undefined } = {},
+  ): Promise<DreamGateStatus> {
     const limits = resolveDreamLimits(this.config)
-    const now = Date.now()
-    const hoursSinceLastRun = (now - this.cursor.lastRunAt) / 3600000
-    if (hoursSinceLastRun < limits.minIntervalHours) return false
-
-    const episodes = this.ctx.memory.listEpisodes(view)
-    const newEpisodes = episodes.filter(e => e.createdAt > this.cursor.watermark)
-    return newEpisodes.length >= limits.minNewEpisodes
+    const key = workspaceStateKey(view)
+    const evaluation = await evaluateDreamGates({
+      ctx: this.ctx,
+      view,
+      state: this.getWorkspaceState(view),
+      running: this.isRunningFor(view),
+      policy: {
+        enabled: limits.enabled,
+        minIntervalHours: limits.minIntervalHours,
+        minNewSessions: limits.minNewSessions,
+        minNewEpisodes: limits.minNewEpisodes,
+        scanThrottleMs: limits.scanThrottleMs,
+        lockStaleMs: limits.lockStaleMs,
+      },
+      lastScanAt: key === undefined ? 0 : (this.lastScanAt.get(key) ?? 0),
+      lockPath: key === undefined ? undefined : this.resolveLockPath(key),
+      inspectFull: options.inspectFull ?? true,
+      signal: options.signal,
+    })
+    return evaluation.status
   }
 
   /**
-   * Run one dream consolidation cycle. Manual runs may start at any time; an
-   * idle run passes the signal that a turn start aborts.
-   * @param session - session that triggered this run (for logging).
+   * Check whether a dream run is currently due for `view` under the configured gates.
+   * @param view - memory view to check.
+   * @param signal - optional cancellation signal.
+   * @returns `true` when every gate passes.
+   */
+  async isDue(view: MemoryView, signal?: AbortSignal): Promise<boolean> {
+    const status = await this.getStatus(view, { inspectFull: false, signal })
+    return status.due
+  }
+
+  /**
+   * Run one four-phase dream consolidation cycle for `view`.
+   * Manual runs bypass time/activity gates and may override `applyMode` (e.g. `report`
+   * for dry-run previews). Background runs acquire the per-workspace CAS lock and
+   * roll back the lock mtime on failure so the time gate is not lost.
+   * @param session - Session that triggered or owns this run (receives the run record).
    * @param view - memory view to consolidate.
-   * @param signal - cancellation of the in-flight model call.
+   * @param options - optional mode override, cancellation signal, and manual flag.
    * @returns the run outcome.
    */
-  async run(session: Session, view: MemoryView, signal?: AbortSignal): Promise<DreamOutcome> {
-    if (this.running) {
-      return skippedOutcome('already running')
+  async run(
+    session: Session,
+    view: MemoryView,
+    options: DreamRunOptions = {},
+  ): Promise<DreamOutcome> {
+    const limits = resolveDreamLimits(this.config)
+    const applyMode: ApplyMode = options.applyMode ?? limits.applyMode
+    const key = workspaceStateKey(view) ?? `session:${session.id}`
+
+    if (this.activeRuns.has(key)) {
+      return skippedOutcome(applyMode, 'already running for this workspace')
     }
 
-    this.running = true
+    const controller = new AbortController()
+    const externalSignal = options.signal
+    const onExternalAbort = (): void => { controller.abort(externalSignal?.reason) }
+    if (externalSignal !== undefined) {
+      if (externalSignal.aborted) {
+        return skippedOutcome(applyMode, 'cancelled')
+      }
+      externalSignal.addEventListener('abort', onExternalAbort, { once: true })
+    }
+
+    this.activeRuns.set(key, controller)
+    let lockHandle: ConsolidationLockHandle | undefined
     try {
-      return await this.runInner(session, view, signal)
+      const lockPath = workspaceStateKey(view) === undefined ? undefined : this.resolveLockPath(key)
+      if (lockPath !== undefined) {
+        lockHandle = await tryAcquireConsolidationLock(lockPath, { staleMs: limits.lockStaleMs })
+        if (lockHandle === undefined) {
+          return skippedOutcome(applyMode, 'consolidation lock held by another process')
+        }
+      }
+
+      const route = await this.resolveEffectiveRoute(session)
+      if (route === undefined) {
+        await lockHandle?.rollback()
+        return skippedOutcome(applyMode, 'no model route available')
+      }
+
+      const state = this.getWorkspaceState(view)
+      // Cut the window into one bounded unit before the agent starts, so a large
+      // backlog never becomes one oversized request.
+      const unit = planUnit(this.ctx.memory.listEpisodes(view), state.watermark)
+      const toolset = await createDreamToolset({
+        ctx: this.ctx,
+        session,
+        view,
+        applyMode,
+        watermark: state.watermark,
+        pinnedBudget: limits.pinnedBudget,
+        workspaceRoot: view.workspace?.path,
+        signal: controller.signal,
+      })
+
+      const today = new Date().toISOString().slice(0, 10)
+      const hasWorkspaceTools = toolset.schemas.some(schema => schema.name === 'dream_workspace_read')
+      const system = buildDreamSystemPrompt({
+        today,
+        workspacePath: view.workspace?.path,
+        applyMode,
+        pinnedBudget: limits.pinnedBudget,
+        maxSteps: limits.maxSteps,
+        hasWorkspaceTools,
+        purpose: view.purpose,
+      })
+      const initialPrompt = [
+        `Consolidate long-term memory for workspace "${view.workspace?.path ?? '(profile-only)'}".`,
+        `Last consolidation watermark: ${state.watermark > 0 ? new Date(state.watermark).toISOString() : 'never'}.`,
+        ...unit.episodes.length === 0
+          ? ['No episode is waiting in this unit: consolidate the records and candidates you find, then finish.']
+          : [
+            `This unit holds ${String(unit.episodes.length)} episode(s); ${String(unit.remaining)} more wait for a later unit:`,
+            ...unit.episodes.map(episode => `- ${episode.id} ${new Date(episode.createdAt).toISOString()} ${episode.title}`),
+            'Read only this unit and the records it names; do not rescan the whole history.',
+          ],
+        'Follow Phases 1 through 4 using the provided tools, then return your brief summary.',
+      ].join('\n')
+
+      // One agent's memory is a bounded, repetitive subject: it gets a smaller
+      // ceiling than a project workspace so a thin run cannot drain the budget.
+      const runBudget = view.pathScoped === true
+        ? Math.min(limits.maxTotalTokens, limits.robotMaxTotalTokens)
+        : limits.maxTotalTokens
+      const result = await runDreamAgent({
+        ctx: this.ctx,
+        provider: route.provider,
+        model: route.model,
+        reasoningEffort: resolveReasoningEffort(this.config),
+        system,
+        initialPrompt,
+        toolset,
+        applyMode,
+        maxSteps: limits.maxSteps,
+        maxTokensPerStep: limits.maxTokensPerStep,
+        maxTotalTokens: runBudget,
+        timeoutMs: limits.timeoutMs,
+        signal: controller.signal,
+      })
+
+      const now = Date.now()
+      this.logRun(session, route, system, initialPrompt, result.trace, result.outcome)
+
+      if (result.outcome.status === 'completed') {
+        if (applyMode === 'full') {
+          await lockHandle?.commit(now)
+          await this.saveWorkspaceState(view, {
+            lastRunAt: now,
+            // The watermark follows the units that finished: an exhausted run or a
+            // window with episodes left keeps it at this unit's boundary, so the
+            // remaining work stays inside the next activity scan.
+            watermark: result.outcome.exhausted === true || unit.remaining > 0 ? unit.nextWatermark : now,
+            lastStatus: unit.remaining > 0 || result.outcome.exhausted === true ? 'partial' : 'completed',
+            lastSummary: unit.remaining > 0
+              ? `${result.outcome.summary} (${String(unit.remaining)} more episodes wait for the next unit)`
+              : result.outcome.summary,
+            lastMutations: result.outcome.mutations.filter(m => m.status === 'applied').length,
+          })
+          if (options.manual !== true) {
+            this.postBackgroundNotice(session, result.outcome)
+          }
+        } else {
+          // Dry-run (`report`) previews must not consume the consolidation schedule window.
+          await lockHandle?.rollback()
+        }
+      } else {
+        await lockHandle?.rollback()
+        if (workspaceStateKey(view) !== undefined) {
+          await this.saveWorkspaceState(view, {
+            ...state,
+            lastStatus: result.outcome.status,
+            /* v8 ignore next -- failed and skipped outcomes always carry a reason */
+            lastSummary: result.outcome.reason ?? result.outcome.summary,
+          })
+        }
+      }
+
+      return result.outcome
+    } catch (error: unknown) {
+      /* v8 ignore start -- lock rollback failure and non-Error throws are contained */
+      await lockHandle?.rollback().catch((rollbackError: unknown) => {
+        this.ctx.logger.warn(`memory-dream: lock rollback failed: ${String(rollbackError)}`)
+      })
+      const reason = error instanceof Error ? error.message : String(error)
+      /* v8 ignore stop */
+      return {
+        status: 'failed',
+        reason,
+        applyMode,
+        steps: 0,
+        toolCalls: 0,
+        mutations: [],
+        summary: 'Dream run failed.',
+        inputTokens: 0,
+        outputTokens: 0,
+        modelRoute: { provider: 'memory', model: 'unavailable' },
+      }
     } finally {
-      this.running = false
+      externalSignal?.removeEventListener('abort', onExternalAbort)
+      if (this.activeRuns.get(key) === controller) {
+        this.activeRuns.delete(key)
+      }
     }
   }
 
   /**
-   * Watch turn boundaries so an idle run starts only after the last turn ends
-   * and yields as soon as a new one begins.
-   * @returns the listener disposer.
+   * Watch `turn/end` boundaries to evaluate the five-gate cascade cheaply and
+   * kick off an independent background consolidation when due. New turns never
+   * abort an in-flight consolidation.
    */
   private watchTurns(): () => void {
     return this.ctx.on('session/event', (session: Session, event: SessionEvent) => {
-      if (event.type === 'turn/start') {
-        this.turnsInFlight += 1
-        this.generation += 1
-        this.clearIdleTimer()
-        this.abortRun()
-        return
-      }
       if (event.type !== 'turn/end') return
-      this.turnsInFlight = Math.max(0, this.turnsInFlight - 1)
-      if (this.turnsInFlight > 0) return
-      this.clearIdleTimer()
-      void this.armIdle(session, this.generation)
+      const task = this.maybeTriggerBackground(session)
+        .catch((error: unknown) => {
+          this.ctx.logger.warn(`memory-dream: background check failed: ${String(error)}`)
+        })
+        .finally(() => {
+          this.backgroundRuns.delete(task)
+        })
+      this.backgroundRuns.add(task)
     })
   }
 
-  /** Drop a pending idle timer, if any. */
-  private clearIdleTimer(): void {
-    if (this.idleTimer === undefined) return
-    clearTimeout(this.idleTimer)
-    this.idleTimer = undefined
-  }
+  private async maybeTriggerBackground(session: Session): Promise<void> {
+    const limits = resolveDreamLimits(this.config)
+    if (!limits.enabled) return
 
-  /** Cancel the model call of an in-flight idle run, if any. */
-  private abortRun(): void {
-    this.runController?.abort()
-    this.runController = undefined
-  }
-
-  /**
-   * Remember the session that just ended and arm the idle timer for it.
-   * @param session - session whose last turn ended.
-   * @param generation - turn generation the arm belongs to.
-   */
-  private async armIdle(session: Session, generation: number): Promise<void> {
     let view: MemoryView | undefined
     try {
       const access = await this.ctx.memory.accessOf(session)
       view = access.kind === 'available' ? access.view : undefined
-    } catch (error: unknown) {
-      // A view that cannot be resolved must not arm a run; the next turn end retries.
-      void error
+    } catch {
+      // Unresolvable access skips this turn cleanly; the next turn retries.
+      return
     }
     if (view?.workspace === undefined) return
-    if (this.generation !== generation || this.turnsInFlight !== 0) return
-    this.idleCandidate = { session, view }
-    this.clearIdleTimer()
-    const timer = setTimeout(() => {
-      this.idleTimer = undefined
-      void this.runIdleTurn()
-    }, resolveDreamLimits(this.config).idleDelayMs)
-    // A pending consolidation must not keep a finishing Host process alive.
-    timer.unref()
-    this.idleTimer = timer
-  }
+    const key = workspaceStateKey(view)
+    /* v8 ignore next -- view.workspace was verified on the preceding line */
+    if (key === undefined) return
 
-  /** Run one consolidation cycle for the remembered session when nothing is in flight. */
-  private async runIdleTurn(): Promise<void> {
-    const candidate = this.idleCandidate
-    /* v8 ignore start -- a turn start clears the timer, so it cannot fire while one is in flight */
-    if (candidate === undefined || this.turnsInFlight !== 0) return
-    /* v8 ignore stop */
-    if (!this.isDue(candidate.view)) return
-    const controller = new AbortController()
-    this.runController = controller
-    try {
-      await this.run(candidate.session, candidate.view, controller.signal)
-    } catch (error: unknown) {
-      // An idle run has no caller to rethrow to; its logged run record is the report.
-      void error
-    } finally {
-      if (this.runController === controller) this.runController = undefined
+    const now = Date.now()
+    const evaluation = await evaluateDreamGates({
+      ctx: this.ctx,
+      view,
+      state: this.getWorkspaceState(view),
+      running: this.isRunningFor(view),
+      policy: {
+        enabled: limits.enabled,
+        minIntervalHours: limits.minIntervalHours,
+        minNewSessions: limits.minNewSessions,
+        minNewEpisodes: limits.minNewEpisodes,
+        scanThrottleMs: limits.scanThrottleMs,
+        lockStaleMs: limits.lockStaleMs,
+      },
+      lastScanAt: this.lastScanAt.get(key) ?? 0,
+      lockPath: this.resolveLockPath(key),
+      inspectFull: false,
+      now,
+    })
+
+    if (evaluation.scanned) {
+      this.lastScanAt.set(key, now)
+    }
+    if (!evaluation.status.due) return
+
+    // One trigger processes bounded units until the window drains or the pass
+    // ceiling is reached; a partial window is picked up again on the next turn.
+    for (let pass = 0; pass < resolveDreamLimits(this.config).maxUnitsPerRun; pass++) {
+      await this.run(session, view, { manual: false })
+      if (this.getWorkspaceState(view).lastStatus !== 'partial') break
     }
   }
 
-  private async runInner(session: Session, view: MemoryView, signal?: AbortSignal): Promise<DreamOutcome> {
-    const limits = resolveDreamLimits(this.config)
-    const applyMode = (current(this.config.applyMode) ?? 'report') as ApplyMode
-    const route = resolveRoute(this.config)
+  private resolveLockPath(key: string): string | undefined {
+    const explicit = current(this.config.lockDir)
+    if (explicit !== undefined && explicit.trim() !== '') {
+      return lockPathForKey(explicit.trim(), key)
+    }
+    const homePath = this.ctx.get('tomatoHomePath')
+    if (homePath === undefined) return undefined
+    return lockPathForKey(homePath('memory', 'locks'), key)
+  }
 
-    let provider: string
-    let model: string
-    if (route !== undefined) {
-      provider = route.provider
-      model = route.model
-    } else {
+  private async resolveEffectiveRoute(session: Session): Promise<{ provider: string; model: string } | undefined> {
+    const explicit = resolveRoute(this.config)
+    if (explicit !== undefined) return explicit
+    try {
       const snapshot = await this.ctx.sessionQuery.readSession(session.id)
       const header = snapshot.events.findLast(e => e.type === 'request/header')
-      if (header?.type !== 'request/header') return skippedOutcome('no model route available')
-      provider = header.data.header.config.provider
-      model = header.data.header.config.model
+      if (header?.type !== 'request/header') return undefined
+      return {
+        provider: header.data.header.config.provider,
+        model: header.data.header.config.model,
+      }
+    } catch {
+      return undefined
     }
-
-    // Phase 1: Collect window sessions and assemble summary chains
-    const since = this.cursor.watermark > 0 ? this.cursor.watermark : Date.now() - 90 * 86400000
-    const sessions = await collectWindowSessions(this.ctx, view, since)
-    const chains = assembleSummaryChains(this.ctx, view, sessions)
-
-    // Phase 2: Detect backfill gaps. A gap is reported, never summarized here.
-    const gaps = detectBackfillGaps(chains, limits.maxChainChars)
-
-    // Phase 3: Build worklist
-    const targets = buildWorklist(this.ctx, view, {
-      maxPinnedRecords: limits.pinnedBudget,
-      staleCandidateDays: limits.staleCandidateDays,
-      minRepeatedFactEvidence: limits.minRepeatedFactEvidence,
-    })
-
-    const state: RunState = {
-      chunksProcessed: 0,
-      chunksTotal: 0,
-      targetsCovered: 0,
-      opResults: [],
-      notes: [],
-      inputTokens: 0,
-      outputTokens: 0,
-      renderedInputs: [],
-      replies: [],
-    }
-
-    if (targets.length === 0 && gaps.length === 0) {
-      const outcome: DreamOutcome = {
-        status: 'completed', chunksProcessed: 0, chunksTotal: 0, targetsCovered: 0, targetsPending: 0,
-        opResults: [], notes: [], inputTokens: 0, outputTokens: 0, modelRoute: { provider, model },
-      }
-      await this.advanceCursor([], Date.now())
-      return outcome
-    }
-
-    // Phase 4: Chunk the worklist
-    const chunks = chunkWorklist(targets, {
-      maxTargetsPerChunk: limits.maxTargetsPerChunk,
-      maxTokensPerChunk: limits.maxTokensPerChunk,
-    })
-    state.chunksTotal = chunks.length
-
-    // Phase 5: Process chunks
-    const digest = worklistDigest(targets)
-    const startIndex = this.cursor.targetDigest === digest ? this.cursor.index : 0
-    const maxChunks = Math.min(startIndex + limits.maxChunksPerRun, chunks.length)
-    // Pending work is what the cursor position after this run still faces;
-    // connected components can pack several targets into one chunk.
-    const targetsBetween = (from: number, to: number): number =>
-      chunks.slice(from, to).reduce((sum, chunk) => sum + chunk.targets.length, 0)
-
-    for (let i = startIndex; i < maxChunks; i++) {
-      /* v8 ignore start -- `i` never reaches `chunks.length` under the loop bound */
-      const chunk = chunks[i]
-      if (chunk === undefined) continue
-      /* v8 ignore stop */
-
-      const knownIds = new Set<string>()
-      for (const target of chunk.targets) {
-        for (const id of target.recordIds) knownIds.add(id)
-        for (const id of target.episodeIds) knownIds.add(id)
-      }
-
-      const rendered = renderChunk(this.ctx, view, chunk.targets, chains, limits.maxTokensPerChunk)
-      state.renderedInputs.push(rendered.input)
-
-      const callResult: DreamCallResult = await dreamCall(this.ctx, {
-        provider, model,
-        maxTokens: limits.maxTokens,
-        timeoutMs: limits.timeoutMs,
-        input: rendered.input,
-        knownIds,
-        maxPlanOps: limits.maxPlanOps,
-        signal: signal ?? new AbortController().signal,
-      })
-
-      if (callResult.usage !== undefined) {
-        state.inputTokens += callResult.usage.inputTokens
-        state.outputTokens += callResult.usage.outputTokens
-      }
-      if (signal?.aborted === true) {
-        return this.finishInterrupted(session, provider, model, limits, state, targetsBetween(startIndex, chunks.length))
-      }
-
-      if (callResult.status === 'failed') {
-        const outcome: DreamOutcome = {
-          status: 'failed', reason: callResult.reason,
-          chunksProcessed: state.chunksProcessed, chunksTotal: chunks.length,
-          targetsCovered: state.targetsCovered, targetsPending: targetsBetween(startIndex, chunks.length),
-          opResults: state.opResults, notes: state.notes,
-          inputTokens: state.inputTokens, outputTokens: state.outputTokens,
-          modelRoute: { provider, model },
-        }
-        this.logRun(session, provider, model, state.renderedInputs.join(DREAM_INPUT_SEPARATOR), state.replies, limits.maxTokens, outcome)
-        return outcome
-      }
-
-      state.replies.push(callResult.reply)
-      if (callResult.status === 'empty') {
-        state.notes.push(`chunk ${i}: ${callResult.reason ?? 'no operations planned'}`)
-        if (callResult.plan !== undefined) state.notes.push(...callResult.plan.notes)
-      } else {
-        state.notes.push(...callResult.plan.notes)
-        const opResults = await applyPlan(this.ctx, view, callResult.plan, applyMode, session.id)
-        state.opResults.push(...opResults)
-      }
-
-      state.chunksProcessed++
-      state.targetsCovered += chunk.targets.length
-    }
-
-    // Advance the cursor past the processed chunks
-    const nextIndex = maxChunks >= chunks.length ? 0 : maxChunks
-    await this.advanceCursor(targets, Date.now(), nextIndex)
-
-    const outcome: DreamOutcome = {
-      status: 'completed', chunksProcessed: state.chunksProcessed, chunksTotal: chunks.length,
-      targetsCovered: state.targetsCovered,
-      targetsPending: targetsBetween(maxChunks, chunks.length),
-      opResults: state.opResults, notes: state.notes,
-      inputTokens: state.inputTokens, outputTokens: state.outputTokens,
-      modelRoute: { provider, model },
-    }
-    this.logRun(session, provider, model, state.renderedInputs.join(DREAM_INPUT_SEPARATOR), state.replies, limits.maxTokens, outcome)
-    return outcome
   }
 
-  /**
-   * Report a run that a new turn cancelled. The cursor keeps the same chunk, so
-   * the next idle window retries it.
-   * @param session - session the run logs to.
-   * @param provider - resolved route provider.
-   * @param model - resolved route model.
-   * @param limits - resolved run limits.
-   * @param state - counters collected before the interruption.
-   * @param pendingTargets - targets the unchanged cursor still faces.
-   * @returns the interrupted outcome.
-   */
-  private finishInterrupted(
-    session: Session,
-    provider: string,
-    model: string,
-    limits: DreamLimits,
-    state: RunState,
-    pendingTargets: number,
-  ): DreamOutcome {
-    const outcome: DreamOutcome = {
-      status: 'skipped', reason: DREAM_INTERRUPTED_REASON,
-      chunksProcessed: state.chunksProcessed,
-      chunksTotal: state.chunksTotal,
-      targetsCovered: state.targetsCovered,
-      targetsPending: pendingTargets,
-      opResults: state.opResults, notes: state.notes,
-      inputTokens: state.inputTokens, outputTokens: state.outputTokens,
-      modelRoute: { provider, model },
-    }
-    this.logRun(session, provider, model, state.renderedInputs.join(DREAM_INPUT_SEPARATOR), state.replies, limits.maxTokens, outcome)
-    return outcome
-  }
-
-  private async advanceCursor(targets: readonly DreamTarget[], now: number, index = 0): Promise<void> {
-    const next: DreamCursor = {
-      index,
-      targetDigest: worklistDigest(targets),
-      shrinkStreak: 0,
-      lastRunAt: now,
-      watermark: now,
-    }
-    this.cursor = next
+  private async saveWorkspaceState(view: MemoryView, next: DreamWorkspaceState): Promise<void> {
     const domain = this.dreamDomain
-    /* v8 ignore start -- the domain opens during service initialization */
-    if (domain === undefined) return
-    /* v8 ignore stop */
-    await domain.global.set(next)
+    const key = workspaceStateKey(view)
+    /* v8 ignore next -- domain opens during Service.init and key is checked by callers */
+    if (domain === undefined || key === undefined) return
+    await domain.table('workspaces').put(key, next)
   }
 
   private logRun(
     session: Session,
-    provider: string,
-    model: string,
-    input: string,
-    replies: readonly string[],
-    maxTokens: number,
+    route: { readonly provider: string; readonly model: string },
+    system: string,
+    initialPrompt: string,
+    trace: readonly DreamToolTrace[],
     outcome: DreamOutcome,
   ): void {
     try {
       appendPluginRecord(session, 'plugin:memory-dream/run', {
-        route: { provider, model },
-        system: DREAM_SYSTEM,
-        input,
-        replies,
-        maxTokens,
+        version: 2,
+        route,
+        system,
+        initialPrompt,
+        trace,
         outcome,
       })
     } catch {
-      // Session disposed mid-run; the outcome is still returned.
+      /* v8 ignore next -- session disposed mid-run; outcome is still returned */
+    }
+  }
+
+  private postBackgroundNotice(session: Session, outcome: DreamOutcome): void {
+    const text = formatDreamNotice(outcome)
+    if (text === undefined) return
+    try {
+      session.append('user/message', createUserMessage({
+        content: [{ type: 'text', text }],
+        source: {
+          kind: 'experimental-memory-dream',
+          form: 'notice',
+          summary: boundContextSummary(text),
+        },
+      }), { surfaceOp: 'append' })
+    } catch {
+      /* v8 ignore next -- session disposed mid-run; run record and memories remain intact */
     }
   }
 }
 
-/**
- * Outcome of a run that never reached a model call.
- * @param reason - why the run did not proceed.
- * @returns a skipped outcome with zeroed counters.
- */
-function skippedOutcome(reason: string): DreamOutcome {
+function skippedOutcome(applyMode: ApplyMode, reason: string): DreamOutcome {
   return {
-    status: 'skipped', reason, chunksProcessed: 0, chunksTotal: 0, targetsCovered: 0, targetsPending: 0,
-    opResults: [], notes: [], inputTokens: 0, outputTokens: 0,
+    status: 'skipped',
+    reason,
+    applyMode,
+    steps: 0,
+    toolCalls: 0,
+    mutations: [],
+    summary: `Skipped: ${reason}.`,
+    inputTokens: 0,
+    outputTokens: 0,
     modelRoute: { provider: 'memory', model: 'unavailable' },
   }
 }

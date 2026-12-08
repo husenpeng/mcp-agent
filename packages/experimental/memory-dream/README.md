@@ -1,5 +1,5 @@
 ---
-description: "Offline memory consolidation: chunk stored memory records and history, ask one bounded model call per chunk for a merge/proposal/promotion plan, and apply it while no turn is in flight, for maintainers running or configuring dreaming."
+description: "Background four-phase memory consolidation agent (Orient, Gather, Consolidate, Prune) gated per workspace by time, activity, and a file-based CAS lock, for maintainers running or configuring dreaming."
 kind: "package-reference"
 ---
 
@@ -9,7 +9,7 @@ English | [中文](README.zh.md)
 
 ## Summary
 
-Consolidate what the memory service stored: collect the episode window since the last run, assemble Session summary chains, build a worklist of merge, proposal, and promotion targets, and ask one model call per chunk for a validated plan applied under the configured mode. A scheduled run starts only after the quiet interval that follows the last turn and aborts the moment a new turn starts, so consolidation never competes with conversation. It requires `@tomato/experimental-memory` and a model route, and keeps its cursor in the `tomato_memory_dreams` storage domain.
+Consolidate stored long-term memory in the background using a sandboxed four-phase tool-calling agent modeled on Claude Code AutoDream: orient over current memories and candidates, gather recent signal from episodes, narrow session-transcript searches, and read-only workspace verification, consolidate duplicates and contradictions directly, and prune stale entries within the pinned budget. Scheduling evaluates a cost-ordered gate cascade per `(owner, workspace)` at turn boundaries, coordinates concurrent Host processes with a file-based CAS lock, and keeps its per-workspace state in the `tomato_memory_dreams` storage domain. It requires `@tomato/experimental-memory`, `@tomato/session-query`, `@tomato/storage-domain`, and a model route.
 
 ## Table of Contents
 
@@ -23,32 +23,31 @@ Consolidate what the memory service stored: collect the episode window since the
 <a id="use-this-package"></a>
 ## Use this package
 
-Enable the optional `@tomato/memory-dream` plugin after `@tomato/experimental-memory`. The Muse bundle mounts it; any other composition adds it explicitly. `/memory dream status` reports whether a run is due, and `/memory dream run` starts one at any time — including during a turn; both commands come from `@tomato/experimental-tool-memory`, which looks the service up optionally.
+Enable the optional `@tomato/memory-dream` plugin after `@tomato/experimental-memory`. The Muse bundle mounts it in `full` mode; any other composition adds it explicitly. `/memory dream status` reports the current workspace's gate status, `/memory dream run` triggers an immediate consolidation, and `/memory dream dry-run` previews changes in `report` mode; all three come from `@tomato/experimental-tool-memory`, which looks the service up optionally.
 
 ### When it runs
 
-The service watches `session/event`. `turn/start` increments the in-flight count, clears a pending idle timer, and aborts a running consolidation; `turn/end` decrements it, and the last one arms a timer for `idleDelayMs`. When the timer fires with no turn in flight and a due worklist, one cycle runs for the Session that just ended, so the run record lands in a real Session log. A turn that starts mid-run aborts the in-flight model call: the run reports `skipped` with reason `interrupted by a new turn`, and the cursor keeps its place so the same chunk is retried in a later idle window. Disposal clears the timer and the controller.
+The service watches `session/event` for `turn/end` and runs a cost-ordered five-gate cascade for that Session's `(owner, workspace)`: `enabled` (in-memory), not already running in this process (in-memory), at least `minIntervalHours` elapsed since the workspace's last completed run, `scanThrottleMs` elapsed since the previous activity scan when the time gate already passed, and activity meeting either `minNewSessions` new workspace sessions or `minNewEpisodes` new workspace episodes since the watermark, followed by acquiring the workspace's file-based CAS lock. Once started, a background run completes independently without aborting when a new user turn starts, and is bounded only by `maxSteps`, `maxTotalTokens`, `timeoutMs`, and plugin disposal. An agent namespace is judged on its own episodes alone — one recorded episode is real work, so a robot consolidates automatically instead of only on request — and it consolidates under `robotMaxTotalTokens`, with the namespace purpose stated in the system prompt. When background consolidation modifies stored memories, it appends a lightweight notice to the triggering Session; runs with zero applied changes stay silent.
 
 ### Configuration
 
 | Field | Default | Meaning |
 |---|---|---|
-| `enabled` | `true` | Whether the automatic idle scheduler may run |
-| `idleDelayMs` | `20000` | Quiet time after the last turn ends before an automatic run starts |
-| `applyMode` | `report` | `report` records what a run would do, `candidates` writes proposals as candidates, `full` merges and promotes directly |
-| `provider` / `model` | none | Explicit route; both or neither. Absent reads the triggering Session's last request header |
-| `maxTokens` | `1500` | Output-token cap per call |
-| `maxTokensPerChunk` | `4000` | Estimated input tokens one chunk may carry |
-| `timeoutMs` | `30000` | Deadline per call |
-| `maxTargetsPerChunk` | `12` | Worklist targets in one chunk |
-| `maxPlanOps` | `12` | Plan operations accepted from one reply |
-| `maxChunksPerRun` | `1` | Chunks one run processes |
-| `minIntervalHours` | `24` | Hours between runs |
-| `minNewEpisodes` | `8` | New episodes needed before a run is due |
-| `staleCandidateDays` | `30` | Age at which a lone-evidence candidate becomes a worklist target |
-| `minRepeatedFactEvidence` | `2` | Episode repetitions before a fact becomes a promotion target |
-| `pinnedBudget` | `20` | Pinned workspace records above which the pin list becomes a target |
-| `maxChainChars` | `10000` | Summary-chain length before a chain counts as a backfill gap |
+| `enabled` | `true` | Whether automatic background consolidation is enabled |
+| `applyMode` | `full` | `full` commits consolidations directly; `report` records dry-run intents without mutating stored memory |
+| `provider` / `model` | none | Explicit route; must be paired. Absent reads the triggering Session's last request header |
+| `reasoningEffort` | none | Optional adapter-owned reasoning effort forwarded to dream calls |
+| `minIntervalHours` | `24` | Hours between completed consolidations of the same workspace |
+| `minNewSessions` | `5` | New workspace sessions since the watermark needed to satisfy the activity gate |
+| `minNewEpisodes` | `8` | New workspace episodes since the watermark needed to satisfy the activity gate |
+| `scanThrottleMs` | `600000` | Minimum milliseconds between activity scans after the time gate has passed |
+| `lockStaleMs` | `3600000` | Age in milliseconds after which a held cross-process lock file is reclaimed |
+| `lockDir` | `<tomatoHome>/memory/locks` | Directory holding per-workspace CAS lock files |
+| `maxSteps` | `12` | Maximum model steps in one consolidation run |
+| `maxTokensPerStep` | `4096` | Output-token cap per model step |
+| `maxTotalTokens` | `100000` | Total prompt + output token cap across all steps in one run |
+| `timeoutMs` | `180000` | Wall-clock deadline for one consolidation run in milliseconds |
+| `pinnedBudget` | `20` | Target upper bound on pinned workspace records kept in the startup snapshot |
 
 -----
 
@@ -58,7 +57,7 @@ The service watches `session/event`. `turn/start` increments the in-flight count
 <details>
 <summary>Implementation details — click to expand</summary>
 
-A run reads the cursor from the dream domain's global slot, collects the Sessions in the window since `watermark`, and assembles their summary chains. Backfill gaps and the worklist of consolidation targets are derived from the memory service's records and episodes; repeated-fact targets exclude failure observations and `failed:`/`error:` facts, matching the memory service, which never promotes a failed observation. Targets are chunked — targets sharing records stay in one connected chunk — and each chunk becomes one request whose reply is parsed into a plan; operations naming ids the chunk did not carry are dropped, and the plan is applied under `applyMode`. In `report` mode every operation reports `reported` instead of `applied`, so a dry run cannot look like a stored change. A reply with no valid JSON adds a `chunk <i>: <reason>` note; a valid plan with no operations adds `chunk <i>: no operations planned` and keeps the plan's own notes. A promotion is idempotent: a current record under the same `(scope, entity, key)` identity that already states the value only receives the source-episode marks, newer conflicting evidence supersedes that record (keeping its kind, as a candidate), and older conflicting evidence is archived onto it without a write; every applied promotion marks its source episodes `promotedTo` so the worklist stops resurfacing the same fact. `targetsCovered` counts the targets in the chunks a run processed, and `targetsPending` counts the targets the cursor position it leaves still faces. The cursor, the target digest, and the run time advance only after the run settles; an interrupted run leaves them untouched, so it resumes at the same chunk.
+Per-workspace state (`lastRunAt`, `watermark`, `lastStatus`, `lastSummary`, `lastMutations`) lives in the `workspaces` table of `tomato_memory_dreams` version 2 (`compatibleVersions: [1]` opens legacy v1 global-cursor documents without error). Multi-process safety uses one lock file per `(owner, workspace)` whose `mtime` stores the last consolidation timestamp and whose body holds the active PID: acquisition writes the PID and re-reads to confirm CAS ownership, successful `full` runs clear the PID and stamp `mtime`, and failed, aborted, or dry-run executions clear the PID and rewind `mtime` via `utimes` so the time gate is not consumed. The consolidation agent runs directly over `ctx.llm.prepareCall` without registering a Session on `ctx.sessions`, preventing recursive `session/event` loops and sidebar noise. Its toolset exposes memory inspection and mutation (`dream_memory_overview`, `dream_list_episodes`, `dream_memory_save` with optional `occurredAt`, `dream_memory_confirm`, `dream_memory_delete`, `dream_memory_pin`, `dream_memory_link`), narrow workspace-scoped transcript search (`dream_search_sessions`, `dream_read_session_snippet`), and read-only workspace verification confined by `realpath` containment (`dream_workspace_glob`, `dream_workspace_grep`, `dream_workspace_read`); workspace tools are omitted automatically when no readable directory exists. If the model returns text without calling any tool on step 1, the loop injects one nudge to call `dream_memory_overview` and skips without advancing the cooldown if no tool is ever called; once 75% of the token budget or the final 3 steps are reached, the loop injects a checkpoint prompt to finish Phase 3/4 writes cleanly. Every run logs its route, system prompt, initial prompt, bounded tool trace, and structured outcome under `plugin:memory-dream/run` (version 2).
 
 </details>
 
@@ -67,27 +66,25 @@ A run reads the cursor from the dream domain's global slot, collects the Session
 <a id="model-experience"></a>
 ## Model Experience
 
-### Dream request
+### Dream agent loop
 
 #### What the model sees
 
-One request per processed chunk, carrying a fixed consolidation instruction, the rendered targets and their records or episodes, and the Session summary chains. The reply is a JSON plan whose operations name ids the chunk carried. The exact request, replies, route, and outcome are logged as `plugin:memory-dream/run`, so the input a run saw is reconstructable from the Session log. Operation statuses belong to the run report, not to the reply: `report` mode marks every planned operation `reported`, so a dry run cannot be read as a stored change.
+A bounded multi-step tool-calling conversation starting with a fixed four-phase system prompt (Orient, Gather, Consolidate, Prune & Index) and a short workspace header. The model calls only the sandboxed dream tools (memory, narrow workspace session search, and read-only workspace file inspection) and finishes with a concise plain-text summary. The exact prompt, tool trace, route, and outcome are logged as `plugin:memory-dream/run`; only a short `notice`-form context message is appended to the triggering Session when background `full` consolidation applies at least one change.
 
 #### Token effect
 
-Separate from the turn: one request per chunk, bounded by `maxTokensPerChunk`, `maxTargetsPerChunk`, `maxTokens`, and `maxChunksPerRun`; nothing enters the conversation. An idle run aborted by a new turn stops that request and does not start another.
+Independent of conversation turns: up to `maxSteps` model calls per run, capped by `maxTokensPerStep`, `maxTotalTokens`, and `timeoutMs`. Tool outputs are truncated at `MAX_TOOL_OUTPUT_CHARS` (8000 characters), keeping context bounded even on large workspaces.
 
 #### KV Cache effect
 
-None; each chunk is its own request, and the shared system text is the only stable prefix within one run.
+Within one consolidation run, the system prompt, tool declarations, and prior tool-call prefix remain append-only across steps, allowing providers that support prompt caching to reuse earlier steps of the same run.
 
 ## Known Limitations and Deferred Work
 
-- A run needs a model route; a Session without a request header and no configured `provider`/`model` skips the run instead of guessing.
-- Backfill detection never authors a missing summary: gaps are reported, and summary content still comes from the capture path.
-- `maxChunksPerRun` defaults to `1`, so a large worklist takes several runs to cover.
-- Automatic runs are driven only by turn boundaries: there is no timer or schedule outside a Session, so a Host that never sees `session/event` never consolidates on its own. `/memory dream run` remains the manual entry point and may run while a turn is in flight.
-- An interrupted run keeps the same chunk and retries it at a later idle window; repeated interruptions can starve a worklist that a person does not run manually.
+- A run needs a model route with tool-calling support; a Session without a request header and no configured `provider`/`model` skips the run instead of guessing.
+- Automatic runs are driven by `turn/end` events: a Host that never processes a Session turn does not consolidate on its own. `/memory dream run` remains the manual entry point.
+- Read-only workspace verification uses the local host filesystem rooted at `view.workspace.path`; remote or virtual workspaces without a local directory run memory and session-transcript consolidation without workspace file tools.
 
 ### Dev Note
 

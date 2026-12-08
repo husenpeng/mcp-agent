@@ -1,665 +1,550 @@
-/** Idle-only scheduling, abort behavior, route resolution, and run reporting. */
+/** Background four-phase agent loop, scheduling, per-workspace isolation, notices, and migration. */
+import { stat } from 'node:fs/promises'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { Context } from '@tomato/cordis'
 import { SessionId, SessionLogOffset } from '@tomato/session'
-import MemoryDreamService, { DREAM_INTERRUPTED_REASON, resolveDreamLimits } from '../src/index.ts'
-import { dreamCall } from '../src/call.ts'
+import MemoryDreamService, { formatDreamNotice, lockPathForKey, resolveDreamLimits, workspaceStateKey } from '../src/index.ts'
 import {
-  HangingAdapter,
-  GatedAdapter,
-  TextAdapter,
+  ScriptedDreamAdapter,
   cleanup,
-  fakeTimers,
   flush,
   harness,
+  makeTempDir,
   runRecords,
-  seedRepeatedFact,
-  settleArm,
+  seedEpisodes,
   turn,
 } from './harness.ts'
-import type { GenerateOptions, StreamChunk } from '@tomato/llm'
-import { LlmAdapter } from '@tomato/llm'
 
 afterEach(cleanup)
 
-describe('idle scheduling', () => {
-  it('does not run before idleDelayMs', async () => {
-    fakeTimers()
-    const adapter = new TextAdapter('{}')
-    const test = await harness({ adapter, config: { provider: 'test', model: 'm', minNewEpisodes: 1, idleDelayMs: 20000 } })
-    await seedRepeatedFact(test.memory, test.view, 'uses pnpm')
-    turn(test.session, 'start')
-    turn(test.session, 'end')
-    await settleArm()
-    await vi.advanceTimersByTimeAsync(19_999)
-
-    expect(adapter.requests).toHaveLength(0)
-    expect(test.dream.getCursor().lastRunAt).toBe(0)
+describe('MemoryDreamService configuration & helpers', () => {
+  it('rejects half-configured provider/model route', () => {
+    expect(() => new MemoryDreamService(new Context(), { provider: 'test' }))
+      .toThrow('memory-dream: provider and model must be supplied together')
+    expect(() => new MemoryDreamService(new Context(), { model: 'm' }))
+      .toThrow('memory-dream: provider and model must be supplied together')
   })
 
-  it('runs exactly once when idle and due', async () => {
-    fakeTimers()
-    const adapter = new TextAdapter('{}')
-    const test = await harness({ adapter, config: { provider: 'test', model: 'm', minNewEpisodes: 1, idleDelayMs: 1000 } })
-    await seedRepeatedFact(test.memory, test.view, 'uses pnpm')
-    const run = vi.spyOn(test.dream, 'run')
-    turn(test.session, 'start')
-    turn(test.session, 'end')
-    await settleArm()
-    await vi.advanceTimersByTimeAsync(1000)
-
-    expect(run).toHaveBeenCalledTimes(1)
-    expect(test.dream.getCursor().lastRunAt).toBeGreaterThan(0)
-    await vi.advanceTimersByTimeAsync(60_000)
-    expect(run).toHaveBeenCalledTimes(1)
+  it('resolves limits with defaults and explicit overrides', () => {
+    const defaults = resolveDreamLimits({})
+    expect(defaults).toMatchObject({
+      enabled: true,
+      applyMode: 'full',
+      minIntervalHours: 24,
+      minNewSessions: 5,
+      minNewEpisodes: 8,
+      maxSteps: 12,
+      maxTokensPerStep: 4096,
+      maxTotalTokens: 100_000,
+    })
+    const custom = resolveDreamLimits({ enabled: false, applyMode: 'report', maxSteps: 5 })
+    expect(custom.enabled).toBe(false)
+    expect(custom.applyMode).toBe('report')
+    expect(custom.maxSteps).toBe(5)
   })
 
-  it('cancels the pending timer when a turn starts', async () => {
-    fakeTimers()
-    const adapter = new TextAdapter('{}')
-    const test = await harness({ adapter, config: { provider: 'test', model: 'm', minNewEpisodes: 1, idleDelayMs: 1000 } })
-    await seedRepeatedFact(test.memory, test.view, 'uses pnpm')
-    turn(test.session, 'start')
-    turn(test.session, 'end')
-    await settleArm()
-    await vi.advanceTimersByTimeAsync(500)
-    turn(test.session, 'start')
-    await vi.advanceTimersByTimeAsync(60_000)
+  it('formats background notice only when mutations were applied', () => {
+    expect(formatDreamNotice({
+      status: 'completed', applyMode: 'full', steps: 1, toolCalls: 0,
+      mutations: [], summary: 'Nothing changed.', inputTokens: 10, outputTokens: 5,
+      modelRoute: { provider: 'test', model: 'm' },
+    })).toBeUndefined()
 
-    expect(adapter.requests).toHaveLength(0)
-    expect(test.dream.getCursor().lastRunAt).toBe(0)
-  })
-
-  it('drops a pending arm when a turn starts before the view resolves', async () => {
-    fakeTimers()
-    const adapter = new TextAdapter('{}')
-    const test = await harness({ adapter, config: { provider: 'test', model: 'm', minNewEpisodes: 1, idleDelayMs: 1000 } })
-    await seedRepeatedFact(test.memory, test.view, 'uses pnpm')
-    turn(test.session, 'start')
-    turn(test.session, 'end')
-    turn(test.session, 'start')
-    await flush()
-    await vi.advanceTimersByTimeAsync(60_000)
-
-    expect(vi.getTimerCount()).toBe(0)
-    expect(adapter.requests).toHaveLength(0)
-  })
-
-  it('keeps the timer cancelled while another turn is still in flight', async () => {
-    fakeTimers()
-    const adapter = new TextAdapter('{}')
-    const test = await harness({ adapter, config: { provider: 'test', model: 'm', minNewEpisodes: 1, idleDelayMs: 1000 } })
-    await seedRepeatedFact(test.memory, test.view, 'uses pnpm')
-    turn(test.session, 'start')
-    turn(test.session, 'start')
-    turn(test.session, 'end')
-    await flush()
-    await vi.advanceTimersByTimeAsync(60_000)
-
-    expect(vi.getTimerCount()).toBe(0)
-    expect(adapter.requests).toHaveLength(0)
-  })
-
-  it('does not arm for a session whose project directory is gone', async () => {
-    fakeTimers()
-    const test = await harness({ config: { provider: 'test', model: 'm', minNewEpisodes: 1, idleDelayMs: 1000 } })
-    const orphan = test.ctx.sessions.create(SessionId('orphan-session'), { meta: { cwd: '/nonexistent/memory-dream-workspace' } })
-    turn(orphan, 'start')
-    turn(orphan, 'end')
-    await vi.advanceTimersByTimeAsync(60_000)
-
-    expect(vi.getTimerCount()).toBe(0)
-  })
-
-  it('aborts the in-flight model call when a turn starts and keeps the cursor', async () => {
-    fakeTimers()
-    const adapter = new HangingAdapter()
-    const test = await harness({ adapter, config: { provider: 'test', model: 'm', minNewEpisodes: 1, idleDelayMs: 1000 } })
-    await seedRepeatedFact(test.memory, test.view, 'uses pnpm')
-    const run = vi.spyOn(test.dream, 'run')
-    turn(test.session, 'start')
-    turn(test.session, 'end')
-    await settleArm()
-    await vi.advanceTimersByTimeAsync(1000)
-    await adapter.started.promise
-    expect(test.dream.isRunning).toBe(true)
-
-    turn(test.session, 'start')
-    const outcome = await run.mock.results[0]!.value as Awaited<ReturnType<typeof test.dream.run>>
-
-    expect(outcome.status).toBe('skipped')
-    expect(outcome.reason).toBe(DREAM_INTERRUPTED_REASON)
-    expect(test.dream.getCursor().lastRunAt).toBe(0)
-    expect(test.dream.isRunning).toBe(false)
-    expect(runRecords(test.session)).toHaveLength(1)
-  })
-
-  it('clears the timer on disposal', async () => {
-    fakeTimers()
-    const adapter = new TextAdapter('{}')
-    const test = await harness({ adapter, config: { provider: 'test', model: 'm', minNewEpisodes: 1, idleDelayMs: 1000 } })
-    await seedRepeatedFact(test.memory, test.view, 'uses pnpm')
-    turn(test.session, 'start')
-    turn(test.session, 'end')
-    await settleArm()
-    expect(vi.getTimerCount()).toBeGreaterThan(0)
-
-    await test.dreamFiber.dispose()
-    expect(vi.getTimerCount()).toBe(0)
-    await vi.advanceTimersByTimeAsync(60_000)
-    expect(adapter.requests).toHaveLength(0)
+    const text = formatDreamNotice({
+      status: 'completed', applyMode: 'full', steps: 2, toolCalls: 4,
+      mutations: [
+        { kind: 'save', status: 'applied', detail: 'saved' },
+        { kind: 'confirm', status: 'applied', detail: 'confirmed' },
+        { kind: 'delete', status: 'applied', detail: 'deleted' },
+        { kind: 'pin', status: 'applied', detail: 'pinned' },
+        { kind: 'delete', status: 'rejected', detail: 'missing' },
+      ],
+      summary: 'Merged duplicates.',
+      inputTokens: 100, outputTokens: 50,
+      modelRoute: { provider: 'test', model: 'm' },
+    })
+    expect(text).toContain('Dreaming improved 4 memories')
+    expect(text).toContain('1 updated, 1 confirmed, 1 pruned, 1 re-indexed')
+    expect(text).toContain('Merged duplicates.')
   })
 })
 
-describe('manual runs', () => {
-  it('runs while a turn is in flight and reports dry-run operations', async () => {
-    const adapter = new TextAdapter('{}')
-    const test = await harness({ adapter, config: { provider: 'test', model: 'm', minNewEpisodes: 1 } })
-    const workspace = test.view.workspace
-    if (workspace === undefined) throw new Error('view has no workspace')
-    const scope = { kind: 'workspace' as const, workspaceId: workspace.id, path: workspace.path }
-    const first = await test.memory.remember({
-      owner: test.view.owner, scope, kind: 'preference', entity: 'user', key: 'reply-tone',
-      value: 'Short direct replies please', status: 'active', pinned: false,
-      source: { sessionId: test.session.id },
-    })
-    const second = await test.memory.remember({
-      owner: test.view.owner, scope, kind: 'preference', entity: 'user', key: 'tone-reply',
-      value: 'Short direct replies please now', status: 'active', pinned: false,
-      source: { sessionId: test.session.id },
-    })
-    adapter.reply = JSON.stringify({
-      pins: [second.id],
-      notes: ['Pinned one record.'],
-    })
-    await test.memory.rememberEpisode({
-      owner: test.view.owner,
-      scope: { kind: 'project', workspaceId: workspace.id, path: workspace.path },
-      kind: 'observation', type: 'command', title: 'Build', narrative: 'Ran the build.',
-      facts: ['uses pnpm'], concepts: ['build'], fingerprint: 'manual-1',
-      source: { sessionId: test.session.id },
-    })
-    turn(test.session, 'start')
-
-    const outcome = await test.dream.run(test.session, test.view)
-
-    expect(outcome.status).toBe('completed')
-    expect(outcome.notes).toContain('Pinned one record.')
-    expect(outcome.opResults).toEqual([
-      { op: { kind: 'pin', ids: [second.id] }, status: 'reported', detail: `[report] would pin ${second.id}` },
+describe('four-phase agent consolidation', () => {
+  it('runs Orient -> Consolidate -> Summary end-to-end and logs v2 run record', async () => {
+    const adapter = new ScriptedDreamAdapter([
+      {
+        toolCalls: [{ id: 'c1', name: 'dream_memory_overview', arguments: {} }],
+        usage: { inputTokens: 200, outputTokens: 40, cacheReadTokens: 50 },
+      },
+      {
+        toolCalls: [{
+          id: 'c2',
+          name: 'dream_memory_save',
+          arguments: { scope: 'workspace', kind: 'decision', entity: 'db', key: 'driver', value: 'Use PostgreSQL 16 (decided 2026-12-01)', pinned: true },
+        }],
+        usage: { inputTokens: 300, outputTokens: 60 },
+      },
+      {
+        text: 'Consolidated database driver decision and pinned it.',
+        usage: { inputTokens: 350, outputTokens: 30 },
+      },
     ])
-    expect(adapter.requests).toHaveLength(1)
-    expect(runRecords(test.session)).toHaveLength(1)
-    expect(first.id).not.toBe(second.id)
-  })
+    const test = await harness({ adapter, config: { provider: 'test', model: 'm', enabled: false } })
+    const outcome = await test.dream.run(test.session, test.view, { manual: true })
 
-  it('refuses a second run while one is in progress', async () => {
-    const adapter = new GatedAdapter()
-    const test = await harness({ adapter, config: { provider: 'test', model: 'm', minNewEpisodes: 1 } })
-    await seedRepeatedFact(test.memory, test.view, 'uses pnpm')
-    turn(test.session, 'start')
-    const first = test.dream.run(test.session, test.view)
-    await adapter.started.promise
-    expect(test.dream.isRunning).toBe(true)
-    const second = await test.dream.run(test.session, test.view)
-    expect(second.status).toBe('skipped')
-    expect(second.reason).toBe('already running')
-
-    adapter.release.resolve(true)
-    const outcome = await first
     expect(outcome.status).toBe('completed')
-    expect(test.dream.isRunning).toBe(false)
+    expect(outcome.steps).toBe(3)
+    expect(outcome.toolCalls).toBe(2)
+    expect(outcome.inputTokens).toBe(900)
+    expect(outcome.outputTokens).toBe(130)
+    expect(outcome.mutations).toHaveLength(1)
+    expect(outcome.mutations[0]?.status).toBe('applied')
+    expect(outcome.summary).toContain('Consolidated database driver')
+
+    const saved = test.memory.list(test.view).find(r => r.entity === 'db' && r.key === 'driver')
+    expect(saved).toMatchObject({ status: 'active', pinned: true, value: 'Use PostgreSQL 16 (decided 2026-12-01)' })
+
+    // Workspace state advanced and manual run posted no background notice.
+    const state = test.dream.getWorkspaceState(test.view)
+    expect(state.lastRunAt).toBeGreaterThan(0)
+    expect(state.lastMutations).toBe(1)
+    const records = runRecords(test.session)
+    expect(records).toHaveLength(1)
+    expect(records[0]!.version).toBe(2)
+    expect(records[0]!.trace).toHaveLength(2)
+    expect(test.session.snapshotEvents().filter(e => e.type === 'user/message')).toHaveLength(0)
   })
 
-  it('answers not-due states from the configuration and run history', async () => {
-    const test = await harness({ config: { provider: 'test', model: 'm', minNewEpisodes: 1, minIntervalHours: 24 } })
-    await seedRepeatedFact(test.memory, test.view, 'uses pnpm')
+  it('respects report dry-run mode without advancing watermark or mutating memory', async () => {
+    const adapter = new ScriptedDreamAdapter([
+      { toolCalls: [{ id: 'c1', name: 'dream_memory_save', arguments: { scope: 'workspace', kind: 'fact', entity: 'x', key: 'y', value: 'z' } }] },
+      { text: 'Would save 1 memory.' },
+    ])
+    const test = await harness({ adapter, config: { provider: 'test', model: 'm', enabled: false } })
+    const outcome = await test.dream.run(test.session, test.view, { manual: true, applyMode: 'report' })
 
-    expect(test.dream.isDue(test.view)).toBe(true)
-    await test.dream.run(test.session, test.view)
-    expect(test.dream.isDue(test.view)).toBe(false)
+    expect(outcome.status).toBe('completed')
+    expect(outcome.applyMode).toBe('report')
+    expect(outcome.mutations[0]?.status).toBe('reported')
+    expect(test.memory.list(test.view)).toHaveLength(0)
+    expect(test.dream.getWorkspaceState(test.view).lastRunAt).toBe(0)
   })
 
-  it('refuses an automatic run when dreaming is disabled', async () => {
-    const test = await harness({ config: { provider: 'test', model: 'm', minNewEpisodes: 1, enabled: false } })
-    await seedRepeatedFact(test.memory, test.view, 'uses pnpm')
-
-    expect(test.dream.isDue(test.view)).toBe(false)
+  it('refuses a step whose prompt cannot fit the remaining budget', async () => {
+    const adapter = new ScriptedDreamAdapter([{ text: 'never sent' }])
+    const test = await harness({ adapter, config: { provider: 'test', model: 'm', enabled: false, maxTotalTokens: 50 } })
+    const outcome = await test.dream.run(test.session, test.view, { manual: true })
+    expect(adapter.requests).toHaveLength(0)
+    expect(outcome.status).toBe('completed')
+    expect(outcome.steps).toBe(0)
+    expect(outcome.summary).toContain('before a step whose prompt would exceed the token budget')
   })
 
-  it('reports not-due while a run is in progress', async () => {
-    const adapter = new GatedAdapter()
-    const test = await harness({ adapter, config: { provider: 'test', model: 'm', minNewEpisodes: 1 } })
-    await seedRepeatedFact(test.memory, test.view, 'uses pnpm')
-    turn(test.session, 'start')
-    const first = test.dream.run(test.session, test.view)
-    await adapter.started.promise
-    expect(test.dream.isDue(test.view)).toBe(false)
-
-    adapter.release.resolve(true)
-    await first
+  it('marks a window partial and keeps the watermark at the unit boundary', async () => {
+    const adapter = new ScriptedDreamAdapter([
+      { toolCalls: [{ id: 'c1', name: 'dream_memory_overview', arguments: {} }] },
+      { text: 'done' },
+    ])
+    const test = await harness({ adapter, config: { provider: 'test', model: 'm', enabled: false } })
+    await seedEpisodes(test.memory, test.view, 20)
+    const outcome = await test.dream.run(test.session, test.view, { manual: true })
+    expect(outcome.status).toBe('completed')
+    const state = test.dream.getWorkspaceState(test.view)
+    expect(state.lastStatus).toBe('partial')
+    expect(state.lastSummary).toContain('more episodes wait for the next unit')
+    expect(state.watermark).toBeGreaterThan(0)
   })
-})
 
-describe('route resolution', () => {
-  it("falls back to the session's latest request header", async () => {
-    const adapter = new TextAdapter('{}')
-    const test = await harness({ adapter, config: { minNewEpisodes: 1 } })
+  it('stops cleanly at token budget and step limit', async () => {
+    const budgetAdapter = new ScriptedDreamAdapter([
+      { toolCalls: [{ id: 'c1', name: 'dream_memory_overview', arguments: {} }], usage: { inputTokens: 1500, outputTokens: 600 } },
+      { text: 'Should not reach step 2' },
+    ])
+    const test1 = await harness({ adapter: budgetAdapter, config: { provider: 'test', model: 'm', enabled: false, maxTotalTokens: 2000 } })
+    const out1 = await test1.dream.run(test1.session, test1.view, { manual: true })
+    expect(out1.status).toBe('completed')
+    expect(out1.steps).toBe(1)
+    expect(out1.summary).toContain('token budget')
+    expect(out1.exhausted).toBe(true)
+    // The run stopped on its budget, so the window it did not finish stays inside
+    // the next activity scan instead of being marked consolidated.
+    expect(test1.dream.getWorkspaceState(test1.view).watermark).toBe(0)
+
+    const budgetWithTextAdapter = new ScriptedDreamAdapter([
+      { text: 'Partial budget note', toolCalls: [{ id: 'c1', name: 'dream_memory_overview', arguments: {} }], usage: { inputTokens: 1500, outputTokens: 600 } },
+    ])
+    const test1b = await harness({ adapter: budgetWithTextAdapter, config: { provider: 'test', model: 'm', enabled: false, maxTotalTokens: 2000 } })
+    const out1b = await test1b.dream.run(test1b.session, test1b.view, { manual: true })
+    expect(out1b.summary).toBe('Partial budget note')
+
+    const stepAdapter = new ScriptedDreamAdapter([
+      { toolCalls: [{ id: 'c1', name: 'dream_memory_overview', arguments: {} }] },
+      { toolCalls: [{ id: 'c2', name: 'dream_memory_overview', arguments: {} }] },
+    ])
+    const test2 = await harness({ adapter: stepAdapter, config: { provider: 'test', model: 'm', enabled: false, maxSteps: 2 } })
+    const out2 = await test2.dream.run(test2.session, test2.view, { manual: true })
+    expect(out2.status).toBe('completed')
+    expect(out2.steps).toBe(2)
+    expect(out2.summary).toContain('step limit')
+
+    const stepWithTextAdapter = new ScriptedDreamAdapter([
+      { text: 'Step note', toolCalls: [{ id: 'c1', name: 'dream_memory_overview', arguments: {} }] },
+    ])
+    const test2b = await harness({ adapter: stepWithTextAdapter, config: { provider: 'test', model: 'm', enabled: false, maxSteps: 1 } })
+    const out2b = await test2b.dream.run(test2b.session, test2b.view, { manual: true })
+    expect(out2b.summary).toBe('Step note')
+  })
+
+  it('rolls back lock mtime on LLM error so the workspace stays due', async () => {
+    const failAdapter = new ScriptedDreamAdapter([
+      { finish: { kind: 'error', failure: { code: 'UPSTREAM', message: 'upstream 500' } } },
+    ])
+    const test = await harness({ adapter: failAdapter, config: { provider: 'test', model: 'm', enabled: false } })
+    const outcome = await test.dream.run(test.session, test.view, { manual: true })
+
+    expect(outcome.status).toBe('failed')
+    expect(outcome.reason).toBe('upstream 500')
+    expect(test.dream.getWorkspaceState(test.view).lastRunAt).toBe(0)
+    expect(test.dream.getWorkspaceState(test.view).lastStatus).toBe('failed')
+
+    const lockPath = lockPathForKey(test.lockDir!, workspaceStateKey(test.view)!)
+    await expect(stat(lockPath)).rejects.toMatchObject({ code: 'ENOENT' })
+  })
+
+  it('resolves model route from triggering session request header when config omits route', async () => {
+    const adapter = new ScriptedDreamAdapter([
+      { toolCalls: [{ id: 'c1', name: 'dream_memory_overview', arguments: {} }] },
+      { text: 'All clean.' },
+    ])
+    const test = await harness({ adapter, config: { enabled: false } })
+
+    // No request header -> skips cleanly.
+    const skipped = await test.dream.run(test.session, test.view, { manual: true })
+    expect(skipped.status).toBe('skipped')
+    expect(skipped.reason).toBe('no model route available')
+
+    // Populate request header on live session -> resolves route without explicit config.
     test.session.append('request/header', {
-      header: { config: { provider: 'test', model: 'header-model' } },
+      header: {
+        config: { provider: 'test', model: 'session-model' },
+      },
       reason: 'initial',
     })
     test.query.snapshots.set(String(test.session.id), {
-      session: test.session.header,
-      inheritedEventCount: SessionLogOffset(0),
-      events: [...test.session.snapshotEvents()],
-    })
-    await seedRepeatedFact(test.memory, test.view, 'uses pnpm')
-
-    const outcome = await test.dream.run(test.session, test.view)
-
-    expect(outcome.status).toBe('completed')
-    expect(outcome.modelRoute).toEqual({ provider: 'test', model: 'header-model' })
-    expect(adapter.requests).toHaveLength(1)
-  })
-
-  it('skips a session with no model route', async () => {
-    const adapter = new TextAdapter('{}')
-    const test = await harness({ adapter, config: { minNewEpisodes: 1 } })
-    test.query.snapshots.set(String(test.session.id), {
-      session: test.session.header,
+      session: { id: test.session.id, createdAt: Date.now(), cwd: test.directory, version: 4, isSeeded: false },
       inheritedEventCount: SessionLogOffset(0),
       events: [...test.session.snapshotEvents()],
     })
 
-    const outcome = await test.dream.run(test.session, test.view)
+    const outcome = await test.dream.run(test.session, test.view, { manual: true })
+    expect(outcome.status).toBe('completed')
+    expect(outcome.modelRoute).toEqual({ provider: 'test', model: 'session-model' })
+  })
 
-    expect(outcome).toEqual({
-      status: 'skipped',
-      reason: 'no model route available',
-      chunksProcessed: 0,
-      chunksTotal: 0,
-      targetsCovered: 0,
-      targetsPending: 0,
-      opResults: [],
-      notes: [],
-      inputTokens: 0,
-      outputTokens: 0,
-      modelRoute: { provider: 'memory', model: 'unavailable' },
-    })
-    expect(adapter.requests).toHaveLength(0)
+  it('handles cancellation via signal and prevents concurrent runs for the same workspace', async () => {
+    const hanging = new ScriptedDreamAdapter([{ hang: true }])
+    const test = await harness({ adapter: hanging, config: { provider: 'test', model: 'm', enabled: false } })
+    const controller = new AbortController()
+    const first = test.dream.run(test.session, test.view, { manual: true, signal: controller.signal })
+    await hanging.started.promise
+    expect(test.dream.isRunning).toBe(true)
+    expect(test.dream.isRunningFor(test.view)).toBe(true)
+
+    const second = await test.dream.run(test.session, test.view, { manual: true })
+    expect(second.status).toBe('skipped')
+    expect(second.reason).toContain('already running')
+
+    controller.abort(new Error('user cancelled'))
+    const result = await first
+    expect(result.status).toBe('skipped')
+    expect(result.reason).toBe('cancelled')
+    expect(test.dream.isRunning).toBe(false)
   })
 })
 
-describe('run outcomes', () => {
-  it('notes a reply that carries no valid plan', async () => {
-    const adapter = new TextAdapter('not json')
-    const test = await harness({ adapter, config: { provider: 'test', model: 'm', minNewEpisodes: 1 } })
-    await seedRepeatedFact(test.memory, test.view, 'uses pnpm')
-
-    const outcome = await test.dream.run(test.session, test.view)
-
-    expect(outcome.status).toBe('completed')
-    expect(outcome.notes).toEqual(['chunk 0: no valid JSON plan in reply'])
-    expect(adapter.requests).toHaveLength(1)
-  })
-
-  it('keeps the notes of a zero-operation plan', async () => {
-    const adapter = new TextAdapter('{"notes":["all evidence is one-off noise"]}')
-    const test = await harness({ adapter, config: { provider: 'test', model: 'm', minNewEpisodes: 1 } })
-    await seedRepeatedFact(test.memory, test.view, 'uses pnpm')
-
-    const outcome = await test.dream.run(test.session, test.view)
-
-    expect(outcome.status).toBe('completed')
-    expect(outcome.notes).toEqual(['chunk 0: no operations planned', 'all evidence is one-off noise'])
-  })
-
-  it('counts every target in a processed chunk, not the chunk-size cap', async () => {
-    const adapter = new TextAdapter('{}')
+describe('background scheduling & per-workspace isolation', () => {
+  it('fires on turn/end in background, does not abort on turn/start, and posts lightweight notice', async () => {
+    const adapter = new ScriptedDreamAdapter([
+      {
+        delayMs: 30,
+        toolCalls: [{
+          id: 'c1',
+          name: 'dream_memory_save',
+          arguments: { scope: 'workspace', kind: 'fact', entity: 'ci', key: 'node', value: 'Requires Node 24.9+' },
+        }],
+      },
+      { text: 'Recorded Node version requirement.' },
+    ])
     const test = await harness({
       adapter,
-      config: { provider: 'test', model: 'm', minNewEpisodes: 1, maxTargetsPerChunk: 1, maxChunksPerRun: 1 },
+      config: { provider: 'test', model: 'm', enabled: true, minNewEpisodes: 2, minNewSessions: 10 },
     })
-    const workspace = test.view.workspace
-    if (workspace === undefined) throw new Error('view has no workspace')
-    const scope = { kind: 'workspace' as const, workspaceId: workspace.id, path: workspace.path }
-    // One record pair that is both a duplicate cluster and an identity conflict:
-    // the shared records keep the two targets in a single connected chunk.
-    await test.memory.remember({
-      owner: test.view.owner, scope, kind: 'constraint', entity: 'dream-test', key: 'call-timeout-ms',
-      value: 'The dream call timeout is 30000 milliseconds by default.',
-      status: 'active', pinned: false, source: { sessionId: SessionId('seed') },
-    })
-    await test.memory.remember({
-      owner: test.view.owner, scope, kind: 'constraint', entity: 'dream-test', key: 'call-timeout-limit-ms',
-      value: 'The dream call timeout is 120000 milliseconds by default.',
-      status: 'active', pinned: false, source: { sessionId: SessionId('seed') },
-    })
+    await seedEpisodes(test.memory, test.view, 2)
 
-    const outcome = await test.dream.run(test.session, test.view)
+    expect(await test.dream.isDue(test.view)).toBe(true)
+    turn(test.session, 'start')
+    turn(test.session, 'end')
+    await adapter.started.promise
 
-    expect(outcome.chunksTotal).toBe(1)
-    expect(outcome.chunksProcessed).toBe(1)
-    expect(outcome.targetsCovered).toBe(2)
-    expect(outcome.targetsPending).toBe(0)
-  })
-
-  it('reports a truncated model reply as a failed run', async () => {
-    class Truncating extends LlmAdapter {
-      override async *stream(): AsyncIterable<StreamChunk> {
-        yield { type: 'block-start', index: 0, blockType: 'text' }
-        yield { type: 'block-end', index: 0, block: { type: 'text', text: '{"pins":' } }
-        yield { type: 'finish', reason: { kind: 'max-tokens' } }
-      }
+    // Starting a new user turn must NOT abort the background dream!
+    turn(test.session, 'start')
+    await flush(40)
+    // Wait until background run settles.
+    for (let i = 0; i < 40 && test.dream.isRunning; i++) {
+      await new Promise(resolve => setTimeout(resolve, 10))
     }
-    const test = await harness({ adapter: new Truncating(), config: { provider: 'test', model: 'm', minNewEpisodes: 1 } })
-    await seedRepeatedFact(test.memory, test.view, 'uses pnpm')
 
-    const outcome = await test.dream.run(test.session, test.view)
-
-    expect(outcome.status).toBe('failed')
-    expect(outcome.reason).toContain('max-tokens')
+    expect(test.dream.isRunning).toBe(false)
+    expect(test.dream.getWorkspaceState(test.view).lastRunAt).toBeGreaterThan(0)
+    const notices = test.session.snapshotEvents().filter(e => e.type === 'user/message')
+    expect(notices).toHaveLength(1)
+    expect(JSON.stringify(notices[0])).toContain('Dreaming improved 1 memories')
   })
 
-  it('completes an empty worklist without calling the model', async () => {
-    const adapter = new TextAdapter('{}')
-    const test = await harness({ adapter, config: { provider: 'test', model: 'm', minNewEpisodes: 1 } })
-    const workspace = test.view.workspace
-    if (workspace === undefined) throw new Error('view has no workspace')
-    await test.memory.rememberEpisode({
-      owner: test.view.owner,
-      scope: { kind: 'project', workspaceId: workspace.id, path: workspace.path },
-      kind: 'summary',
-      type: 'summary',
-      title: 'Tidied the workspace',
-      narrative: 'Nothing durable beyond what records already state.',
-      facts: [],
-      fingerprint: 'summary-1',
-      source: { sessionId: test.session.id },
-    })
+  it('nudges a narrating model on step 1 and skips without consuming cooldown if no tool is ever called', async () => {
+    // Recovers after step-1 narration nudge.
+    const recovering = new ScriptedDreamAdapter([
+      { text: "I'll start by orienting myself with the memory overview." },
+      { toolCalls: [{ id: 'c1', name: 'dream_memory_overview', arguments: {} }] },
+      { text: 'Memory already clean.' },
+    ])
+    const test1 = await harness({ adapter: recovering, config: { provider: 'test', model: 'm', enabled: false } })
+    const out1 = await test1.dream.run(test1.session, test1.view, { manual: true })
+    expect(out1.status).toBe('completed')
+    expect(out1.toolCalls).toBe(1)
+    expect(test1.dream.getWorkspaceState(test1.view).lastRunAt).toBeGreaterThan(0)
 
-    const outcome = await test.dream.run(test.session, test.view)
-
-    expect(outcome.status).toBe('completed')
-    expect(outcome.chunksTotal).toBe(0)
-    expect(outcome.notes).toEqual([])
-    expect(adapter.requests).toHaveLength(0)
-    expect(test.dream.getCursor().lastRunAt).toBeGreaterThan(0)
+    // Still refuses to call tools after nudge -> skipped, lock rolled back, cooldown untouched.
+    const stubborn = new ScriptedDreamAdapter([
+      { text: "I'll start by orienting myself." },
+      { text: 'Still just narrating.' },
+    ])
+    const test2 = await harness({ adapter: stubborn, config: { provider: 'test', model: 'm', enabled: false } })
+    const out2 = await test2.dream.run(test2.session, test2.view, { manual: true })
+    expect(out2.status).toBe('skipped')
+    expect(out2.reason).toBe('no tool calls issued')
+    expect(test2.dream.getWorkspaceState(test2.view).lastRunAt).toBe(0)
   })
 
-  it('continues from the saved chunk and records token usage', async () => {
-    class UsageAdapter extends LlmAdapter {
-      calls = 0
-      override async *stream(): AsyncIterable<StreamChunk> {
-        this.calls += 1
-        yield { type: 'block-start', index: 0, blockType: 'text' }
-        yield { type: 'block-end', index: 0, block: { type: 'text', text: '{}' } }
-        yield { type: 'usage', usage: { inputTokens: 11, outputTokens: 3, cacheReadTokens: 2 } }
-        yield { type: 'finish', reason: { kind: 'stop' } }
-      }
-    }
-    const adapter = new UsageAdapter()
+  it('tracks consolidation gates independently per workspace', async () => {
+    const adapter = new ScriptedDreamAdapter([
+      { toolCalls: [{ id: 'c1', name: 'dream_memory_overview', arguments: {} }] },
+      { text: 'Workspace A clean.' },
+      { toolCalls: [{ id: 'c2', name: 'dream_memory_overview', arguments: {} }] },
+      { text: 'Workspace B clean.' },
+    ])
     const test = await harness({
       adapter,
-      config: { provider: 'test', model: 'm', minNewEpisodes: 1, maxChunksPerRun: 1, maxTargetsPerChunk: 1 },
+      config: { provider: 'test', model: 'm', enabled: true, minNewEpisodes: 1, minIntervalHours: 24 },
     })
-    await seedRepeatedFact(test.memory, test.view, 'uses pnpm')
-    await seedRepeatedFact(test.memory, test.view, 'runs the linter')
-    await seedRepeatedFact(test.memory, test.view, 'installs with pnpm')
+    const dirB = await makeTempDir('memory-dream-ws-b-')
+    const sessionB = test.ctx.sessions.create(SessionId('dream-session-b'), { meta: { cwd: dirB } })
+    const accessB = await test.memory.accessOf(sessionB)
+    if (accessB.kind !== 'available') throw new Error('workspace B unavailable')
 
-    const first = await test.dream.run(test.session, test.view)
-    expect(first.chunksTotal).toBeGreaterThan(1)
-    expect(first.chunksProcessed).toBe(1)
-    expect(first.targetsCovered).toBe(1)
-    expect(first.targetsPending).toBe(2)
-    expect(first.inputTokens).toBe(13)
-    expect(first.outputTokens).toBe(3)
-    expect(test.dream.getCursor().index).toBe(1)
+    await seedEpisodes(test.memory, test.view, 1)
+    await seedEpisodes(test.memory, accessB.view, 1)
 
-    const second = await test.dream.run(test.session, test.view)
-    expect(second.chunksProcessed).toBe(1)
-    expect(test.dream.getCursor().index).toBe(2)
-
-    const third = await test.dream.run(test.session, test.view)
-    expect(third.chunksProcessed).toBe(1)
-    expect(third.targetsCovered).toBe(1)
-    expect(third.targetsPending).toBe(0)
-    expect(test.dream.getCursor().index).toBe(0)
-    expect(adapter.calls).toBe(3)
-  })
-})
-
-describe('resolveDreamLimits', () => {
-  it('applies the documented defaults when a field is absent', () => {
-    const limits = resolveDreamLimits({})
-    expect(limits).toEqual({
-      idleDelayMs: 20000,
-      maxTokens: 1500,
-      maxTokensPerChunk: 4000,
-      timeoutMs: 30000,
-      maxTargetsPerChunk: 12,
-      maxPlanOps: 12,
-      maxChunksPerRun: 1,
-      minIntervalHours: 24,
-      minNewEpisodes: 8,
-      staleCandidateDays: 30,
-      minRepeatedFactEvidence: 2,
-      pinnedBudget: 20,
-      maxChainChars: 10000,
-      safetyTokens: 500,
-    })
+    // Run workspace A -> A enters cooldown, B remains due!
+    const outA = await test.dream.run(test.session, test.view, { manual: true })
+    expect(outA.status).toBe('completed')
+    const statusA = await test.dream.getStatus(test.view)
+    const statusB = await test.dream.getStatus(accessB.view)
+    expect(statusA.due).toBe(false)
+    expect(statusA.reason).toBe('interval')
+    expect(statusB.due).toBe(true)
+    expect(statusB.reason).toBe('due')
   })
 
-  it('reads Loader-published volatile references', () => {
-    const limits = resolveDreamLimits({
-      idleDelayMs: { get: () => 5000 },
-      maxTokens: { get: () => 999 },
-      enabled: { get: () => false },
-    })
-    expect(limits.idleDelayMs).toBe(5000)
-    expect(limits.maxTokens).toBe(999)
-  })
-})
+  it('offers its live form to the settings service', async () => {
+    const test = await harness({ config: { provider: 'test', model: 'm', enabled: false } })
 
-describe('configuration', () => {
-  it('rejects a route that names only one half', () => {
-    expect(() => new MemoryDreamService(new Context(), { provider: 'test' }))
-      .toThrow('memory-dream: provider and model must be supplied together')
-  })
-})
-
-describe('run records', () => {
-  it('logs the rendered input, replies, and bounded outcome', async () => {
-    const reply = JSON.stringify({ notes: ['Nothing to change.'] })
-    const adapter = new TextAdapter(reply)
-    const test = await harness({ adapter, config: { provider: 'test', model: 'm', minNewEpisodes: 1 } })
-    await seedRepeatedFact(test.memory, test.view, 'uses pnpm')
-
-    await test.dream.run(test.session, test.view)
-
-    const records = runRecords(test.session)
-    expect(records).toHaveLength(1)
-    expect(records[0]).toMatchObject({
-      route: { provider: 'test', model: 'm' },
-      replies: [reply],
-      maxTokens: 1500,
-    })
-    expect(records[0]!.input).toContain('## target:')
-    expect(records[0]!.outcome.status).toBe('completed')
-  })
-})
-
-describe('model failures', () => {
-  it('reports a provider error finish as a failed run with its reason', async () => {
-    class Erroring extends LlmAdapter {
-      override async *stream(): AsyncIterable<StreamChunk> {
-        yield { type: 'block-start', index: 0, blockType: 'text' }
-        yield { type: 'finish', reason: { kind: 'error', failure: { message: 'provider exploded', code: 'UNKNOWN' } } }
-      }
+    // The harness also mounts the memory service over the same stub, so every call it
+    // received must be a real form presentation: `{}` over an owner with a disposer.
+    expect(test.settingsConfigure).toHaveBeenCalled()
+    for (const [presentation, owner] of test.settingsConfigure.mock.calls as [unknown, { dispose?: unknown }][]) {
+      expect(presentation).toEqual({})
+      expect(typeof owner.dispose).toBe('function')
     }
-    const test = await harness({ adapter: new Erroring(), config: { provider: 'test', model: 'm', minNewEpisodes: 1 } })
-    await seedRepeatedFact(test.memory, test.view, 'uses pnpm')
 
-    const outcome = await test.dream.run(test.session, test.view)
-
-    expect(outcome.status).toBe('failed')
-    expect(outcome.reason).toBe('provider exploded')
+    // Unmounting the entry withdraws its form together with the fiber.
+    await test.dreamFiber.dispose()
   })
 
-  it('reports a deadline as a failed run', async () => {
-    class Slow extends LlmAdapter {
-      override async *stream(options: GenerateOptions): AsyncIterable<StreamChunk> {
-        await new Promise((_resolve, reject) => {
-          const signal = options.signal
-          if (signal === undefined) return
-          signal.addEventListener('abort', () => { reject(signal.reason as Error) }, { once: true })
-        })
-        yield { type: 'finish', reason: { kind: 'stop' } }
-      }
-    }
-    fakeTimers()
+  it('opens legacy v1 global-only tomato_memory_dreams storage without error', async () => {
+    const test = await harness({ config: { provider: 'test', model: 'm', enabled: false } })
+    // Dispose first service and reopen over the same pool.
+    await test.dreamFiber.dispose()
+    const fiber2 = await test.ctx.plugin(MemoryDreamService, { provider: 'test', model: 'm', enabled: false })
+    expect(test.ctx.memoryDream.getCursor().lastRunAt).toBe(0)
+    await fiber2.dispose()
+  })
+
+  it('aborts in-flight background consolidation cleanly on plugin disposal', async () => {
+    const hanging = new ScriptedDreamAdapter([{ hang: true }])
     const test = await harness({
-      adapter: new Slow(),
-      config: { provider: 'test', model: 'm', minNewEpisodes: 1, timeoutMs: 5000 },
+      adapter: hanging,
+      config: { provider: 'test', model: 'm', enabled: true, minNewEpisodes: 1 },
     })
-    await seedRepeatedFact(test.memory, test.view, 'uses pnpm')
+    await seedEpisodes(test.memory, test.view, 1)
+    turn(test.session, 'end')
+    await hanging.started.promise
+    expect(test.dream.isRunning).toBe(true)
 
-    const pending = test.dream.run(test.session, test.view)
-    await vi.advanceTimersByTimeAsync(5000)
-    const outcome = await pending
-
-    expect(outcome.status).toBe('failed')
-    expect(outcome.reason).toBeDefined()
+    const warn = vi.spyOn(test.ctx.logger, 'warn')
+    await test.dreamFiber.dispose()
+    expect(warn).not.toHaveBeenCalled()
   })
-})
-describe('lookups that cannot produce a view', () => {
-  it('does not arm when no account can read memory', async () => {
-    fakeTimers()
-    const test = await harness({ config: { minNewEpisodes: 1, idleDelayMs: 1000 } })
-    vi.spyOn(test.memory, 'accessOf').mockResolvedValueOnce({ kind: 'sign-in-required' })
-    turn(test.session, 'start')
+
+  it('covers edge paths: reasoningEffort, volatile config, pre-aborted signal, lock contention, profile-only run, and live header fallback', async () => {
+    const adapter = new ScriptedDreamAdapter([
+      { toolCalls: [{ id: 'c0', name: 'dream_memory_overview', arguments: {} }] },
+      { text: '' }, // empty text with 0 mutations -> fallback summary
+      { toolCalls: [{ id: 'c1', name: 'dream_memory_save', arguments: { scope: 'profile', kind: 'fact', entity: 'u', key: 'k', value: 'v' } }] },
+      { text: '' }, // empty text with 1 mutation -> count fallback summary
+      { finish: { kind: 'aborted', failure: { code: 'TIMEOUT', message: 'deadline exceeded' } } },
+    ])
+    const volatile = (v: unknown) => ({ get: () => v }) as never
+    const test = await harness({
+      adapter,
+      withLockDir: false,
+      config: {
+        enabled: volatile(false),
+        provider: volatile('test'),
+        model: volatile('m'),
+        reasoningEffort: volatile('low'),
+      },
+    })
+
+    // Provide tomatoHomePath so resolveLockPath exercises the homePath branch.
+    const lockHome = await makeTempDir('dream-home-')
+    test.ctx.provide('tomatoHomePath' as never, ((...segments: string[]) => `${lockHome}/${segments.join('/')}`) as never)
+
+    // Pre-aborted signal skips immediately.
+    const aborted = new AbortController()
+    aborted.abort()
+    const preAborted = await test.dream.run(test.session, test.view, { manual: true, signal: aborted.signal })
+    expect(preAborted.status).toBe('skipped')
+    expect(preAborted.reason).toBe('cancelled')
+
+    // Profile-only view (no workspace) works cleanly.
+    expect(test.dream.getWorkspaceState({ owner: test.view.owner })).toEqual({ lastRunAt: 0, watermark: 0 })
+    expect(workspaceStateKey({ owner: test.view.owner })).toBeUndefined()
+    const profStatus = await test.dream.getStatus({ owner: test.view.owner })
+    expect(profStatus.reason).toBe('no-workspace')
+
+    const profRun1 = await test.dream.run(test.session, { owner: test.view.owner }, { manual: true })
+    expect(profRun1.status).toBe('completed')
+    expect(profRun1.summary).toContain('Memory already clean')
+
+    const profRun2 = await test.dream.run(test.session, { owner: test.view.owner }, { manual: true })
+    expect(profRun2.status).toBe('completed')
+    expect(profRun2.summary).toContain('Completed 1 memory operation')
+
+    // Non-cancelled abort finish reports failed (also exercise workspace-less failed state branch).
+    const timedOut = await test.dream.run(test.session, { owner: test.view.owner }, { manual: true })
+    expect(timedOut.status).toBe('failed')
+    expect(timedOut.reason).toBe('deadline exceeded')
+
+    // Background trigger when disabled does nothing.
     turn(test.session, 'end')
     await flush()
-    await vi.advanceTimersByTimeAsync(60_000)
 
-    expect(vi.getTimerCount()).toBe(0)
-  })
+    // Lock held by another process skips run.
+    const { tryAcquireConsolidationLock } = await import('../src/lock.ts')
+    const lp = lockPathForKey(`${lockHome}/memory/locks`, workspaceStateKey(test.view)!)
+    const other = await tryAcquireConsolidationLock(lp, { staleMs: 60_000 })
+    const lockedOut = await test.dream.run(test.session, test.view, { manual: true })
+    expect(lockedOut.status).toBe('skipped')
+    expect(lockedOut.reason).toContain('lock held')
+    await other!.rollback()
 
-  it('does not arm when the view lookup throws', async () => {
-    fakeTimers()
-    const test = await harness({ config: { minNewEpisodes: 1, idleDelayMs: 1000 } })
-    vi.spyOn(test.memory, 'accessOf').mockRejectedValueOnce(new Error('storage unavailable'))
-    turn(test.session, 'start')
-    turn(test.session, 'end')
+    // Format notice with empty summary.
+    expect(formatDreamNotice({
+      status: 'completed', applyMode: 'full', steps: 1, toolCalls: 1,
+      mutations: [{ kind: 'save', status: 'applied', detail: 'ok' }],
+      summary: '   ', inputTokens: 1, outputTokens: 1,
+      modelRoute: { provider: 'test', model: 'm' },
+    })).toBe('Dreaming improved 1 memories (1 updated)')
+
+    // Session query snapshot without a request/header skips cleanly.
+    const adapter2 = new ScriptedDreamAdapter([
+      { toolCalls: [{ id: 'c-live', name: 'dream_memory_overview', arguments: {} }] },
+      { text: 'ok' },
+    ])
+    const test2 = await harness({ adapter: adapter2, withLockDir: false, config: { enabled: true, minNewEpisodes: 100 } })
+    test2.query.snapshots.set(String(test2.session.id), {
+      session: { id: test2.session.id, createdAt: Date.now(), cwd: test2.directory, version: 4, isSeeded: false },
+      inheritedEventCount: SessionLogOffset(0),
+      events: [],
+    })
+    const noHeaderOut = await test2.dream.run(test2.session, test2.view, { manual: true })
+    expect(noHeaderOut.status).toBe('skipped')
+    expect(noHeaderOut.reason).toBe('no model route available')
+
+    // Populate snapshot with a valid request/header for subsequent runs on test2.
+    test2.session.append('request/header', { header: { config: { provider: 'test', model: 'live-m' } }, reason: 'initial' })
+    test2.query.snapshots.set(String(test2.session.id), {
+      session: { id: test2.session.id, createdAt: Date.now(), cwd: test2.directory, version: 4, isSeeded: false },
+      inheritedEventCount: SessionLogOffset(0),
+      events: [...test2.session.snapshotEvents()],
+    })
+    const liveOut = await test2.dream.run(test2.session, test2.view, { manual: true })
+    expect(liveOut.status).toBe('completed')
+    expect(liveOut.modelRoute.model).toBe('live-m')
+
+    // Background trigger when not due records scan throttle and skips.
+    turn(test2.session, 'end')
     await flush()
-    await vi.advanceTimersByTimeAsync(60_000)
-
-    expect(vi.getTimerCount()).toBe(0)
-  })
-})
-
-describe('idle tick guards', () => {
-  it('skips a run that is no longer due', async () => {
-    fakeTimers()
-    const adapter = new TextAdapter('{}')
-    const test = await harness({ adapter, config: { provider: 'test', model: 'm', minNewEpisodes: 1, idleDelayMs: 500 } })
-    await seedRepeatedFact(test.memory, test.view, 'uses pnpm')
-    turn(test.session, 'start')
-    turn(test.session, 'end')
-    await settleArm()
-    await vi.advanceTimersByTimeAsync(500)
-    expect(adapter.requests).toHaveLength(1)
-
-    turn(test.session, 'start')
-    turn(test.session, 'end')
-    await settleArm()
-    await vi.advanceTimersByTimeAsync(500)
-
-    expect(adapter.requests).toHaveLength(1)
-  })
-
-  it('contains a run that throws instead of leaving an unhandled rejection', async () => {
-    fakeTimers()
-    const test = await harness({ config: { provider: 'test', model: 'm', minNewEpisodes: 1, idleDelayMs: 500 } })
-    await seedRepeatedFact(test.memory, test.view, 'uses pnpm')
-    vi.spyOn(test.dream, 'run').mockRejectedValueOnce(new Error('consolidation crashed'))
-    turn(test.session, 'start')
-    turn(test.session, 'end')
-    await settleArm()
-    await vi.advanceTimersByTimeAsync(500)
+    // Background trigger when accessOf throws or returns no workspace is safely contained.
+    vi.spyOn(test2.memory, 'accessOf').mockRejectedValueOnce(new Error('boom'))
+    turn(test2.session, 'end')
+    await flush()
+    vi.spyOn(test2.memory, 'accessOf').mockResolvedValueOnce({ kind: 'sign-in-required' })
+    turn(test2.session, 'end')
+    await flush()
+    vi.spyOn(test2.memory, 'accessOf').mockResolvedValueOnce({ kind: 'available', view: { owner: test2.view.owner } })
+    turn(test2.session, 'end')
     await flush()
 
-    expect(test.dream.getCursor().lastRunAt).toBe(0)
-  })
-})
+    // Throwing prepareCall inside run() is caught as failed.
+    vi.spyOn(test2.ctx.llm, 'prepareCall').mockRejectedValueOnce(new Error('prepare boom'))
+    const failRun = await test2.dream.run(test2.session, test2.view, { manual: true })
+    expect(failRun.status).toBe('failed')
+    expect(failRun.reason).toBe('prepare boom')
 
-describe('dreamCall', () => {
-  /** Minimal call options over the harness context. */
-  function options(overrides: Partial<Parameters<typeof dreamCall>[1]> = {}) {
-    return {
-      provider: 'test',
-      model: 'm',
-      maxTokens: 500,
-      timeoutMs: 5000,
-      input: 'consolidate',
-      knownIds: new Set<string>(),
-      maxPlanOps: 5,
-      signal: new AbortController().signal,
-      ...overrides,
-    }
-  }
+    // Throwing prepareCall with non-Error value and throwing during run setup.
+    vi.spyOn(test2.ctx.llm, 'prepareCall').mockRejectedValueOnce('raw string err')
+    const failStr = await test2.dream.run(test2.session, test2.view, { manual: true })
+    expect(failStr.status).toBe('failed')
+    expect(failStr.reason).toBe('raw string err')
 
-  it('reports a rejected prepare as a failed call', async () => {
-    const test = await harness()
-    vi.spyOn(test.ctx.llm, 'prepareCall').mockRejectedValueOnce(new Error('route missing'))
+    // Background run with zero mutations stays silent (no notice).
+    const silentAdapter = new ScriptedDreamAdapter([{ text: 'All good.' }])
+    const test3 = await harness({ adapter: silentAdapter, config: { provider: 'test', model: 'm', enabled: true, minNewEpisodes: 1 } })
+    await seedEpisodes(test3.memory, test3.view, 1)
+    turn(test3.session, 'end')
+    await silentAdapter.started.promise
+    await flush()
+    expect(test3.session.snapshotEvents().filter(e => e.type === 'user/message')).toHaveLength(0)
 
-    const result = await dreamCall(test.ctx, options())
+    // Throwing inside maybeTriggerBackground logs warning cleanly.
+    const warn = vi.spyOn(test3.ctx.logger, 'warn')
+    vi.spyOn(test3.query, 'listSessions').mockRejectedValueOnce(new Error('list boom'))
+    const test4 = await harness({ config: { provider: 'test', model: 'm', enabled: true, minNewEpisodes: 1 } })
+    const warn4 = vi.spyOn(test4.ctx.logger, 'warn')
+    vi.spyOn(test4.query, 'listSessions').mockRejectedValueOnce(new Error('list boom'))
+    turn(test4.session, 'end')
+    await flush()
+    expect(warn4).toHaveBeenCalled()
+    void warn
 
-    expect(result).toMatchObject({ status: 'failed', reason: 'route missing' })
-  })
-
-  it('stringifies a rejection that is not an Error', async () => {
-    const test = await harness()
-    vi.spyOn(test.ctx.llm, 'prepareCall').mockRejectedValueOnce('boom')
-
-    const result = await dreamCall(test.ctx, options())
-
-    expect(result).toMatchObject({ status: 'failed', reason: 'boom' })
-  })
-
-  it('ignores non-text blocks and keeps the reply text', async () => {
-    class Reasoned extends LlmAdapter {
-      override async *stream(): AsyncIterable<StreamChunk> {
-        yield { type: 'block-start', index: 0, blockType: 'reasoning' }
-        yield { type: 'block-end', index: 0, block: { type: 'reasoning', text: 'thinking' } }
-        yield { type: 'block-start', index: 1, blockType: 'text' }
-        yield { type: 'block-end', index: 1, block: { type: 'text', text: '{}' } }
-        yield { type: 'finish', reason: { kind: 'stop' } }
-      }
-    }
-    const test = await harness({ adapter: new Reasoned() })
-
-    const result = await dreamCall(test.ctx, options())
-
-    expect(result.status).toBe('empty')
-    expect(result).toMatchObject({ reply: '{}' })
-  })
-
-  it('records usage that carries no cached-input count', async () => {
-    class UsageOnly extends LlmAdapter {
-      override async *stream(): AsyncIterable<StreamChunk> {
-        yield { type: 'block-start', index: 0, blockType: 'text' }
-        yield { type: 'block-end', index: 0, block: { type: 'text', text: '{}' } }
-        yield { type: 'usage', usage: { inputTokens: 7, outputTokens: 2 } }
-        yield { type: 'finish', reason: { kind: 'stop' } }
-      }
-    }
-    const test = await harness({ adapter: new UsageOnly() })
-
-    const result = await dreamCall(test.ctx, options())
-
-    expect(result.status).toBe('empty')
-    expect(result.usage).toEqual({ inputTokens: 7, outputTokens: 2 })
+    // Throwing inside run() outer try (e.g., listSessions / resolveEffectiveRoute not caught or lock throw).
+    const badLockDir = await makeTempDir('dream-bad-lock-')
+    const test5 = await harness({ config: { provider: 'test', model: 'm', enabled: false, lockDir: `${badLockDir}/file-blocker` } })
+    const { writeFile } = await import('node:fs/promises')
+    await writeFile(`${badLockDir}/file-blocker`, 'not a dir', 'utf8')
+    const lockErr = await test5.dream.run(test5.session, test5.view, { manual: true })
+    expect(lockErr.status).toBe('failed')
   })
 })

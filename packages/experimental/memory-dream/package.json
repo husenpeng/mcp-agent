@@ -25,7 +25,14 @@
       "default": "./lib/types/types.js"
     }
   },
-  "files": ["lib/index.js", "lib/types/**/*.js", "lib/types/**/*.d.ts", "lib/types/**/*.d.ts.map", "lib/**/*.js.map", "src"],
+  "files": [
+    "lib/index.js",
+    "lib/types/**/*.js",
+    "lib/types/**/*.d.ts",
+    "lib/types/**/*.d.ts.map",
+    "lib/**/*.js.map",
+    "src"
+  ],
   "license": "MIT",
   "peerDependencies": {
     "@tomato/agent": "workspace:*",
@@ -35,10 +42,12 @@
     "@tomato/llm": "workspace:*",
     "@tomato/session": "workspace:*",
     "@tomato/session-query": "workspace:*",
+    "@tomato/settings": "workspace:*",
     "@tomato/storage-domain": "workspace:*",
     "@tomato/timeout": "workspace:*"
   },
   "dependencies": {
+    "@tomato/branded": "workspace:*",
     "@tomato/schemastery": "workspace:~",
     "zod": "4.6.6"
   },
@@ -51,6 +60,7 @@
     "@tomato/llm": "workspace:*",
     "@tomato/session": "workspace:*",
     "@tomato/session-query": "workspace:*",
+    "@tomato/settings": "workspace:*",
     "@tomato/storage": "workspace:*",
     "@tomato/storage-domain": "workspace:*",
     "@tomato/timeout": "workspace:*"

@@ -1,6 +1,6 @@
 {
   "meta": {
     "title": "Memory dream",
-    "description": "Consolidate memory offline: collect a session window, backfill missing summaries, integrate across sessions, and curate the injection layer."
+    "description": "Background four-phase memory consolidation agent per workspace: orient, gather signal from episodes and codebase, consolidate directly, and prune."
   }
 }
