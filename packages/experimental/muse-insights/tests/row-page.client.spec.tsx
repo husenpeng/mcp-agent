@@ -10,7 +10,7 @@ import type {
 import type { GlobalStandardProps } from '@tomato/client-ui-slots'
 import { en } from '../src/client/locales.ts'
 import { RowConfigPage, type RowConfigPageProps } from '../src/client/RowConfigPage.tsx'
-import { FOCUS_ROW, MEMORY_ROW, ROW_PAGES, RowFormController, TOOL_MEMORY_ROW, type RowPage } from '../src/client/row-form.ts'
+import { DREAM_ROW, FOCUS_ROW, MEMORY_ROW, ROW_PAGES, RowFormController, TOOL_MEMORY_ROW, type RowPage } from '../src/client/row-form.ts'
 import { MuseRouteCatalog, type PiAiSection } from '../src/client/route-catalog.ts'
 
 afterEach(cleanup)
@@ -85,8 +85,8 @@ function renderPage(row: string, value: Record<string, unknown>, options: { user
 }
 
 describe('row configuration records', () => {
-  it('pages the three schema rows in goal order and never the insights row it pages itself', () => {
-    expect(ROW_PAGES.map(entry => entry.row)).toEqual([MEMORY_ROW, TOOL_MEMORY_ROW, FOCUS_ROW])
+  it('pages the four schema rows in goal order and never the insights row it pages itself', () => {
+    expect(ROW_PAGES.map(entry => entry.row)).toEqual([MEMORY_ROW, TOOL_MEMORY_ROW, DREAM_ROW, FOCUS_ROW])
   })
 
   it('spells every label and hint the English dictionary needs', () => {
@@ -146,6 +146,35 @@ describe('RowConfigPage', () => {
     fireEvent.click(screen.getByRole('button', { name: en['config.save'] }))
     await vi.waitFor(() => { expect(served.mutate).toHaveBeenCalledTimes(2) })
     expect(served.mutate.mock.calls[1]?.[0]).toEqual([{ op: 'unset', path: ['capture'] }])
+  })
+
+  it('renders the dreaming gates, route, and budget, and writes a changed gate', async () => {
+    const { served, controller } = renderPage(DREAM_ROW, {
+      enabled: true,
+      applyMode: 'full',
+      minIntervalHours: 24,
+      minNewSessions: 5,
+      minNewEpisodes: 8,
+      provider: 'blueai',
+      model: 'DeepSeek-V4.1-Flash-1017',
+      maxSteps: 12,
+      maxTotalTokens: 60_000,
+      timeoutMs: 180_000,
+    })
+
+    expect(screen.getByRole('heading', { name: en['row.dream.schedule'] })).toBeTruthy()
+    expect(screen.getByRole('heading', { name: en['row.dream.route'] })).toBeTruthy()
+    expect(screen.getByRole('heading', { name: en['row.dream.budget'] })).toBeTruthy()
+    expect(controller.groups).toBe(page(DREAM_ROW).sections)
+    expect(screen.getByRole<HTMLInputElement>('switch', { name: en['row.dream.enabled'] }).getAttribute('aria-checked')).toBe('true')
+    expect(screen.getByLabelText<HTMLInputElement>(en['row.dream.applyMode']).value).toBe('full')
+    expect(screen.getByLabelText<HTMLSelectElement>(en['config.provider']).value).toBe('blueai')
+    expect(screen.getByLabelText<HTMLSelectElement>(en['config.model']).value).toBe('DeepSeek-V4.1-Flash-1017')
+
+    fireEvent.change(screen.getByLabelText(en['row.dream.minNewEpisodes']), { target: { value: '12' } })
+    fireEvent.click(screen.getByRole('button', { name: en['config.save'] }))
+    await vi.waitFor(() => { expect(served.mutate).toHaveBeenCalledTimes(1) })
+    expect(served.mutate.mock.calls[0]).toEqual([[{ op: 'set', path: ['minNewEpisodes'], value: 12 }], 7])
   })
 
   it('stages wildcard patterns separated by commas or spaces and clears an empty list', async () => {

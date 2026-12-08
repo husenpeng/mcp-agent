@@ -3,7 +3,7 @@ description: "Optional Robot Crew layer: crew providers, Remote controller, agen
 kind: "package-bundle"
 ---
 
-# @tomato/experimental-robot-crew-bundle
+# @tomato/robot-crew-bundle
 
 English | [中文](README.zh.md)
 

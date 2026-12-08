@@ -60,22 +60,33 @@ export function createInsightsController(host: InsightsControllerHost, source: I
   let polling = false
   let nextNoticeId = 0
   let waitingForSession: (() => void) | undefined
-
+  // A storage failure (private mode, cleared site data, another origin) would
+  // otherwise reset the persisted cooldown to zero and re-announce on every
+  // poll, which reads as a minutes-long popup interval. These session-local
+  // stamps keep the cooldown even when the durable copy cannot be written.
+  let recapShownAt = 0
+  let reminderShownAt = 0
+  let storageWritable = true
 
   const consider = (snapshot: MuseInsightsSnapshot): void => {
     if (isDisposed() || !snapshot.available) return
     if (source.hooks.insights.getSnapshot().notice !== null) return
     const now = Date.now()
     const memory = readNoticeMemory()
-    if (snapshot.recap !== null && now - memory.lastRecapNoticeAt >= snapshot.noticeIntervalMs) {
+    const lastRecapNoticeAt = storageWritable ? memory.lastRecapNoticeAt : Math.max(memory.lastRecapNoticeAt, recapShownAt)
+    const lastReminderAt = storageWritable ? memory.lastReminderAt : Math.max(memory.lastReminderAt, reminderShownAt)
+    if (snapshot.recap !== null && now - lastRecapNoticeAt >= snapshot.noticeIntervalMs) {
       source.actions.showNotice({ id: ++nextNoticeId, kind: 'recap', recap: snapshot.recap })
-      writeNoticeMemory({ lastRecapNoticeAt: now, lastReminderAt: memory.lastReminderAt })
+      recapShownAt = now
+      storageWritable = writeNoticeMemory({ lastRecapNoticeAt: now, lastReminderAt: memory.lastReminderAt })
       return
     }
     if (snapshot.unfinished.tasks.length === 0) return
-    if (now - memory.lastReminderAt < snapshot.noticeIntervalMs) return
+    const taskIntervalMs = snapshot.taskNoticeIntervalMs ?? snapshot.noticeIntervalMs
+    if (now - lastReminderAt < taskIntervalMs) return
     source.actions.showNotice({ id: ++nextNoticeId, kind: 'unfinished', tasks: snapshot.unfinished.tasks })
-    writeNoticeMemory({ lastRecapNoticeAt: memory.lastRecapNoticeAt, lastReminderAt: now })
+    reminderShownAt = now
+    storageWritable = writeNoticeMemory({ lastRecapNoticeAt: memory.lastRecapNoticeAt, lastReminderAt: now })
   }
 
   const poll = async (): Promise<void> => {

@@ -115,6 +115,7 @@ class FakeRooms extends Rooms {
   override async relaxOnce(): Promise<Room> { throw new Error('not used') }
   override async endEpisode(): Promise<Room> { throw new Error('not used') }
   override async approve(): Promise<Room> { throw new Error('not used') }
+  override async remove(): Promise<void> { throw new Error('not used') }
 }
 
 interface StubAgent {

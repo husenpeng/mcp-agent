@@ -45,6 +45,7 @@ const goalSchema = z.object({
   successCriteria: z.array(nonBlank),
   triggers: z.array(triggerSchema),
   model: modelSchema.optional(),
+  maxOutputTokens: z.number().int().positive().optional(),
   strategy: z.union([z.enum(['plan', 'loop']), z.object({ workflow: nonBlank }).strict()]),
   stopConditions: z.array(nonBlank),
   failurePolicy: z.enum(['retry', 'pause', 'fail', 'escalate']),

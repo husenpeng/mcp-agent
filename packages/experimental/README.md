@@ -52,6 +52,8 @@ Promotion requires a named product role, documented public behavior and limitati
 | [`tool-robot`](tool-robot/README.md) | Model-facing `robot_create` tool that publishes and instantiates a robot from the four basic fields | — |
 | [`focus`](focus/README.md) | Goal-round failure ledger, repeated-failure reminders, and per-tool approval | — |
 | [`evolve-detector`](evolve-detector/README.md) | Deterministic self-evolution signals: unresolved repeated tool failures, skill loads, and per-turn skill outcomes | — |
+| [`evolve-curator`](evolve-curator/README.md) | Model-driven self-evolution: skill candidates from unresolved failures, user profile consolidation, `/evolve` | `ctx.evolveCurator` |
+| [`client-ui-evolve-issues`](client-ui-evolve-issues/README.md) | Open-issue worklist at the top of the Trajectory view with Ignore and Fix | `ctx.evolveIssues` |
 | [`muse-insights`](muse-insights/README.md) | Daily work recaps and proactive unfinished-task analysis across Sessions | `ctx.museInsights` |
 | [`muse-bundle`](muse-bundle/README.md) | Default-disabled bundle of profile and workspace memory, goal focus, and daily insights | — |
 | [`ralph-bundle`](ralph-bundle/README.md) | Optional repeated delegation with an isolated workflow engine | — |

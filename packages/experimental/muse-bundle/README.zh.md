@@ -38,11 +38,11 @@ kind: "package-bundle"
 | `optional-memory` | [`@tomato/experimental-memory`](../memory/README.zh.md) | 基于 `tomato_memory` 存储域的 `ctx.memory`，先按所有者、再按画像或工作区隔离 |
 | `optional-embeddings-http` | [`@tomato/experimental-embeddings-http`](../embeddings-http/README.zh.md) | 默认开启的 OpenAI 兼容向量提供方，带可测试端点的配置页；端点不可达时检索保持词法匹配 |
 | `optional-tool-memory` | [`@tomato/experimental-tool-memory`](../tool-memory/README.zh.md) | 带查询扩展的 `memory_search`、`memory_get`、`memory_write`、`memory_forget`、`/memory`、画像、置顶与请求相关记忆注入、确定性的项目历史卡、回合后捕捉与相关情节索引 |
-| `optional-memory-dream` | [`@tomato/memory-dream`](../memory-dream/README.zh.md) | 空闲时的离线记忆整合，把合并、替换与提升存成待确认候选 |
+| `optional-memory-dream` | [`@tomato/memory-dream`](../memory-dream/README.zh.md) | 按工作区在后台运行的四阶段记忆整合智能体，负责去重、核验代码漂移、解决冲突与清理索引 |
 | `optional-focus` | [`@tomato/experimental-focus`](../focus/README.zh.md) | 目标轮次失败记录、重复失败提醒与可选的按工具审批 |
 | `optional-muse-insights` | [`@tomato/experimental-muse-insights`](../muse-insights/README.zh.md) | 每日回顾服务、未完成任务分析、一个全帧提示窗和右侧栏页面 |
 
-该配置包开启记忆工具的回合后 `capture`，因此每个包含人的文本的结束回合都会发一次有界辅助请求，记录该回合的总结与任何持久偏好；回合结束时产生的候选由对话内的记忆确认卡呈现，不需要额外模型轮次。dreaming 以 `candidates` 模式在空闲时运行：全部会话都没有进行中的轮次且静默一段时间后启动，新轮次一开始就中断。不需要额外请求的配置可以覆盖该行：
+该配置包开启记忆工具的回合后 `capture`，因此每个包含人的文本的结束回合都会发一次有界辅助请求，记录该回合的总结与任何持久偏好；回合结束时产生的候选由对话内的记忆确认卡呈现，不需要额外模型轮次。dreaming 以 `full` 模式按工作区在时间与活跃量门控满足后于后台运行，不被新轮次中断，并在改动记忆时写入一条轻量回执。不需要额外请求的配置可以覆盖该行：
 
 ```yaml
 - id: optional-tool-memory

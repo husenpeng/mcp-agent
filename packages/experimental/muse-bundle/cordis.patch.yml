@@ -20,14 +20,13 @@
         # cheap model where the conversation model is expensive.
         capture: true
 
-    # Dreaming consolidates while the Host is idle; a new turn aborts it.
-    # `candidates` records proposed changes for a person to confirm instead of
-    # rewriting active memory on its own.
+    # Dreaming runs a background four-phase consolidation agent per workspace
+    # once time and activity gates pass, applying changes directly.
     - id: optional-memory-dream
       name: '@tomato/memory-dream'
       config:
         enabled: true
-        applyMode: candidates
+        applyMode: full
 
     - id: optional-focus
       name: '@tomato/experimental-focus'
@@ -36,6 +35,16 @@
     # without a model. `/evolve scan` reads it; the second phase curates from it.
     - id: optional-evolve-detector
       name: '@tomato/evolve-detector'
+
+    # Phase two: a bounded model call turns the detector's rows into skill
+    # candidates under ~/.tomato/skills and consolidates the user profile.
+    # `/evolve` lives here; candidates wait for `/evolve accept`.
+    - id: optional-evolve-curator
+      name: '@tomato/evolve-curator'
+
+    # The Trajectory panel over the detector's issue rows: Ignore and Fix.
+    - id: ui-evolve-issues
+      name: '@tomato/client-ui-evolve-issues'
 
     - id: optional-muse-insights
       name: '@tomato/experimental-muse-insights'

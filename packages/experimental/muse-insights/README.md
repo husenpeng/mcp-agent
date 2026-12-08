@@ -35,6 +35,7 @@ The row needs `ctx.sessionQuery` with any query backend, `ctx.storageDomain`, an
 | Field | Default | Meaning |
 |---|---|---|
 | `recapNoticeMinutes` | `240` | Minutes between recap popups |
+| `taskNoticeMinutes` | `240` | Minutes between proactive unfinished-task reminders; independent of the recap popup interval |
 | `summaryIntervalMinutes` | `120` | Minutes between summary runs that fold new evidence into today's recap and refresh unfinished tasks |
 | `initialDelaySeconds` | `5` | Delay before the first background run after activation or a cadence change |
 | `lookbackDays` | `7` | Local days of Session creation and recaps retained as evidence |
@@ -48,7 +49,7 @@ The row needs `ctx.sessionQuery` with any query backend, `ctx.storageDomain`, an
 | `maxRecapDays` | `30` | Retained local days of recaps per owner |
 | `provider`, `model` | `blueai`, `DeepSeek-V4.1-Flash-1017` | Explicit recap route; the page offers the routes the Models page configures |
 
-The generated [configuration catalog](../../../docs/config-catalog.md#tomatoexperimental-muse-insights) is the exhaustive source for every accepted field. Every field is volatile: **Configure** on the row's page in Plugins edits them through the active profile's `cordis.patch.yml`, and the running service adopts the change without a remount — a changed cadence restarts only the background timers. The popup interval reaches the browser through each snapshot, so a save changes the notice cadence without a page reload.
+The generated [configuration catalog](../../../docs/config-catalog.md#tomatoexperimental-muse-insights) is the exhaustive source for every accepted field. Every field is volatile: **Configure** on the row's page in Plugins edits them through the active profile's `cordis.patch.yml`, and the running service adopts the change without a remount — a changed cadence restarts only the background timers. Both popup intervals reach the browser through each snapshot, so a save changes the notice cadence without a page reload; the unfinished-task reminder uses its own interval when the Host sends one.
 
 A field the row does not declare fails the row at load instead of falling back to a default, because the Loader merges undeclared keys into the resolved config without rejecting them. A row that still sets the retired `recapIntervalMinutes` or `taskIntervalMinutes` is refused with the name of the field that replaced it.
 

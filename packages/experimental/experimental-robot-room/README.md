@@ -24,7 +24,7 @@ The invariant behind every function here: **a member model can only propose a me
 <a id="use-this-package"></a>
 ## Use this package
 
-Use the specification helpers (`emptyRoomSpec`, `validateRoomSpec`, `requireRoomSpec`, `reviewSpecOf`, `ROOM_PRESETS`), the A2A v2 protocol (`createEnvelopeV2`, `roomSignature`, `clampText`), the admission and guard (`RoomGuard`, `routeHuman`, `wakeMatches`, `similarity`), the budget arithmetic (`grantFor`, `preflight`, `softLimitCrossed`), and the context builder (`buildMemberInput`, `visibleTo`, `unreadCount`). The `Rooms` service definition is the seam the provider implements; `work(room)` reads the tickets a room produced as `RoomWorkRecord` rows.
+Use the specification helpers (`emptyRoomSpec`, `validateRoomSpec`, `requireRoomSpec`, `reviewSpecOf`, `ROOM_PRESETS`), the A2A v2 protocol (`createEnvelopeV2`, `roomSignature`, `clampText`), the admission and guard (`RoomGuard`, `routeHuman`, `wakeMatches`, `similarity`), the budget arithmetic (`grantFor`, `preflight`, `softLimitCrossed`), and the context builder (`buildMemberInput`, `visibleTo`, `unreadCount`). The `Rooms` service definition is the seam the provider implements; `work(room)` reads the tickets a room produced as `RoomWorkRecord` rows, and `remove(room)` deletes a room with every record it produced while refusing one that still owns work (`RoomDeletionRefusedError`).
 
 ### Room specification
 

@@ -1,0 +1,82 @@
+# Bilingual-pair consistency record for README.md (docs/i18n/README.md): per heading
+# section, a hash of its English and Chinese blocks outside code blocks and generated regions.
+# After editing either side, bring the other along and re-record with:
+#   pnpm run verify-translation-pairing --write packages/experimental/evolve-curator/README.md
+/:
+  en: 6baac469b76cd4db
+  zh: f077302aae431d99
+/tomato-evolve-curator:
+  en: 4eae0339434ba8b2
+  zh: 8d7f419c1f88b567
+/tomato-evolve-curator/summary:
+  en: b49242d9d728be0a
+  zh: 24027d726afa771d
+/tomato-evolve-curator/table-of-contents:
+  en: 76368b6b1da79c80
+  zh: ff1aad10e0ebcbce
+/tomato-evolve-curator/use-this-package:
+  en: 0d87a4413d1ae06a
+  zh: 115511553480e556
+/tomato-evolve-curator/use-this-package/commands:
+  en: aa45c3877ad77a6d
+  zh: eb32858948edbabe
+/tomato-evolve-curator/use-this-package/service-results:
+  en: e26623a177410915
+  zh: 062f842d8aa1ea00
+/tomato-evolve-curator/use-this-package/skill-files:
+  en: bd55e596f010d4fd
+  zh: 8d213d8b2064228e
+/tomato-evolve-curator/understand-the-implementation:
+  en: ac7032861448f676
+  zh: f514efa1a3d7a049
+/tomato-evolve-curator/model-experience:
+  en: 215e7ba838619b7b
+  zh: a311da3843709f90
+/tomato-evolve-curator/model-experience/user-profile-section:
+  en: d163ae8396308561
+  zh: 9a4085ef0d94abe2
+/tomato-evolve-curator/model-experience/user-profile-section/what-the-model-sees:
+  en: 85e0576bb407afe6
+  zh: fb75ff8bc536fa55
+/tomato-evolve-curator/model-experience/user-profile-section/what-the-model-sees/section-text:
+  en: 0f7724bcd908c288
+  zh: 670fdde6e2e01bdd
+/tomato-evolve-curator/model-experience/user-profile-section/token-effect:
+  en: beec2c3534da851e
+  zh: f0267c6f6924bc46
+/tomato-evolve-curator/model-experience/user-profile-section/kv-cache-effect:
+  en: 2092d16e1b532f7f
+  zh: 3c6705ae4254ac61
+/tomato-evolve-curator/model-experience/issue-summary-section:
+  en: ea8afe51c2ff0049
+  zh: ca7e4d59886793ed
+/tomato-evolve-curator/model-experience/issue-summary-section/what-the-model-sees:
+  en: 5723be707a4324f1
+  zh: 2f1a18027fbc6619
+/tomato-evolve-curator/model-experience/issue-summary-section/what-the-model-sees/section-text:
+  en: 0f7724bcd908c288
+  zh: 670fdde6e2e01bdd
+/tomato-evolve-curator/model-experience/issue-summary-section/token-effect:
+  en: 2053b881404f9582
+  zh: 13b687528f77f7b7
+/tomato-evolve-curator/model-experience/issue-summary-section/kv-cache-effect:
+  en: a1f25bf19f827954
+  zh: 918ef0331e60e1c9
+/tomato-evolve-curator/model-experience/curation-issue-narrative-and-profile-requests:
+  en: ac9aaf8caaece3ea
+  zh: 69bd9b2086ec1e36
+/tomato-evolve-curator/model-experience/curation-issue-narrative-and-profile-requests/what-the-model-sees:
+  en: 4e303bb6dc45e0eb
+  zh: 34d8c3db6b737227
+/tomato-evolve-curator/model-experience/curation-issue-narrative-and-profile-requests/token-effect:
+  en: 4651cbdc67784685
+  zh: 4b29709682b9276f
+/tomato-evolve-curator/model-experience/curation-issue-narrative-and-profile-requests/kv-cache-effect:
+  en: 1b7085775756a2e8
+  zh: 4a95a05bba8d4888
+/tomato-evolve-curator/known-limitations-and-deferred-work:
+  en: b220094a991f144d
+  zh: 0259ea115e23bec2
+/tomato-evolve-curator/known-limitations-and-deferred-work/dev-note:
+  en: b9efbdb23b2f90b1
+  zh: 515da7188c254118

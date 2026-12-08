@@ -39,6 +39,8 @@ The provider refuses a browser call before dispatch when the call carries an add
 
 For a launch that must start signed in, export a Playwright storage-state file from an authenticated browser — for example `npx playwright open --save-storage=auth.json http://127.0.0.1:58337`, sign in, and close the window — then set `storageState` to that absolute path. The isolated context receives its cookies and local storage; keep the file private because it carries the session. Use `mode: attach` and set `endpoint` to an HTTP(S) debugging URL or WS(S) browser endpoint to operate an existing browser. The new live Session claims the attachment during initialization and retains it until unloading. If the attachment is busy, that activation continues without this browser and does not retry on later turns. After release, a newly created or resumed activation can acquire it. Direct calls from another Session fail. Cleanup disconnects and leaves the external browser and its pages running.
 
+When a navigation result reports HTTP 401 or 403, the provider replaces the successful result with a browser-access failure — authentication required for 401, access denied for 403. The failure keeps the upstream page report and adds a fixed recovery order: inject credentials the user already supplied (an authenticated launch URL, cookie, or storage-state file) and retry; otherwise use a browser connection attached to the user's own browser and retry there; otherwise stop and ask the user to open the page. It never guesses credentials or repeats a token. Only navigation tool results trigger this policy, so page copy that mentions authentication stays ordinary content.
+
 | Field | Default | Meaning |
 |---|---|---|
 | `mode` | required | `launch` or `attach`, fixed for this provider activation |
@@ -84,7 +86,7 @@ Browser state survives turns while its live Session remains attached. The MCP se
 
 #### What the model sees
 
-Tools retain upstream descriptions and JSON schemas under `mcp__playwright-mcp__<tool>` names. Text and screenshots use the normal tool-result pipeline and Session log. Screenshots require an attachment store and an image-capable model route; other routes receive the MCP image diagnostic. The MCP client also exposes resource helpers and attributed server instructions. Browser instructions are shown only after this Session owns a connection; targeted resource requests enforce the same ownership.
+Tools retain upstream descriptions and JSON schemas under `mcp__playwright-mcp__<tool>` names. Text and screenshots use the normal tool-result pipeline and Session log. A navigation that reaches an HTTP authentication challenge becomes a failed call whose text names the address, the status, and the recovery order above. Screenshots require an attachment store and an image-capable model route; other routes receive the MCP image diagnostic. The MCP client also exposes resource helpers and attributed server instructions. Browser instructions are shown only after this Session owns a connection; targeted resource requests enforce the same ownership.
 
 #### Token effect
 

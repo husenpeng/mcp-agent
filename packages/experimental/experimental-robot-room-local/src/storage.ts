@@ -274,13 +274,17 @@ export function messageOf(message: RoomMessage): MessageRow {
 }
 
 /**
- * Stable Session identity of one room member.
+ * Session identity of one room member. A wake scope gives that wake its own
+ * Session, so a member conversation carries only the room messages that wake
+ * delivered instead of replaying every earlier wake on each request.
  * @param room - room identity.
  * @param member - member identity.
+ * @param scope - wake scope; omission names the member's legacy single Session.
  * @returns the Session id the provider resumes and creates.
  */
-export function memberSessionOf(room: RoomId, member: RoomMemberId): SessionId {
-  return brandString<SessionId>(`room-${room}-${member}`)
+export function memberSessionOf(room: RoomId, member: RoomMemberId, scope?: string): SessionId {
+  const base = `room-${room}-${member}`
+  return brandString<SessionId>(scope === undefined || scope === '' ? base : `${base}-${scope}`)
 }
 
 /**

@@ -52,6 +52,8 @@ kind: "package-group"
 | [`tool-robot`](tool-robot/README.zh.md) | 面向模型的 `robot_create` 工具：用四项基础字段发布并实例化机器人 | — |
 | [`focus`](focus/README.zh.md) | 目标轮次的失败记录、重复失败提醒与按工具审批 | — |
 | [`evolve-detector`](evolve-detector/README.zh.md) | 确定性自演化信号：未解决的重复工具失败、skill 加载与每轮 skill 效果 | — |
+| [`evolve-curator`](evolve-curator/README.zh.md) | 模型驱动自演化：从未解决失败提炼 skill 候选、整合用户画像、`/evolve` | `ctx.evolveCurator` |
+| [`client-ui-evolve-issues`](client-ui-evolve-issues/README.zh.md) | 轨迹视图顶部的待修复 issue 列表，带忽略与修复操作 | `ctx.evolveIssues` |
 | [`muse-insights`](muse-insights/README.zh.md) | 跨会话生成每日工作回顾，并主动分析未完成任务 | `ctx.museInsights` |
 | [`muse-bundle`](muse-bundle/README.zh.md) | 默认关闭的画像与工作区记忆、目标专注及每日洞察组合包 | — |
 | [`ralph-bundle`](ralph-bundle/README.zh.md) | 带隔离 workflow 引擎的可选重复委派 | — |

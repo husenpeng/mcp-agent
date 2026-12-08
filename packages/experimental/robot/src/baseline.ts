@@ -1,26 +1,28 @@
 /**
  * The capability baseline every robot composes.
  *
- * A robot reads and writes files, runs shell commands, and searches and fetches
- * the web regardless of how the deployment arranges its agent plane: the robot
- * preset mounts those tools itself, so a specification cannot filter them out.
- * `capability.tools` therefore filters everything else, and the baseline names
- * are dropped from both lists.
+ * A robot reads and writes files, runs shell commands, searches and fetches the
+ * web, loads skills, and asks the user a question regardless of how the
+ * deployment arranges its agent plane: the robot preset mounts those tools
+ * itself, so a specification cannot filter them out. `capability.tools`
+ * therefore filters everything else, and the baseline names are dropped from
+ * both lists.
  * @module @tomato/experimental-robot/baseline
  */
 
 /**
  * Capabilities the robot preset mounts itself: the file tools and their
  * conditional companions, one shell name per platform (`bash` on POSIX, `pwsh`
- * on Windows), the web tools, and the skill loader. The list is a superset of
- * what the mounted rows register, so a filter can never name a tool the preset
- * scope owns.
+ * on Windows), the web tools, the skill loader, and the question tool. The list
+ * is a superset of what the mounted rows register, so a filter can never name a
+ * tool the preset scope owns.
  */
 const BASELINE_TOOLS = new Set([
   'read', 'read_image', 'write', 'edit', 'apply_patch',
   'bash', 'pwsh',
   'web_search', 'web_fetch',
   'skill',
+  'ask_user_question',
 ])
 
 /**

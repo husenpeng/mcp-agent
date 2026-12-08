@@ -24,7 +24,7 @@ kind: "package-reference"
 <a id="use-this-package"></a>
 ## 使用本包
 
-使用规格助手（`emptyRoomSpec`、`validateRoomSpec`、`requireRoomSpec`、`reviewSpecOf`、`ROOM_PRESETS`）、A2A v2 协议（`createEnvelopeV2`、`roomSignature`、`clampText`）、准入与守卫（`RoomGuard`、`routeHuman`、`wakeMatches`、`similarity`）、预算算术（`grantFor`、`preflight`、`softLimitCrossed`）以及上下文构建（`buildMemberInput`、`visibleTo`、`unreadCount`）。`Rooms` 服务定义是 provider 实现的接缝；`work(room)` 以 `RoomWorkRecord` 行读取群聊产生的工单。
+使用规格助手（`emptyRoomSpec`、`validateRoomSpec`、`requireRoomSpec`、`reviewSpecOf`、`ROOM_PRESETS`）、A2A v2 协议（`createEnvelopeV2`、`roomSignature`、`clampText`）、准入与守卫（`RoomGuard`、`routeHuman`、`wakeMatches`、`similarity`）、预算算术（`grantFor`、`preflight`、`softLimitCrossed`）以及上下文构建（`buildMemberInput`、`visibleTo`、`unreadCount`）。`Rooms` 服务定义是 provider 实现的接缝；`work(room)` 以 `RoomWorkRecord` 行读取群聊产生的工单，`remove(room)` 连同群聊产出的全部记录一起删除，而对仍持有工作的群聊拒绝（`RoomDeletionRefusedError`）。
 
 ### 群聊规格
 

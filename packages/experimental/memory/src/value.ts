@@ -1,9 +1,10 @@
 /**
  * Deterministic value scores for stored records and episodes. The score is a
- * pure function of one stored object plus the usage signals the service keeps
- * in memory, so identical inputs always produce the same number: it decides
- * which record makes room for a new write and which candidate a card shows
- * first, and it never changes a stored field.
+ * pure function of one stored object plus the signals a caller supplies, so
+ * identical inputs always produce the same number: it decides which record
+ * makes room for a new write and which candidate a card shows first, and it
+ * never changes a stored field. A record carries its own usage (`hits`,
+ * `lastUsedAt`); an episode's usage stays with the caller.
  * @module @tomato/experimental-memory/value
  */
 
@@ -98,14 +99,10 @@ const DERIVED_PREFIXES: readonly string[] = ['project/', 'proposal/', 'replace-'
 
 /** One record and the signals that are not stored on it. */
 export interface RecordValueInput {
-  /** The stored record or candidate. */
+  /** The stored record or candidate; its `hits` and `lastUsedAt` are the usage terms. */
   readonly record: MemoryRecord
   /** Structural neighbours the view reaches, already counted; `0` for a candidate. */
   readonly relatedCount: number
-  /** Times a search returned the record in this Host run. */
-  readonly hits: number
-  /** Epoch milliseconds of the last search that returned it; `0` when never used. */
-  readonly lastUsedAt: number
   /** Epoch milliseconds the score is computed at. */
   readonly now: number
 }
@@ -114,7 +111,7 @@ export interface RecordValueInput {
 export interface EpisodeValueInput {
   /** The stored episode. */
   readonly episode: EpisodeRecord
-  /** Times a search returned the episode in this Host run. */
+  /** Times a search returned the episode; the caller keeps this count, episodes do not store it. */
   readonly hits: number
   /** Epoch milliseconds of the last such search; the score counts hits only, so this is read by callers, not by {@link episodeValue}. */
   readonly lastUsedAt: number
@@ -155,11 +152,13 @@ function bounded(score: number): number {
  * Score one record from 0 to 100: an active record outranks a candidate, a
  * pinned record outranks an unpinned one, a rule outranks a fact, and a
  * derived identity loses the points its missing attribute would have earned.
- * @param input - record plus relation, usage, and clock signals.
+ * @param input - record plus relation and clock signals; usage comes from the record.
  * @returns the score, clamped to 0–100 and never NaN.
  */
 export function recordValue(input: RecordValueInput): number {
-  const { record, relatedCount, hits, lastUsedAt, now } = input
+  const { record, relatedCount, now } = input
+  const hits = record.hits
+  const lastUsedAt = record.lastUsedAt ?? 0
   let score = 0
   if (record.status === 'active') score += RECORD_VALUE_WEIGHTS.active
   if (record.pinned) score += RECORD_VALUE_WEIGHTS.pinned

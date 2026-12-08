@@ -50,6 +50,7 @@
     "@tomato/commands": "workspace:*",
     "@tomato/cordis": "workspace:~",
     "@tomato/cordis-plugin-loader": "workspace:~",
+    "@tomato/evolve-curator": "workspace:*",
     "@tomato/experimental-tool-memory": "workspace:*",
     "@tomato/llm": "workspace:*",
     "@tomato/session": "workspace:*",

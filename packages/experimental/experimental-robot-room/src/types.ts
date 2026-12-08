@@ -99,6 +99,8 @@ export interface RoomMemberSpec {
   readonly budget: RoomMemberBudgetSpec
   /** Optional model override for this room. */
   readonly model?: RoomModel
+  /** Optional working directory for this member, overriding the room's own root. */
+  readonly workspaceRoot?: string
   /** Optional fallback model used after the soft daily limit. */
   readonly fallbackModel?: RoomModel
   /** Whether the member can be woken at all. */
@@ -501,6 +503,27 @@ export class RoomSpecValidationError extends Error {
     super(`invalid room specification: ${issues.map(issue => `${issue.path}: ${issue.message}`).join('; ')}`)
     this.name = 'RoomSpecValidationError'
     this.issues = issues
+  }
+}
+
+/** Why a provider refused to delete a room. */
+export type RoomDeletionRefusal = 'running' | 'queued' | 'paused' | 'tripped'
+
+/** Refusal of one room deletion, with the condition that blocked it. */
+export class RoomDeletionRefusedError extends Error {
+  /** Condition that keeps the room from being deleted. */
+  readonly reason: RoomDeletionRefusal
+
+  /**
+   * @param room - room whose deletion was refused.
+   * @param reason - condition that blocks deletion.
+   */
+  constructor(room: RoomId, reason: RoomDeletionRefusal) {
+    super(reason === 'running' || reason === 'queued'
+      ? `room "${room}" is running; end the current turn before deleting it`
+      : `room "${room}" is ${reason}; resume it before deleting it`)
+    this.name = 'RoomDeletionRefusedError'
+    this.reason = reason
   }
 }
 

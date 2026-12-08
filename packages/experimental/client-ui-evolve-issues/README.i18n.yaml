@@ -1,0 +1,37 @@
+# Bilingual-pair consistency record for README.md (docs/i18n/README.md): per heading
+# section, a hash of its English and Chinese blocks outside code blocks and generated regions.
+# After editing either side, bring the other along and re-record with:
+#   pnpm run verify-translation-pairing --write packages/experimental/client-ui-evolve-issues/README.md
+/:
+  en: 5b5de69dc1412bbe
+  zh: 41764e44f964b669
+/tomato-client-ui-evolve-issues:
+  en: f2f50c8145fae117
+  zh: 20ab57675d04e577
+/tomato-client-ui-evolve-issues/summary:
+  en: 57e83e5a159b8dcf
+  zh: 9c45a99f69156603
+/tomato-client-ui-evolve-issues/table-of-contents:
+  en: d152484eb41ac6b4
+  zh: 09388d293f9be9cb
+/tomato-client-ui-evolve-issues/use-this-package:
+  en: 072ba09147610797
+  zh: 5978f1848cd57124
+/tomato-client-ui-evolve-issues/understand-the-implementation:
+  en: 515bc7f7557ceef3
+  zh: 5994414bb94eda4b
+/tomato-client-ui-evolve-issues/further-exploration:
+  en: 8e141d7ef604ef3f
+  zh: 31adcb3bd74f67ae
+/tomato-client-ui-evolve-issues/model-experience:
+  en: feb2311c085f9b23
+  zh: a502b378c5f14957
+/tomato-client-ui-evolve-issues/model-experience/kv-cache-effect:
+  en: 3c3fec68b2798f7f
+  zh: 6647e8f05e3e447a
+/tomato-client-ui-evolve-issues/known-limitations-and-deferred-work:
+  en: 7e497034d9fa7879
+  zh: be8a2fb8fd4a34b4
+/tomato-client-ui-evolve-issues/known-limitations-and-deferred-work/dev-note:
+  en: 478d6a58530a9287
+  zh: 4a7dc3054809595e

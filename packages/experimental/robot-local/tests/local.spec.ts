@@ -153,6 +153,19 @@ describe('robot-local specification registry', () => {
     })
   })
 
+  it('publishes a specification with an output cap and rejects a non-positive one', async () => {
+    await withRobots(async (robots) => {
+      const capped = { ...copy(), goal: { ...copy().goal, maxOutputTokens: 32000 } }
+      await expect(robots.publish(capped)).resolves.toMatchObject({ spec: { goal: { maxOutputTokens: 32000 } } })
+
+      const zero = { ...copy(), goal: { ...copy().goal, maxOutputTokens: 0 } }
+      await expect(robots.publish(zero)).rejects.toMatchObject({ issues: [{ path: 'goal.maxOutputTokens' }] })
+
+      const fractional = { ...copy(), goal: { ...copy().goal, maxOutputTokens: 1.5 } }
+      await expect(robots.publish(fractional)).rejects.toMatchObject({ issues: [{ path: 'goal.maxOutputTokens' }] })
+    })
+  })
+
   it('rejects a blank model route field', async () => {
     await withRobots(async (robots) => {
       const invalid = {

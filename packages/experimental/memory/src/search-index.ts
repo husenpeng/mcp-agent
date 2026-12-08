@@ -11,7 +11,7 @@ import { scopeProjectId } from './project.ts'
 import { cosineSimilarity, episodeEmbeddingText, memoryEmbeddingText, memoryTokens } from './retrieval.ts'
 import { bytesToVector, vectorToBytes } from './vector.ts'
 import type { EpisodeRecord, MemoryRecord } from './storage.ts'
-import type { EpisodeKind, MemoryKind, MemoryView } from './types.ts'
+import type { EpisodeKind, MemoryEdge, MemoryId, MemoryKind, MemoryView, SemanticEdgeKind } from './types.ts'
 
 /** Format version of the sidecar schema; a mismatch rebuilds the file. */
 export const INDEX_VERSION = 1
@@ -152,6 +152,17 @@ CREATE TABLE IF NOT EXISTS vectors (
   content_updated_at INTEGER NOT NULL,
   PRIMARY KEY(target, object_id)
 ) STRICT;
+
+CREATE TABLE IF NOT EXISTS edges (
+  from_id TEXT NOT NULL,
+  to_id TEXT NOT NULL,
+  kind TEXT NOT NULL,
+  note TEXT,
+  created_at INTEGER NOT NULL,
+  PRIMARY KEY(from_id, to_id, kind)
+) STRICT;
+CREATE INDEX IF NOT EXISTS edges_from ON edges(from_id);
+CREATE INDEX IF NOT EXISTS edges_to ON edges(to_id);
 `
 
 /** Quote one token for an FTS5 MATCH expression. */
@@ -290,13 +301,71 @@ export class MemoryIndex {
   }
 
   /**
-   * Remove one record from the index.
+   * Remove one record from the index, along with its vectors, outbox jobs, and
+   * incident semantic edges.
    * @param id - stored record identity.
    */
   deleteRecord(id: string): void {
     this.db.prepare('DELETE FROM records WHERE id = ?').run(id)
     this.db.prepare('DELETE FROM outbox WHERE target = ? AND object_id = ?').run('record', id)
     this.db.prepare('DELETE FROM vectors WHERE target = ? AND object_id = ?').run('record', id)
+    this.db.prepare('DELETE FROM edges WHERE from_id = ? OR to_id = ?').run(id, id)
+  }
+
+  /**
+   * Upsert one typed semantic edge between two memory records.
+   * @param edge - source id, target id, edge kind, optional note, and creation time.
+   */
+  putEdge(edge: MemoryEdge): void {
+    this.db.prepare(`
+      INSERT INTO edges (from_id, to_id, kind, note, created_at)
+      VALUES (?, ?, ?, ?, ?)
+      ON CONFLICT(from_id, to_id, kind) DO UPDATE SET
+        note = excluded.note,
+        created_at = excluded.created_at
+    `).run(edge.fromId, edge.toId, edge.kind, edge.note ?? null, edge.createdAt)
+  }
+
+  /**
+   * Remove one typed semantic edge between two memory records.
+   * @param fromId - source record id.
+   * @param toId - target record id.
+   * @param kind - semantic relationship kind; omitted removes every kind between the pair.
+   * @returns number of deleted rows.
+   */
+  deleteEdge(fromId: string, toId: string, kind?: SemanticEdgeKind): number {
+    const result = kind === undefined
+      ? this.db.prepare('DELETE FROM edges WHERE from_id = ? AND to_id = ?').run(fromId, toId)
+      : this.db.prepare('DELETE FROM edges WHERE from_id = ? AND to_id = ? AND kind = ?').run(fromId, toId, kind)
+    return Number(result.changes)
+  }
+
+  /**
+   * Read every semantic edge incident on one record (outgoing and incoming), newest first.
+   * @param id - record identity.
+   * @returns edges where `fromId === id` or `toId === id`.
+   */
+  edgesOf(id: string): MemoryEdge[] {
+    const rows = this.db.prepare(`
+      SELECT from_id, to_id, kind, note, created_at FROM edges
+      WHERE from_id = ? OR to_id = ?
+      ORDER BY created_at DESC, from_id, to_id, kind
+    `).all(id, id) as { from_id: string; to_id: string; kind: SemanticEdgeKind; note: string | null; created_at: number }[]
+    return rows.map(row => ({
+      fromId: row.from_id as MemoryId,
+      toId: row.to_id as MemoryId,
+      kind: row.kind,
+      ...row.note === null ? {} : { note: row.note },
+      createdAt: row.created_at,
+    }))
+  }
+
+  /**
+   * Number of stored semantic edges.
+   * @returns total rows in the `edges` table.
+   */
+  edgeCount(): number {
+    return (this.db.prepare('SELECT COUNT(*) AS count FROM edges').get() as { count: number }).count
   }
 
   /**

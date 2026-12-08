@@ -7,6 +7,7 @@ import { DomainFacility } from '@tomato/storage-domain'
 import { describe, expect, it, vi } from 'vitest'
 import { MemoryMediaPool, MemoryStorageBackend } from '../../../storage/storage-domain/tests/helpers/memory-backend.ts'
 import LocalRooms from '../src/index.ts'
+import { missingStoredSession } from './session-fakes.ts'
 
 function spec(): RoomSpec {
   return {
@@ -46,7 +47,7 @@ async function contextOf(pool: MemoryMediaPool, script: Script, delivered: strin
   const acceptances = [...(script.acceptance ?? [])]
   const agent = {
     id: 'agent-1',
-    session: { id: 'agent-1' },
+    session: { id: 'agent-1', append: (...args: unknown[]) => ({ seq: 1, type: args[0] }) },
     followup: (message: { content: readonly { type: string; text?: string }[] }) => {
       const text = message.content.map(block => block.text ?? '').join('')
       delivered.push(text)
@@ -65,7 +66,7 @@ async function contextOf(pool: MemoryMediaPool, script: Script, delivered: strin
   }
   ctx.provide('agents', {
     get: () => undefined,
-    resume: async () => { throw new Error('no persisted session') },
+    resume: async () => { throw missingStoredSession() },
     create: async () => ({ agent, dispose: async () => {} }),
     list: () => [],
     turnBoundaryOf: () => ({ openTurnStartSeq: null, lastStepStartSeq: null, lastStepBoundary: null, lastTurn: 0 }),
@@ -104,9 +105,14 @@ describe('member self-review', () => {
     }
   })
 
-  it('waits for a reviewer member when the room has none', async () => {
+  it('lets the supervisor accept when the room has no reviewer member', async () => {
+    // A reviewer role is optional: the coordinator accepts in its place.
     const delivered: string[] = []
-    const ctx = await contextOf(new MemoryMediaPool(), { answer: 'done', review: ['REVIEW: pass'] }, delivered)
+    const ctx = await contextOf(new MemoryMediaPool(), {
+      answer: 'done',
+      review: ['REVIEW: pass'],
+      acceptance: ['REVIEW: pass'],
+    }, delivered)
     try {
       const base = spec()
       const room = await ctx.rooms.publish(undefined, {
@@ -117,7 +123,30 @@ describe('member self-review', () => {
       })
       await ctx.rooms.post({ room: room.id, text: '请出周报', author: { id: 'alice', name: 'Alice' } })
       await vi.waitFor(async () => {
-        expect(await systemLines(ctx, room.id)).toContain('the request is ready; acceptance waits for a reviewer member')
+        expect(await systemLines(ctx, room.id)).toContain('acceptance passed for request #1')
+      })
+      expect(delivered.some(text => text.includes('## Acceptance'))).toBe(true)
+    } finally {
+      await ctx.fiber.dispose()
+    }
+  })
+
+  it('waits for acceptance when the room has neither a reviewer nor a supervisor', async () => {
+    const delivered: string[] = []
+    const ctx = await contextOf(new MemoryMediaPool(), { answer: 'done', review: ['REVIEW: pass'] }, delivered)
+    try {
+      const base = spec()
+      const room = await ctx.rooms.publish(undefined, {
+        ...base,
+        members: base.members.map(member => ({ ...member, role: 'worker' as const })),
+        routing: { humanDefault: 'mentioned', maxFanout: 1, floor: 1 },
+      })
+      await ctx.rooms.post({
+        room: room.id, text: '请出周报', author: { id: 'alice', name: 'Alice' }, mentions: ['coord' as RoomMemberId],
+      })
+      await vi.waitFor(async () => {
+        expect(await systemLines(ctx, room.id))
+          .toContain('the request is ready; acceptance waits for an enabled reviewer or supervisor')
       })
     } finally {
       await ctx.fiber.dispose()

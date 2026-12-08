@@ -35,6 +35,7 @@ kind: "package-reference"
 | 字段 | 默认值 | 含义 |
 |---|---|---|
 | `recapNoticeMinutes` | `240` | 两次回顾弹窗之间的分钟数 |
+| `taskNoticeMinutes` | `240` | 两次未完成任务提醒之间的分钟数，与回顾弹窗间隔相互独立 |
 | `summaryIntervalMinutes` | `120` | 两次总结运行之间的分钟数；每次把新证据合并进当天回顾并刷新未完成任务 |
 | `initialDelaySeconds` | `5` | 激活或节奏变化后首次后台运行前的延迟秒数 |
 | `lookbackDays` | `7` | 保留为证据的会话创建和回顾本地天数 |
@@ -48,7 +49,7 @@ kind: "package-reference"
 | `maxRecapDays` | `30` | 每个所有者保留的回顾本地天数 |
 | `provider`、`model` | `blueai`、`DeepSeek-V4.1-Flash-1017` | 显式回顾路由；页面会列出 Models 页面已配置的路由 |
 
-生成的[配置目录](../../../docs/config-catalog.zh.md#tomatoexperimental-muse-insights)是全部可接受字段的完整来源。所有字段都是 volatile 的：在插件页该行的**配置**页中修改会写入当前 profile 的 `cordis.patch.yml`，运行中的服务不重挂载即采用新值——改动节奏时只重启后台计时器。弹窗间隔随每次快照下发到浏览器，所以保存后无需刷新页面即可改变提示节奏。
+生成的[配置目录](../../../docs/config-catalog.zh.md#tomatoexperimental-muse-insights)是全部可接受字段的完整来源。所有字段都是 volatile 的：在插件页该行的**配置**页中修改会写入当前 profile 的 `cordis.patch.yml`，运行中的服务不重挂载即采用新值——改动节奏时只重启后台计时器。两个弹窗间隔都随每次快照下发到浏览器，所以保存后无需刷新页面即可改变提示节奏；未完成任务提醒在 Host 下发独立间隔时使用该间隔。
 
 该行未声明的字段会让该行在加载时失败，而不会回退到默认值，因为 Loader 会把未声明的键合并进解析后的配置而不拒绝它们。仍写着已退役的 `recapIntervalMinutes` 或 `taskIntervalMinutes` 的行会被拒绝，并给出替代它的字段名。
 

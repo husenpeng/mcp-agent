@@ -9,7 +9,7 @@ import { Context, Service } from '@tomato/cordis'
 import type { Room, RoomId, RoomMemberId, RoomMessage, RoomNotice, RoomSpec, RoomWorkRecord } from './types.ts'
 
 export type * from './types.ts'
-export { RoomSpecValidationError } from './types.ts'
+export { RoomDeletionRefusedError, RoomSpecValidationError } from './types.ts'
 export {
   A2A_MAX_CONTEXT, A2A_MAX_TASK, A2A_PROTOCOL_V2, clampText, createEnvelopeV2, isEnvelopeV2,
   normalizeRoomText, roomSignature,
@@ -161,4 +161,17 @@ export abstract class Rooms extends Service {
    * @returns the updated room.
    */
   abstract approve(id: RoomId, approval: string, decision: 'approved' | 'rejected'): Promise<Room>
+
+  /**
+   * Delete one room and every record it produced: its specification revisions,
+   * the visible log, episodes, guard snapshots, approvals, and read cursors, plus
+   * the work tickets and seats the provider keeps for it.
+   *
+   * Member Sessions are untouched. A member's Session is that member's own
+   * durable conversation, so a deleted room leaves those transcripts behind.
+   * @param id - the room to delete.
+   * @returns resolution once every record is gone; a room that does not exist is left alone.
+   * @throws {RoomDeletionRefusedError} when a member turn is running, wakes are queued, or the room is paused or tripped.
+   */
+  abstract remove(id: RoomId): Promise<void>
 }

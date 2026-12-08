@@ -24,7 +24,17 @@
     "./src/*": "./src/*",
     "./package.json": "./package.json"
   },
-  "files": ["icon.svg", "locale/*.json", "docs", "lib/index.js", "cordis.patch.yml", "lib/types/**/*.d.ts", "lib/types/**/*.d.ts.map", "lib/**/*.js.map", "src"],
+  "files": [
+    "icon.svg",
+    "locale/*.json",
+    "docs",
+    "lib/index.js",
+    "cordis.patch.yml",
+    "lib/types/**/*.d.ts",
+    "lib/types/**/*.d.ts.map",
+    "lib/**/*.js.map",
+    "src"
+  ],
   "license": "MIT",
   "tomato": {
     "bundle": {
@@ -33,12 +43,14 @@
     }
   },
   "dependencies": {
+    "@tomato/client-ui-evolve-issues": "workspace:*",
+    "@tomato/evolve-curator": "workspace:*",
+    "@tomato/evolve-detector": "workspace:*",
     "@tomato/experimental-embeddings-http": "workspace:*",
     "@tomato/experimental-focus": "workspace:*",
     "@tomato/experimental-memory": "workspace:*",
     "@tomato/experimental-muse-insights": "workspace:*",
     "@tomato/experimental-tool-memory": "workspace:*",
-    "@tomato/evolve-detector": "workspace:*",
     "@tomato/memory-dream": "workspace:*"
   },
   "peerDependencies": {

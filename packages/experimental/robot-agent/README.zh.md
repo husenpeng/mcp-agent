@@ -9,7 +9,7 @@ kind: "package-reference"
 
 ## 概述
 
-把一台机器人组装进每个挂载其隐藏 `robot:<id>` preset 的 Agent。该子行加入 `robot:mission` 与 `robot:capability-ladder` 两个 section，挂载能力基线——文件 `read`/`write`/`edit`、本平台 shell、网络策略允许时的 web 工具，以及带 `skill` 加载器的部署技能目录——并收窄周边工具目录。同一份组合同时到达运行 Agent 与客户端恢复机器人会话时创建的 Agent。插件本身不新增存储或传输。
+把一台机器人组装进每个挂载其隐藏 `robot:<id>` preset 的 Agent。该子行加入 `robot:mission`、`robot:clarify-requirements` 与 `robot:capability-ladder` 三个 section，挂载能力基线——文件 `read`/`write`/`edit`、本平台 shell、网络策略允许时的 web 工具、带 `skill` 加载器的 app、项目与用户技能目录，以及部署挂载 question 服务时的 `ask_user_question`——并收窄周边工具目录。同一份组合同时到达运行 Agent 与客户端恢复机器人会话时创建的 Agent。插件本身不新增存储或传输。
 
 ## 目录
 
@@ -39,9 +39,11 @@ runtime 使用机器人绑定的 spec 与当前部署构造该行配置：missio
 | `deny` | Agent 不得使用的工具名；基线名称无效 |
 | `network` | `none` 不挂载 web 工具；`allowlist` 与 `any` 挂载。默认 `any` |
 
-该行通过 `@tomato/tool-fs`、`@tomato/tool-bash`（Windows 上为 `@tomato/tool-pwsh`）、`@tomato/tool-web` 与 `@tomato/tool-skill` 挂载基线能力，各包保留自己的默认配置；因此在把 agent 工具按 preset 组合的部署里，每台机器人依然拥有相同的文件、shell、web 与技能能力。没有挂载 `fs`、`shell`、`web` 或 `skills` provider 的部署无法激活这些行，preset registry 会把该机器人组合报告为不可用，而不是悄悄丢失基线能力后继续运行。spec 的 `capability.skills` 是优先级而不是过滤：runtime 在 mission 文本中列出这些技能，技能目录仍列出部署提供的全部技能，能力阶梯才能找到替代方案。
+该行通过 `@tomato/tool-fs`、`@tomato/tool-bash`（Windows 上为 `@tomato/tool-pwsh`）、`@tomato/tool-web`、`@tomato/tool-skill` 与 `@tomato/tool-ask-user` 挂载基线能力，各包保留自己的默认配置；因此在把 agent 工具按 preset 组合的部署里，每台机器人依然拥有相同的文件、shell、web 与技能能力。没有挂载 `fs`、`shell`、`web` 或 `skills` provider 的部署无法激活这些行，preset registry 会把该机器人组合报告为不可用，而不是悄悄丢失基线能力后继续运行。spec 的 `capability.skills` 是优先级而不是过滤：runtime 在 mission 文本中列出这些技能，技能目录列出 app 提供、项目内与用户目录中的全部技能，能力阶梯才能找到替代方案。宿主目录负责这部分本地发现：机器人 bundle 会重新启用宿主的 `skill-filesystem` 行，因此机器人会话、安装校验与编辑器技能选项共用同一份目录。
 
-每个注册都是 preset scope 的 Cordis effect，移除该 preset generation 时两个 section、基线行与工具限制一并解除。preset scope 是挂载该 generation 的 Agent 的父作用域，因此每项贡献都会被每个 Agent 继承，也会被它们派生的 Agent 继承。
+`robot:clarify-requirements` section 把需求访谈写进组合本身：每个任务在动手之前，先与用户逐个问题地确认对象、交付物、边界与验收；这段文本点名随包的 `grilling` 技能，因此技能目录列出它的机器人会加载完整方法。访谈文本是代码而不是配置，所以在任何部署里都会到达每台机器人，包括技能目录不提供随包技能的部署。`ask_user_question` 会把每个问题变成 Chat 界面渲染的表单卡片；没有应答方的 Session 会以 `NO_PROVIDER` 拒绝该调用，此时 section 要求改用纯文本提问。
+
+每个注册都是 preset scope 的 Cordis effect，移除该 preset generation 时三个 section、基线行与工具限制一并解除。preset scope 是挂载该 generation 的 Agent 的父作用域，因此每项贡献都会被每个 Agent 继承，也会被它们派生的 Agent 继承。
 
 <a id="model-experience"></a>
 ## 模型体验
@@ -50,11 +52,11 @@ runtime 使用机器人绑定的 spec 与当前部署构造该行配置：missio
 
 #### 模型看到什么
 
-每个已挂载的 preset generation 对应 `robot:mission` 与 `robot:capability-ladder` 两个 section、基线工具 schema 及其 prompt 指引、会话技能目录，以及过滤后存活的周边工具 schema。
+每个已挂载的 preset generation 对应 `robot:mission`、`robot:clarify-requirements` 与 `robot:capability-ladder` 三个 section、基线工具 schema 及其 prompt 指引（挂载 question 服务时包含 `ask_user_question`）、会话技能目录，以及过滤后存活的周边工具 schema。
 
 #### Token 影响
 
-section 大小由 spec 的 mission、配置技能、成功标准、停止条件与输出验收决定。基线会为每台机器人加上文件、shell、web 与技能的 schema，技能目录列出本地技能。工具过滤只会减少周边 schema 与描述。
+section 大小由 spec 的 mission、配置技能、成功标准、停止条件与输出验收决定，另加固定的访谈与能力阶梯文本。基线会为每台机器人加上文件、shell、web 与技能的 schema，技能目录列出 app、项目与用户技能。工具过滤只会减少周边 schema 与描述。
 
 #### KV Cache 影响
 
@@ -70,8 +72,11 @@ section 大小由 spec 的 mission、配置技能、成功标准、停止条件�
 - 基线行保留各包默认配置；部署在自己组合里对 `tool-fs` 或 `tool-web` 的调优不会传递给机器人副本，spec 也无法更改它们。
 - `network: allowlist` 会挂载 web 工具但不执行任何主机名单，因为目前没有按机器人配置的主机白名单；要移除网页访问请用 `none`。
 - `network: none` 只移除 `web_search` 与 `web_fetch`，不会限制 shell 命令自行发起的网络请求，后者由已挂载的沙箱与权限策略决定。
-- `capability.skills` 不再收窄目录：机器人可以加载部署目录中的任何技能，能力阶梯正是依赖这一点找到替代方案。
-- 机器人读取的是部署级技能目录，不会自行扫描项目内的技能目录；只存在于工作区的技能不是机器人可加载的替代方案。
+- `capability.skills` 不再收窄目录：机器人可以加载目录中的任何技能，能力阶梯正是依赖这一点找到替代方案。
+- 本地发现依赖宿主的 `skill-filesystem` 行：组合了机器人 bundle 却禁用该行的 profile 只能看到 app 提供的技能。
+- 需求访谈固定在包内：没有 spec 字段或部署设置可以调整或关闭它，连自身输入已经把需求写清的机器人也会读到同一段文本。
+- 访谈只能通过 Agent 所在会话触达用户。没有人在看的触发式运行无人应答，因此该 section 要求模型把未决问题与假设写进运行的答案里。
+- `ask_user_question` 只在部署提供 `userQuestions` 时挂载；没有该服务的 profile 保留纯文本访谈，而没有任何 Client 正在显示的会话会以 `NO_PROVIDER` 拒绝该调用。
 
 <a id="dev-note"></a>
 ### 开发备注

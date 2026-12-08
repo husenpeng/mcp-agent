@@ -8,7 +8,7 @@ English | [中文](README.zh.md)
 
 ## Summary
 
-`@tomato/experimental-robot-app` mounts Tomato Rbot as one optional bundle: `@tomato/experimental-robot-local` stores specifications, robots, and runs; `@tomato/experimental-robot-runtime` registers each robot's hidden `@tomato/robot-agent` preset, opens conversation Sessions, and executes queued runs through one Agent per run; `@tomato/experimental-robot-triggers` starts cron and event runs; `@tomato/experimental-robot-templates-marketing` and `@tomato/experimental-robot-templates-knowledge-work` add hireable templates; `@tomato/api-robot-controller` exposes the registry over the `robot` Remote namespace; `@tomato/client-ui-robot` renders the template gallery, roster, creation flow, specification editor, conversation rail, and the standard Chat surface for each conversation; `@tomato/experimental-tool-robot` adds `robot_create` and `robot_update`; and the bundle registers the `robot-creation` and `grilling` skills. Profiles without this bundle are unchanged.
+`@tomato/experimental-robot-app` mounts Tomato Rbot as one optional bundle: `@tomato/experimental-robot-local` stores specifications, robots, and runs; `@tomato/experimental-robot-runtime` registers each robot's hidden `@tomato/robot-agent` preset and executes queued runs through one Agent per run; `@tomato/experimental-robot-triggers` starts cron and event runs; the template packages add hireable starting points; `@tomato/api-robot-controller` exposes the registry over the `robot` Remote namespace; `@tomato/client-ui-robot` renders the gallery, roster, editor, and Chat surface; `@tomato/experimental-tool-robot` adds the creation tools; the bundle ships the `robot-creation` and `grilling` skills and restores the host `skill-filesystem` row the Web bundle leaves to presets, so runs read app, project, and user skills. Profiles without the bundle are unchanged.
 
 ## Table of Contents
 
@@ -22,7 +22,7 @@ English | [中文](README.zh.md)
 <a id="use-this-package"></a>
 ## Use this package
 
-Add `@tomato/experimental-robot-app` to a profile's bundle list (or install it from the official optional-bundle catalog). The Host rows need a storage backend through `@tomato/storage-domain`, an Agent factory, the Session projection registry, the agent-preset registry the Web bundle already mounts, and, for cron triggers, `@tomato/schedule`. The browser row renders only where `ctx.robotRuns` is mounted. Robot conversations hide their Sessions from the Workspace browser through the `robotConversation` projection.
+Add `@tomato/experimental-robot-app` to a profile's bundle list (or install it from the official optional-bundle catalog). The Host rows need a storage backend through `@tomato/storage-domain`, an Agent factory, the Session projection registry, the agent-preset registry the Web bundle already mounts, and, for cron triggers, `@tomato/schedule`. The bundle also re-enables the base `skill-filesystem` row, because a robot's conversation, install check, and editor skill choices need project and user skills in the host catalog; a profile that composes the bundle after the Web bundle keeps that row. The browser row renders only where `ctx.robotRuns` is mounted. Robot conversations hide their Sessions from the Workspace browser through the `robotConversation` projection.
 
 <a id="create-a-robot"></a>
 ## Create a robot
@@ -40,11 +40,11 @@ Hiring a template from the gallery publishes a user-owned specification copied f
 
 #### What the model sees
 
-Each run's Agent receives one `robot:mission` system-prompt section built from the specification's mission, success criteria, stop conditions, and output acceptance text, plus the allow/deny tool restriction and the configured permission preset. The page and the Remote namespace add no other model-visible input.
+Each run's Agent receives the `robot:mission` section built from the specification's configured skills, mission, success criteria, stop conditions, and output acceptance text, the `robot:clarify-requirements` section that settles every task's requirements with the user before the robot acts, the `robot:capability-ladder` section, the capability baseline tool schemas, the session skill catalog, and the allow/deny tool restriction, all under the configured permission preset. The page and the Remote namespace add no other model-visible input.
 
 #### Token effect
 
-One prompt section per run, sized by the specification text.
+The prompt sections are sized by the specification text; the baseline schemas and skill catalog are fixed for the composition.
 
 #### KV Cache effect
 
@@ -55,7 +55,7 @@ The section is stable for one revision; a new revision changes the prefix and st
 <a id="known-limitations-and-deferred-work"></a>
 
 - Run leases, budgets, A2A transport, approvals, tasks, and memory views are not implemented.
-- The runtime consumes the mission, tool restrictions, selected skills, selected MCP servers, the first workspace root, and the permission preset; memory, sandbox, network, data-class, credential, and agent-to-agent fields are stored but not enforced.
+- The runtime consumes the mission, configured skills, tool restrictions, selected MCP servers, the first workspace root, the network policy (it decides whether the web tools mount), and the permission preset; memory, sandbox, data-class, credential, and agent-to-agent fields are stored but not enforced.
 - MCP servers are mounted by the deployment as `@tomato/mcp-client` rows; a robot can select only servers the deployment already configured, and the runtime never starts one.
 - Cron and event triggers can start paid model runs; the bundle is opt-in for that reason.
 - Robot conversations need the agent-preset registry; without it the controller reports the composition failure instead of opening a Session.

@@ -157,6 +157,35 @@ export function rankMemories(
   return scoreMemories(records, text, alternatives).slice(0, limit).map(entry => entry.record)
 }
 
+/** Default smoothing constant of Reciprocal Rank Fusion (`1 / (k + rank)`). */
+export const RRF_K = 60
+
+/**
+ * Fuse two or more ranked id lists with weighted Reciprocal Rank Fusion.
+ * Each item receives `sum(weight / (k + rank))` across every list that names
+ * it (1-based rank). Items appearing in both lexical and semantic lists rise
+ * above single-channel hits without requiring comparable raw score scales.
+ * @param lists - ranked id lists paired with non-negative weights.
+ * @param k - smoothing constant; defaults to {@link RRF_K}.
+ * @returns map from item id to fused RRF score.
+ */
+export function reciprocalRankFusion(
+  lists: readonly { readonly ids: readonly string[]; readonly weight: number }[],
+  k: number = RRF_K,
+): Map<string, number> {
+  const scores = new Map<string, number>()
+  for (const { ids, weight } of lists) {
+    if (weight <= 0) continue
+    for (let index = 0; index < ids.length; index += 1) {
+      const id = ids[index]
+      /* v8 ignore next -- index is strictly within ids.length */
+      if (id === undefined) continue
+      scores.set(id, (scores.get(id) ?? 0) + weight / (k + index + 1))
+    }
+  }
+  return scores
+}
+
 /**
  * Cosine similarity of two vectors of the same length.
  * @param left - one vector.

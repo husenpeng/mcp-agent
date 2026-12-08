@@ -13,7 +13,17 @@
 # No shipped profile template selects this optional bundle, so selecting it is
 # the opt-in that mounts these rows; individual rows stay switchable afterward.
 # The crew workflow (canvas, group-chat tab, crew providers, and the agent crew
-# tool) is its own optional layer: `@tomato/experimental-robot-crew-bundle`.
+# tool) is its own optional layer: `@tomato/robot-crew-bundle`.
+
+# Robot runs read the skill catalog of the app's skill providers plus the
+# project and user roots. The Web bundle leaves local discovery to each agent
+# preset, which hides project and user skills from a robot conversation, its
+# install check, and the specification editor's skill choices. The robot bundle
+# therefore restores the host provider for the profiles that compose it, so one
+# catalog serves the robot, its install verification, and the editor.
+- id: skill-filesystem
+  disabled: false
+
 - insert:
     - id: robot-local
       name: '@tomato/experimental-robot-local'

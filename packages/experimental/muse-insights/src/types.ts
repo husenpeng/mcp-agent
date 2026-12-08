@@ -107,8 +107,10 @@ export interface MuseInsightsSnapshot {
   readonly unfinished: UnfinishedAnalysis
   /** Whether a recap or task analysis is running now. */
   readonly analyzing: boolean
-  /** Host-configured milliseconds between proactive recap and task popups. */
+  /** Host-configured milliseconds between proactive recap popups. */
   readonly noticeIntervalMs: number
+  /** Host-configured milliseconds between proactive unfinished-task reminders; absence is read as {@link noticeIntervalMs}. */
+  readonly taskNoticeIntervalMs?: number
 }
 
 

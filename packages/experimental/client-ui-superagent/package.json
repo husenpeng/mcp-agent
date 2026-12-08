@@ -2,7 +2,9 @@
   "name": "@tomato/client-ui-superagent",
   "description": "The team's tickets beside the conversation: submit work, watch the flow live, and step in mid-run",
   "version": "0.2.2-rc.6",
-  "publishConfig": { "access": "public" },
+  "publishConfig": {
+    "access": "public"
+  },
   "repository": {
     "type": "git",
     "url": "git+https://github.com/deepseek-ai/deepseek-harness.git",
@@ -12,8 +14,14 @@
   "main": "lib/index.js",
   "types": "lib/types/index.d.ts",
   "exports": {
-    ".": { "types": "./lib/types/index.d.ts", "default": "./lib/index.js" },
-    "./client": { "types": "./lib/types/client/index.d.ts", "default": "./lib/client.js" },
+    ".": {
+      "types": "./lib/types/index.d.ts",
+      "default": "./lib/index.js"
+    },
+    "./client": {
+      "types": "./lib/types/client/index.d.ts",
+      "default": "./lib/client.js"
+    },
     "./src/*": "./src/*",
     "./package.json": "./package.json"
   },
@@ -40,11 +48,7 @@
     }
   },
   "peerDependencies": {
-    "@tomato/client-locale": "workspace:*",
-    "@tomato/client-ui-sidebar-right": "workspace:*",
-    "@tomato/client-ui-slots": "workspace:*",
-    "@tomato/cordis": "workspace:~",
-    "react": "^18.2.0"
+    "@tomato/cordis": "workspace:~"
   },
   "devDependencies": {
     "@tomato/api-remotes": "workspace:*",

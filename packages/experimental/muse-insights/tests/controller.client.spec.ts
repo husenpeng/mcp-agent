@@ -39,6 +39,7 @@ function snapshot(overrides: Partial<MuseInsightsSnapshot> = {}): MuseInsightsSn
     unfinished: { analyzedAt: 0, tasks: [] },
     analyzing: false,
     noticeIntervalMs: 60 * 60_000,
+    taskNoticeIntervalMs: 60 * 60_000,
     ...overrides,
   }
 }
@@ -141,6 +142,83 @@ describe('insights controller', () => {
     }))
     await controller.poll()
     expect(source.hooks.insights.getSnapshot().notice).toMatchObject({ kind: 'unfinished' })
+    controller.dispose()
+  })
+
+  it('uses the dedicated task interval instead of the recap popup interval', async () => {
+    const fixture = hostFixture()
+    fixture.snapshot.mockResolvedValue({
+      ok: true,
+      value: snapshot({
+        recap: null,
+        noticeIntervalMs: 5 * 60_000,
+        taskNoticeIntervalMs: 240 * 60_000,
+        unfinished: {
+          analyzedAt: 20,
+          tasks: [{ id: 'a', title: 'Send the brief', detail: '', status: 'pending', source: 'todo', sessionId: 's1', sessionTitle: null }],
+        },
+      }),
+    })
+    const source = createInsightsSource()
+    const controller = createInsightsController(fixture.host, source)
+    await vi.waitFor(() => { expect(source.hooks.insights.getSnapshot().notice).toMatchObject({ kind: 'unfinished' }) })
+    source.actions.dismissNotice()
+    // Five minutes have passed: the recap cadence would re-raise, the task cadence must not.
+    localStorage.setItem('tomato.muse-insights.v1', JSON.stringify({
+      lastRecapNoticeAt: 0, lastReminderAt: Date.now() - 5 * 60_000,
+    }))
+    await controller.poll()
+    expect(source.hooks.insights.getSnapshot().notice).toBeNull()
+    controller.dispose()
+  })
+
+  it('keeps a session-local cooldown when the durable notice memory cannot be written', async () => {
+    const fixture = hostFixture()
+    fixture.snapshot.mockResolvedValue({
+      ok: true,
+      value: snapshot({
+        recap: null,
+        taskNoticeIntervalMs: 60 * 60_000,
+        unfinished: {
+          analyzedAt: 20,
+          tasks: [{ id: 'a', title: 'Send the brief', detail: '', status: 'pending', source: 'todo', sessionId: 's1', sessionTitle: null }],
+        },
+      }),
+    })
+    // Private mode or blocked site data: every read and write fails.
+    vi.spyOn(Storage.prototype, 'getItem').mockImplementation(() => { throw new Error('blocked') })
+    vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => { throw new Error('blocked') })
+    const source = createInsightsSource()
+    const controller = createInsightsController(fixture.host, source)
+    await vi.waitFor(() => { expect(source.hooks.insights.getSnapshot().notice).toMatchObject({ kind: 'unfinished' }) })
+    source.actions.dismissNotice()
+    await controller.poll()
+    expect(source.hooks.insights.getSnapshot().notice).toBeNull()
+    controller.dispose()
+  })
+
+  it('falls back to the recap interval when an older Host sends no task interval', async () => {
+    const fixture = hostFixture()
+    // Build the value without the field at all: exactOptionalPropertyTypes makes
+    // an explicit `undefined` a type error on the snapshot type.
+    const { taskNoticeIntervalMs: _oldHostField, ...legacy } = snapshot({
+      recap: null,
+      noticeIntervalMs: 90 * 60_000,
+      unfinished: {
+        analyzedAt: 20,
+        tasks: [{ id: 'a', title: 'Send the brief', detail: '', status: 'pending', source: 'todo', sessionId: 's1', sessionTitle: null }],
+      },
+    })
+    fixture.snapshot.mockResolvedValue({ ok: true, value: legacy })
+    const source = createInsightsSource()
+    const controller = createInsightsController(fixture.host, source)
+    await vi.waitFor(() => { expect(source.hooks.insights.getSnapshot().notice).toMatchObject({ kind: 'unfinished' }) })
+    source.actions.dismissNotice()
+    localStorage.setItem('tomato.muse-insights.v1', JSON.stringify({
+      lastRecapNoticeAt: 0, lastReminderAt: Date.now() - 89 * 60_000,
+    }))
+    await controller.poll()
+    expect(source.hooks.insights.getSnapshot().notice).toBeNull()
     controller.dispose()
   })
 

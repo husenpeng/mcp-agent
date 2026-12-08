@@ -306,18 +306,19 @@ it('adopts a committed configuration change without remounting the service', asy
   expect(properties).toEqual([
     'initialDelaySeconds', 'lookbackDays', 'maxInputBytes', 'maxMessageChars', 'maxMessagesPerSession',
     'maxOutputTokens', 'maxRecapDays', 'maxSessions', 'maxTasks', 'model', 'provider', 'recapNoticeMinutes',
-    'summaryIntervalMinutes', 'timeoutMs',
+    'summaryIntervalMinutes', 'taskNoticeMinutes', 'timeoutMs',
   ])
-  expect(own.value).toMatchObject({ recapNoticeMinutes: 240, summaryIntervalMinutes: 120 })
+  expect(own.value).toMatchObject({ recapNoticeMinutes: 240, taskNoticeMinutes: 240, summaryIntervalMinutes: 120 })
 
   const entry = [...ctx.loader.entries()].find(row => row.options.id === 'muse-insights')
   if (entry === undefined) throw new Error('the Muse insights row is missing')
   const uid = entry.fiber?.uid
-  await ctx.settings.update('muse-insights', { maxTasks: 5, summaryIntervalMinutes: 5 })
+  await ctx.settings.update('muse-insights', { maxTasks: 5, summaryIntervalMinutes: 5, taskNoticeMinutes: 30 })
 
   expect(entry.fiber?.uid).toBe(uid)
   const after = await ctx.museInsights.refresh(signal)
   expect(after.unfinished.tasks).toHaveLength(3)
+  expect(after.taskNoticeIntervalMs).toBe(30 * 60_000)
 }, 30_000)
 
 it('fails the row when its config still names a pre-cadence key', async () => {
@@ -339,6 +340,7 @@ it('fails the row on a configuration field it does not declare', async () => {
 it('accepts every field the row declares', async () => {
   const { ctx } = await bootInsights({
     recapNoticeMinutes: 30,
+    taskNoticeMinutes: 60,
     summaryIntervalMinutes: 45,
     initialDelaySeconds: 2,
     lookbackDays: 3,
@@ -355,6 +357,7 @@ it('accepts every field the row declares', async () => {
   })
   const snapshot = await ctx.museInsights.snapshot(new AbortController().signal)
   expect(snapshot.noticeIntervalMs).toBe(30 * 60_000)
+  expect(snapshot.taskNoticeIntervalMs).toBe(60 * 60_000)
 })
 
 it('opens a version-1 store and serves its legacy recap and analysis', async () => {

@@ -76,6 +76,22 @@ describe('room-local persistence', () => {
     }
   })
 
+  it('returns the latest page on a first read and the next page after a cursor', async () => {
+    const ctx = await createContext(new MemoryMediaPool())
+    try {
+      const room = await ctx.rooms.publish(undefined, spec())
+      for (const text of ['一', '二', '三']) {
+        await ctx.rooms.post({ room: room.id, text, author: { id: 'alice', name: 'Alice' } })
+      }
+      // A first read shows the newest page, so a long room never freezes on its oldest 500.
+      expect((await ctx.rooms.messages(room.id, 0, 2)).map(message => message.seq)).toEqual([2, 3])
+      // A cursor read continues in order for the incremental poll.
+      expect((await ctx.rooms.messages(room.id, 2, 2)).map(message => message.seq)).toEqual([3])
+    } finally {
+      await ctx.fiber.dispose()
+    }
+  })
+
   it('saves a superseding revision without changing the room identity', async () => {
     const ctx = await createContext(new MemoryMediaPool())
     try {

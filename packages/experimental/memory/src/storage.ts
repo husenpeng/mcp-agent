@@ -100,6 +100,8 @@ export const memoryRecordSchema = z.object({
   validFrom: z.number().int().nonnegative().optional(),
   /** End of this version's validity; absent while this version is current. */
   validTo: z.number().int().nonnegative().optional(),
+  /** When the stated event or decision actually occurred in the world, when distinct from ingestion time. */
+  occurredAt: z.number().int().nonnegative().optional(),
   /** Version that replaced this one, when it has been superseded. */
   supersededBy: z.string().min(1).transform(MemoryId).optional(),
   createdAt: z.number().int().nonnegative(),
@@ -116,6 +118,12 @@ export const memoryRecordSchema = z.object({
   dismissedAt: z.number().int().nonnegative().optional(),
   /** Evidence count at that moment; a later statement makes it due again. */
   dismissedEvidence: z.number().int().positive().optional(),
+  /** Times a search returned this record; records written before domain v6 read as `0`. */
+  hits: z.number().int().nonnegative().default(0),
+  /** Epoch milliseconds of the last search that returned this record; absent while never used. */
+  lastUsedAt: z.number().int().nonnegative().optional(),
+  /** When an idle active record was demoted to a candidate; such a candidate stays searchable until confirmed. */
+  demotedAt: z.number().int().nonnegative().optional(),
   source: z.object({
     sessionId: z.string().min(1).transform(SessionId),
     userMessageSeq: z.number().int().nonnegative().transform(SessionSeq).optional(),
@@ -178,9 +186,9 @@ export const vectorDomain = defineDomain({
  */
 export const memoryDomain = defineDomain({
   name: 'tomato_memory',
-  version: 5,
+  version: 6,
   layout: 'per-record',
-  compatibleVersions: [1, 2, 3, 4],
+  compatibleVersions: [1, 2, 3, 4, 5],
   tables: { records: domainTable<MemoryIdType, MemoryRecord>(memoryRecordSchema) },
 })
 

@@ -5,7 +5,7 @@ import type { Agent } from '@tomato/agent'
 import Schema from '@tomato/schemastery'
 import { BrowserUseProviderName } from '@tomato/browser-use/brand'
 import * as McpClient from '@tomato/mcp-client'
-import type { PreToolDecision } from '@tomato/tools'
+import type { PreToolDecision, ToolExecutionResult } from '@tomato/tools'
 import { createScope } from '@tomato/scope'
 import type { Scope } from '@tomato/scope'
 import { SessionResources } from './index.ts'
@@ -94,6 +94,16 @@ export interface SessionMcpOptions {
    * and reaches the model as that call's failure text.
    */
   deny?: (call: { readonly name: string; readonly arguments: unknown }) => string | undefined
+  /**
+   * Provider policy for a completed browser tool call. The name arrives without
+   * its `mcp__<server>__` prefix. A returned result replaces the upstream one,
+   * so a provider can turn a page-level outcome into a model-facing failure
+   * with its own recovery instructions; resource helpers are not inspected.
+   */
+  inspectResult?: (
+    call: { readonly name: string; readonly arguments: unknown },
+    result: ToolExecutionResult,
+  ) => ToolExecutionResult
 }
 
 interface ClientState {
@@ -220,11 +230,9 @@ export function mountSessionMcp(ctx: Context, options: SessionMcpOptions): void 
     return resources.run(agent, exec.signal, async (_scope, combined) => {
       const original = exec.signal
       exec.signal = combined
-      try {
-        return await next()
-      } finally {
-        exec.signal = original
-      }
+      const result = await next().finally(() => { exec.signal = original })
+      if (options.inspectResult === undefined || !exec.name.startsWith(toolPrefix)) return result
+      return options.inspectResult({ name: exec.name.slice(toolPrefix.length), arguments: exec.arguments }, result)
     })
   })
   ctx.on('system-prompt/assemble', async (_assembly, { agent }, next) => {

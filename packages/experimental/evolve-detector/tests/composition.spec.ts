@@ -9,7 +9,9 @@ import AgentRegistry from '@tomato/agent'
 import type { Agent, AgentStatus } from '@tomato/agent'
 import { createInboxStub, unsupportedModel } from '@tomato/agent-loop-testkit'
 import CommandRuntime from '@tomato/commands'
-import { HarnessError, ToolCallId } from '@tomato/llm'
+import { HarnessError, LlmAdapter, ToolCallId } from '@tomato/llm'
+import type { GenerateOptions, StreamChunk } from '@tomato/llm'
+import LlmRuntime from '@tomato/llm'
 import SessionStore, { SessionId, pluginRecordOf } from '@tomato/session'
 import type { Session } from '@tomato/session'
 import SessionProjectionRegistry from '@tomato/session-projection'
@@ -21,7 +23,8 @@ import ToolRuntime, { defineTool } from '@tomato/tools'
 import * as NativeToolExecutor from '@tomato/tool-executor-native'
 import { executeToolFixture } from '@tomato/tool-testkit'
 import * as detector from '@tomato/evolve-detector'
-import type { SkillTurnOutcome, UnresolvedFailure } from '@tomato/evolve-detector'
+import Curator from '@tomato/evolve-curator'
+import type { IssueSummary, SkillTurnOutcome, UnresolvedFailure } from '@tomato/evolve-detector'
 
 const contexts: Context[] = []
 
@@ -79,6 +82,16 @@ async function harness(): Promise<Harness> {
   await ctx.plugin(StorageJson, { root: join(home, 'storages') })
   await ctx.plugin(StorageDomain, { backend: 'json' })
   await ctx.plugin(detector, { unresolvedThreshold: 2, maxUnresolvedPerSession: 5 })
+  // `/evolve` belongs to the curator; the detector only stores rows. A curator
+  // with a never-called adapter exposes the command over the same rows.
+  await ctx.plugin(LlmRuntime)
+  ctx.llm.registerAdapter(['test'], new (class extends LlmAdapter {
+    override async *stream(_options: GenerateOptions): AsyncIterable<StreamChunk> {
+      yield { type: 'finish', reason: { kind: 'stop' } }
+    }
+  })())
+  ctx.provide('sessionQuery', { readSession: async () => ({ events: [] }), listSessions: async () => [] } as never)
+  await ctx.plugin(Curator, { provider: 'test', model: 'm', idleDelayMs: 600000 })
   ctx.tools.register(defineTool({
     name: 'fill',
     description: 'test tool that fails while `fail` is true',
@@ -105,7 +118,7 @@ const call = (ctx: Context, agent: Agent, name: string, args: Record<string, unk
   executeToolFixture(ctx, { callId: ToolCallId(`call-${Math.random()}`), name, arguments: args, agent, signal: new AbortController().signal })
 
 async function settle(): Promise<void> {
-  await new Promise(resolve => setTimeout(resolve, 30))
+  await new Promise(resolve => setTimeout(resolve, 60))
 }
 
 function recordsOf<T>(session: Session, type: string): T[] {
@@ -142,9 +155,59 @@ describe('evolve-detector composition', () => {
     // (`DomainFacility.get()` is unreliable through the Cordis traceable
     // proxy; no other integration spec reads a domain that way.)
     const scan = await ctx.commands.execute(agent, '/evolve scan', [], new AbortController().signal)
-    assert.match(scan?.result.text ?? '', /code:STALE_UID · 1 sessions · 2 failures/)
+    assert.match(scan?.result.text ?? '', /工作区 \/workspace\/fixture 的重复失败（会话数 · 失败次数）：/u)
+    assert.match(scan?.result.text ?? '', /- fill · code:STALE_UID · 1 个会话 · 2 次失败/u)
+    assert.match(scan?.result.text ?? '', /  最近：uid b is stale/u)
     const skills = await ctx.commands.execute(agent, '/evolve skills', [], new AbortController().signal)
-    assert.match(skills?.result.text ?? '', /- alpha: 1 · 3 · 2 · 0/)
+    assert.match(skills?.result.text ?? '', /skill 效果总计（加载次数 · 工具调用数 · 失败次数 · 中断轮次数）：/u)
+    assert.match(skills?.result.text ?? '', /- alpha: 1 · 3 · 2 · 0/u)
+  })
+
+  it('opens an issue for a turn-ending anomaly even before any tool ran', async () => {
+    const { session } = await harness()
+    session.append('turn/start', { turn: 1 })
+    session.append('turn/end', {
+      turn: 1,
+      reason: { kind: 'error', error: { code: 'MALFORMED_RESPONSE', message: 'Tool call "figma_node_create": truncated arguments' } },
+    })
+    await settle()
+    const records = recordsOf<{ issues: readonly IssueSummary[] }>(session, detector.PLUGIN_RECORD_ISSUES)
+    assert.equal(records.length, 1)
+    assert.equal(records[0]?.issues[0]?.source, 'turn')
+    assert.equal(records[0]?.issues[0]?.state, 'open')
+  })
+
+  it('ignores a turn the person cancelled', async () => {
+    const { ctx: _ctx, agent: _agent, session } = await harness()
+    session.append('turn/start', { turn: 1 })
+    session.append('turn/end', { turn: 1, reason: { kind: 'aborted', reason: { kind: 'user' } } })
+    await settle()
+    assert.equal(recordsOf(session, detector.PLUGIN_RECORD_ISSUES).length, 0)
+  })
+
+  it('opens one issue from single failures in two Sessions and keeps counting them', async () => {
+    const { ctx, agent, session } = await harness()
+    session.append('turn/start', { turn: 1 })
+    await call(ctx, agent, 'fill', { id: 'a', fail: true })
+    session.append('turn/end', { turn: 1, reason: { kind: 'completed' } })
+    await settle()
+    assert.equal(recordsOf(session, detector.PLUGIN_RECORD_ISSUES).length, 0, 'one failure stays below the recurrence rule')
+
+    const second = stubAgent(ctx, '/workspace/fixture')
+    await ctx.agents.register(second.agent)
+    second.session.append('turn/start', { turn: 1 })
+    // The identical failure text keeps one signature across Sessions; a target
+    // that changes the wording would be a different issue.
+    await call(ctx, second.agent, 'fill', { id: 'a', fail: true })
+    second.session.append('turn/end', { turn: 1, reason: { kind: 'completed' } })
+    await settle()
+
+    const records = recordsOf<{ issues: readonly IssueSummary[] }>(second.session, detector.PLUGIN_RECORD_ISSUES)
+    assert.equal(records.length, 1)
+    assert.equal(records[0]?.issues.length, 1)
+    assert.equal(records[0]?.issues[0]?.state, 'open')
+    assert.equal(records[0]?.issues[0]?.count, 2)
+    assert.equal(records[0]?.issues[0]?.tool, 'fill')
   })
 
   it('writes nothing for a turn whose failures all found a success on their targets', async () => {
@@ -157,7 +220,7 @@ describe('evolve-detector composition', () => {
     await settle()
     assert.equal(recordsOf(session, detector.PLUGIN_RECORD_UNRESOLVED).length, 0)
     const scan = await ctx.commands.execute(agent, '/evolve scan', [], new AbortController().signal)
-    assert.match(scan?.result.text ?? '', /No unresolved/)
+    assert.match(scan?.result.text ?? '', /该工作区暂无重复失败记录。/u)
   })
 
   it('does not count an aborted call as a failure', async () => {
@@ -172,7 +235,7 @@ describe('evolve-detector composition', () => {
     const outcomes = recordsOf<{ outcomes: readonly SkillTurnOutcome[] }>(session, detector.PLUGIN_RECORD_SKILL_OUTCOMES)
     assert.equal(outcomes.length, 0, 'no skill loaded')
     const scan = await ctx.commands.execute(agent, '/evolve scan', [], new AbortController().signal)
-    assert.match(scan?.result.text ?? '', /No unresolved/, 'one failure at most, below the threshold')
+    assert.match(scan?.result.text ?? '', /该工作区暂无重复失败记录。/u, 'one failure at most, below the threshold')
   })
 
   it('renders /evolve scan from the stored rows of the calling workspace only', async () => {
@@ -182,16 +245,15 @@ describe('evolve-detector composition', () => {
     await call(ctx, agent, 'fill', { id: 'b', fail: true })
     session.append('turn/end', { turn: 1, reason: { kind: 'completed' } })
     await settle()
-    assert.ok(ctx.commands.find(agent, 'evolve'), 'the evolve command is registered')
     const mine = await ctx.commands.execute(agent, '/evolve scan', [], new AbortController().signal)
     assert.equal(mine?.result.kind, 'success')
-    assert.match(mine?.result.text ?? '', /code:STALE_UID/)
-    assert.match(mine?.result.text ?? '', /1 sessions · 2 failures/)
+    assert.match(mine?.result.text ?? '', /code:STALE_UID/u)
+    assert.match(mine?.result.text ?? '', /1 个会话 · 2 次失败/u)
     const other = stubAgent(ctx, '/workspace/other')
     await ctx.agents.register(other.agent)
     const theirs = await ctx.commands.execute(other.agent, '/evolve scan', [], new AbortController().signal)
-    assert.match(theirs?.result.text ?? '', /No unresolved/)
+    assert.match(theirs?.result.text ?? '', /该工作区暂无重复失败记录。/u)
     const skills = await ctx.commands.execute(agent, '/evolve skills', [], new AbortController().signal)
-    assert.match(skills?.result.text ?? '', /No skill loads/)
+    assert.match(skills?.result.text ?? '', /暂无 skill 加载记录。/u)
   })
 })

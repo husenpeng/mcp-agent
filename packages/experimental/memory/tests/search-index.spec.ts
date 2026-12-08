@@ -3,13 +3,14 @@ import { mkdtemp, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
-import { SessionId, SessionSeq } from '@tomato/session'
+import { SessionId } from '@tomato/session'
 import {
   EpisodeId,
   LOCAL_MEMORY_OWNER,
   MemoryId,
   accountMemoryOwner,
   MemoryIndex,
+  memoryRecordSchema,
   ProjectId,
   resolveVecExtensionPath,
   scopeProjectId,
@@ -36,8 +37,8 @@ const VIEW_A: MemoryView = { owner: LOCAL_MEMORY_OWNER, workspace: { id: PROJECT
 let sequence = 0
 function record(overrides: Partial<MemoryRecord> = {}): MemoryRecord {
   sequence += 1
-  return {
-    id: MemoryId(`memory-${sequence}`),
+  return memoryRecordSchema.parse({
+    id: `memory-${sequence}`,
     owner: LOCAL_MEMORY_OWNER,
     scope: { kind: 'workspace', workspaceId: PROJECT_A, path: '/work/a' },
     kind: 'preference',
@@ -48,9 +49,9 @@ function record(overrides: Partial<MemoryRecord> = {}): MemoryRecord {
     pinned: false,
     createdAt: 1,
     updatedAt: 1,
-    source: { sessionId: SessionId('session-1'), userMessageSeq: SessionSeq(1) },
+    source: { sessionId: 'session-1', userMessageSeq: 1 },
     ...overrides,
-  }
+  })
 }
 
 function episode(overrides: Partial<EpisodeRecord> = {}): EpisodeRecord {
@@ -316,5 +317,44 @@ describe('memory search index', () => {
     const legacy = record({ scope: { kind: 'workspace', path: '/work/a' } })
     if (legacy.scope.kind !== 'workspace') throw new Error('expected a workspace scope')
     expect(String(scopeProjectId(legacy.scope))).toMatch(/^pw:/u)
+  })
+
+  it('stores, reads, updates, deletes, and cascades typed semantic edges', async () => {
+    const index = new MemoryIndex(await indexPath())
+    const a = record({ value: 'Use BFF for web search' })
+    const b = record({ value: 'Gateway enforces rate limit' })
+    const c = record({ value: 'Batch calls below 2 concurrency' })
+    index.putRecord(a)
+    index.putRecord(b)
+    index.putRecord(c)
+
+    index.putEdge({ fromId: a.id, toId: b.id, kind: 'depends_on', note: 'BFF routes through gateway', createdAt: 100 })
+    index.putEdge({ fromId: c.id, toId: b.id, kind: 'supports', createdAt: 200 })
+    // Upserting the same (from, to, kind) replaces the note and timestamp in place.
+    index.putEdge({ fromId: a.id, toId: b.id, kind: 'depends_on', note: 'Updated note', createdAt: 300 })
+    expect(index.edgeCount()).toBe(2)
+
+    const edgesOfB = index.edgesOf(b.id)
+    expect(edgesOfB).toEqual([
+      { fromId: a.id, toId: b.id, kind: 'depends_on', note: 'Updated note', createdAt: 300 },
+      { fromId: c.id, toId: b.id, kind: 'supports', createdAt: 200 },
+    ])
+
+    expect(index.deleteEdge(a.id, b.id, 'depends_on')).toBe(1)
+    expect(index.deleteEdge(a.id, b.id, 'depends_on')).toBe(0)
+    expect(index.edgeCount()).toBe(1)
+
+    // Deleting a record cascades to incident edges.
+    index.deleteRecord(b.id)
+    expect(index.edgeCount()).toBe(0)
+    expect(index.edgesOf(c.id)).toEqual([])
+
+    // Deleting without a kind removes every edge between the pair.
+    index.putRecord(b)
+    index.putEdge({ fromId: a.id, toId: b.id, kind: 'supports', createdAt: 10 })
+    index.putEdge({ fromId: a.id, toId: b.id, kind: 'depends_on', createdAt: 20 })
+    expect(index.deleteEdge(a.id, b.id)).toBe(2)
+    expect(index.edgeCount()).toBe(0)
+    index.close()
   })
 })

@@ -8,7 +8,7 @@ kind: "package-reference"
 
 ## 概述
 
-`@tomato/experimental-robot-room-local` 在 `tomato_room` 存储域上实现 `ctx.rooms` 服务。它持久化群聊、不可变修订、可见消息日志、回合、读取游标、批准与守卫快照；路由人类消息；准入 A2A 提议；按群聊 floor 调度成员唤醒；按需为每个成员创建一个持久 Agent Session；并注册五个成员工具（`room_post`、`room_ask`、`room_reply`、`room_read`、`room_pass`）。
+`@tomato/experimental-robot-room-local` 在 `tomato_room` 存储域上实现 `ctx.rooms` 服务。它持久化群聊、不可变修订、可见消息日志、回合、读取游标、批准与守卫快照；路由人类消息；准入 A2A 提议；按群聊 floor 调度成员唤醒；按需为每个成员创建一个持久的 Agent Session；并注册五个成员工具（`room_post`、`room_ask`、`room_reply`、`room_read`、`room_pass`）。
 
 provider 强制执行本包的不变量：**成员模型只能提议一条消息；provider 写入日志、决定是否唤醒成员，并在唤醒开始前限制它的预算。** 它还拒绝一切能绕过群聊日志联系其他 Agent 的工具。
 
@@ -34,11 +34,11 @@ provider 强制执行本包的不变量：**成员模型只能提议一条消息
 
 发布时校验完整规格，新群聊分配身份，已有群聊追加不可变修订。人类消息写入日志、开启或延续回合，并只在群聊 active 时唤醒被路由的成员。`messages(room, afterSeq?, limit?)` 按序列读取日志；每条成员消息携带产生它的 Session 与 turn 的 `sessionRef`，在此引用写入之前保存的行仍会报告该成员稳定的 Session（turn 为 0）。暂停会停止新的唤醒但不丢消息：消息仍写入日志并进入队列，恢复时排空队列。
 
+`remove(room)` 会连同该群聊产出的全部记录一起删除——修订、日志、回合、守卫快照、批准、读取游标，以及工单、座位与成员输入——而成员 Session 保持不动，因为成员的 Session 就是那位成员自己的对话。仍持有工作的群聊拒绝删除：成员回合进行中、队列里有唤醒，或处于暂停、待恢复状态。
+
 ### 成员执行
 
-房间可选的 `capability` 块对每个成员的 `RobotSpec` 做收窄：工具 allow 取交集、deny 取并集、技能取交集，不在房间列表里的 MCP 服务器按工具名 deny，权限预设必须与机器人一致。
-
-成员的 Session id 是 `room-<room id>-<member id>`。provider 在已持久化时恢复它，否则创建它，挂载 `room:charter` system prompt section，并注册群聊工具。它在成员 scope 里拒绝 `send_message`、`subagent`、`workflow` 与 Team 任务工具，因此群聊日志是联系其他 Agent 的唯一路径。
+房间可选的 `capability` 块对每个成员的 `RobotSpec` 做收窄：工具 allow 取交集、deny 取并集、技能取交集，不在房间列表里的 MCP 服务器按工具名 deny，权限预设必须与机器人一致。收窄之前，每个成员会先挂载配置指定的 Agent preset（`memberPreset`，默认 `standard`），因此基础的文件、搜索、shell 与技能工具已经存在于它的作用域里；没有 preset registry 的部署只保留房间工具并记录这一缺口。工具名随后只保留该组合作用域里实际挂载的工具：规格可能点名作用域内的房间工具，或本机没有挂载的基线工具，这些名字会记进 Host 日志并丢弃，而不是让整轮失败。规格点了工具就仍然是一份白名单，因此当点到的名字全被丢弃时，成员得到的是「不允许任何全局工具」，而不是被放宽成「全部允许」。成员的 Session id 为 `room-<room id>-<member id>`。每次唤醒追加自己的房间输入，并在第二次之后把上一轮唤醒的输入节点在 surface 上替换成一行标记（说明更早的上下文已移除）；日志保留两轮内容，因此成员始终只有一个 Session、自己的 turn 也保留，而请求不会重放上一轮的房间上下文。这个 span 由 room 工作存储按成员持久化，Host 重启后的下一次唤醒会接着回撤，而不是多留一轮旧 dump。规格为成员设置 `workspaceRoot` 时它在自己的目录里工作，否则使用房间共享目录；已恢复的 Session 会在下一次唤醒时移动到该目录，因此修改任一层目录都能生效而不丢失历史。持久化后端存有它时 resume，只有该 id 下什么都没存时才 create——其余 resume 失败一律作为成员回合失败上报，因为对一个持久身份做 create 只会撞上失败尝试留下的那条记录，从而掩盖真正的失败原因。两种情况都会挂上 `room:charter` 系统提示段落并注册房间工具。它在成员 scope 里拒绝 `send_message`、`subagent`、`workflow` 与 Team 任务工具，因此群聊日志是联系其他 Agent 的唯一路径。
 
 一次唤醒用成员的读取游标构建 `buildMemberInput`，运行预检预算，追加一条带成员 Session 与 turn 的 `activity` 消息，投递一条 user message，等待 turn 结束，记录实测用量，更新游标，并追加带同一引用的 finished activity。成员在本轮中发出的消息记录同一引用。群聊的 `routing.floor` 限制并发成员 turn；调度器合并同一成员的重复唤醒。成员 turn 超过 `guard.memberTurnTimeoutMs` 未结束会被取消，并以 `storm` 触发熔断。
 
@@ -69,7 +69,7 @@ A2A 拒绝会追加一条带类型化 code 与 detail 的 `guard` 消息，并�
 
 #### KV Cache 影响
 
-每个成员 Session 只追加：system prompt 与更早历史保持稳定，每次唤醒追加一条 user message。恢复已持久化 Session 不重写任何内容。
+每个成员一个 Session：日志无限追加，请求有界——每次唤醒追加一份房间输入，并把上一轮唤醒的输入在 surface 上遮蔽为一行标记，因此请求只包含 system prompt、本轮输入与成员自己的历史 turn，不再包含更早的房间上下文。自审与返工留在同一个 Session 里，保持它们产生时的上下文。恢复已持久化 Session 不重写任何内容。
 
 <a id="known-limitations-and-deferred-work"></a>
 ## 已知限制与后续工作

@@ -4,12 +4,14 @@
  * resolved mission text, tool filter, and network policy. The row mounts the
  * robot capability baseline itself — file read/write/edit, the platform shell,
  * the web search and fetch tools when the specification allows network access,
- * and the deployment skill catalog with its loader — so a robot has those
- * capabilities in every deployment, whichever plane composes its other tools.
- * It also contributes the capability ladder the model follows when neither the
- * configured skills nor the local catalog can finish the task. Every Agent the
- * preset mounts then reads the same composition, whether the runtime created it
- * for a run or a client resumed a conversation.
+ * the deployment skill catalog with its loader, and the question tool its
+ * interview asks through — so a robot has those capabilities in every
+ * deployment, whichever plane composes its other tools. It also contributes the
+ * requirement interview every task starts with, and the capability ladder the
+ * model follows when neither the configured skills nor the local catalog can
+ * finish the task. Every Agent the preset mounts then reads the same
+ * composition, whether the runtime created it for a run or a client resumed a
+ * conversation.
  * @module @tomato/robot-agent
  */
 
@@ -17,6 +19,7 @@ import type { Context } from '@tomato/cordis'
 import type { NetworkPolicy } from '@tomato/experimental-robot'
 import z from '@tomato/schemastery'
 import type {} from '@tomato/system-prompt'
+import * as ToolAskUser from '@tomato/tool-ask-user'
 import * as ToolBash from '@tomato/tool-bash'
 import * as ToolFs from '@tomato/tool-fs'
 import * as ToolPwsh from '@tomato/tool-pwsh'
@@ -54,6 +57,28 @@ export const Config: z<Config> = z.object({
 }) as z<Config>
 
 /**
+ * Prompt section carrying the requirement interview into the composition. It
+ * reaches every robot in every deployment because the text is code, not a skill
+ * file the catalog may omit, and it names the bundled `grilling` skill for a
+ * robot whose catalog lists it.
+ */
+const CLARIFY_REQUIREMENTS_TEXT = [
+  '## Clarifying the requirements',
+  'Every task starts with the requirements, not the work. Settle them with the user before acting; when the session skill catalog lists `grilling`, load it with the `skill` tool and follow that method instead of this summary.',
+  '',
+  '- Ask one question at a time and wait for the answer. Several questions at once scatter the reply and bury the decision that matters.',
+  '- Walk the decision tree in dependency order, so each answer decides the next question, and ask only what changes the work: the object, the deliverable, the limits, and what counts as done.',
+  '- Ask through the `ask_user_question` tool when it is available, so each question renders as a form the user answers; ask in plain text when it reports that no one can answer.',
+  '- Offer the answer you would choose with each question, so the user confirms or corrects a concrete proposal instead of starting from nothing.',
+  '- Look facts up in the workspace, the robot specification, and the web. The decisions stay with the user.',
+  '- Start only after the user confirms the requirement, then restate it in one short paragraph so the work can be checked against it.',
+  '',
+  'A task that already states its object, its deliverable, and its acceptance is clear: restate that understanding in one line and act, without interviewing.',
+  '',
+  'When nobody can answer — a scheduled or triggered run no one is watching — do not guess silently. Name each open question with the assumption you would have made for it, then do only the work those assumptions cannot spoil.',
+].join('\n')
+
+/**
  * Prompt section naming the three routes a robot tries, in order, before it
  * reports that it cannot do the task. The web route disappears when the
  * specification denies network access, because the tools backing it are not
@@ -75,8 +100,9 @@ function capabilityLadderText(network: NetworkPolicy): string {
 
 /**
  * Mount the capability baseline every robot owns: the file tools, the shell of
- * this platform, the web tools the network policy allows, and the deployment
- * skill catalog with its loader. Mounting them inside the preset rather than reading
+ * this platform, the web tools the network policy allows, the deployment skill
+ * catalog with its loader, and — when the deployment mounts the question
+ * service — the question tool. Mounting them inside the preset rather than reading
  * host rows keeps the guarantee intact in a deployment that composes its
  * agent-plane tools per preset; a missing provider leaves the row waiting, which
  * the preset registry reports as an unusable robot composition instead of a
@@ -91,6 +117,9 @@ function applyBaselineCapabilities(ctx: Context, network: NetworkPolicy): void {
   ctx.plugin(process.platform === 'win32' ? ToolPwsh : ToolBash, {})
   if (network !== 'none') ctx.plugin(ToolWeb, {})
   ctx.plugin(ToolSkill, {})
+  // The question tool needs a human to answer it, so a deployment that mounts
+  // no question service keeps the plain-text interview instead of an unusable row.
+  ctx.inject(['userQuestions'], (questionsCtx) => { questionsCtx.plugin(ToolAskUser, {}) })
 }
 
 /**
@@ -102,6 +131,7 @@ function applyBaselineCapabilities(ctx: Context, network: NetworkPolicy): void {
  */
 export function apply(ctx: Context, config: Config): void {
   ctx.systemPrompt.section({ name: 'robot:mission', order: -500, text: config.promptText })
+  ctx.systemPrompt.section({ name: 'robot:clarify-requirements', order: -490, text: CLARIFY_REQUIREMENTS_TEXT })
   ctx.systemPrompt.section({ name: 'robot:capability-ladder', order: -475, text: capabilityLadderText(config.network) })
   applyBaselineCapabilities(ctx, config.network)
   const { allow, deny } = config

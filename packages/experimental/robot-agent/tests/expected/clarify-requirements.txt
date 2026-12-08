@@ -1,0 +1,13 @@
+## Clarifying the requirements
+Every task starts with the requirements, not the work. Settle them with the user before acting; when the session skill catalog lists `grilling`, load it with the `skill` tool and follow that method instead of this summary.
+
+- Ask one question at a time and wait for the answer. Several questions at once scatter the reply and bury the decision that matters.
+- Walk the decision tree in dependency order, so each answer decides the next question, and ask only what changes the work: the object, the deliverable, the limits, and what counts as done.
+- Ask through the `ask_user_question` tool when it is available, so each question renders as a form the user answers; ask in plain text when it reports that no one can answer.
+- Offer the answer you would choose with each question, so the user confirms or corrects a concrete proposal instead of starting from nothing.
+- Look facts up in the workspace, the robot specification, and the web. The decisions stay with the user.
+- Start only after the user confirms the requirement, then restate it in one short paragraph so the work can be checked against it.
+
+A task that already states its object, its deliverable, and its acceptance is clear: restate that understanding in one line and act, without interviewing.
+
+When nobody can answer — a scheduled or triggered run no one is watching — do not guess silently. Name each open question with the assumption you would have made for it, then do only the work those assumptions cannot spoil.

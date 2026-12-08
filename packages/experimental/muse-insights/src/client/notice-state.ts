@@ -57,13 +57,18 @@ export function readNoticeMemory(): NoticeMemory {
 /**
  * Replace the retained notice memory.
  * @param memory - complete next value.
+ * @returns whether the browser stored it; `false` means the caller must keep its
+ *   own session-local stamp, or the cooldown would read back as zero.
  */
-export function writeNoticeMemory(memory: NoticeMemory): void {
+export function writeNoticeMemory(memory: NoticeMemory): boolean {
   const target = storage()
-  if (target === undefined) return
+  if (target === undefined) return false
   try {
     target.setItem(NOTICE_STORAGE_KEY, JSON.stringify(memory))
+    return true
   } catch (_error: unknown) {
-    // Quota and private-mode failures only cost a repeat announcement.
+    // Quota and private-mode failures are reported so the caller can fall back
+    // to its in-memory cooldown instead of announcing on every poll.
+    return false
   }
 }

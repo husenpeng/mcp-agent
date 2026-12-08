@@ -16,6 +16,9 @@ export const BYPASS_TOOLS = [
   'spawn_teammate', 'team_task_create', 'team_task_update', 'team_task_list', 'team_task_get', 'wait_agent',
 ] as const
 
+/** Tools this module registers in the member's own scope; they never join an allow list. */
+export const ROOM_TOOLS = ['room_post', 'room_ask', 'room_reply', 'room_read', 'room_pass'] as const
+
 /** One room tool outcome. */
 export interface RoomToolResult {
   /** Whether the host accepted the proposal. */

@@ -101,6 +101,14 @@ export interface GoalSpec {
    * republished elsewhere may name a model that deployment cannot reach.
    */
   readonly model?: RobotModel
+  /**
+   * Output-token cap for each model request of a run. One assistant reply is
+   * one request, so a turn that makes several requests applies this cap to each
+   * of them, not to their sum. Omitted keeps the adapter's configured cap, or
+   * the provider's own default when the route declares none; a value above what
+   * the provider accepts fails the request instead of truncating it.
+   */
+  readonly maxOutputTokens?: number
   /** Execution strategy for one run. */
   readonly strategy: 'plan' | 'loop' | { readonly workflow: string }
   /** Conditions that end a run before success. */

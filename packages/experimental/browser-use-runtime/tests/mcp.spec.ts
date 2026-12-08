@@ -12,6 +12,7 @@ import Include from '@tomato/cordis-plugin-include'
 import BrowserUse from '@tomato/browser-use'
 import SystemPrompt, { renderPrompt } from '@tomato/system-prompt'
 import Tools from '@tomato/tools'
+import type { ToolExecutionResult } from '@tomato/tools'
 import McpResources from '@tomato/mcp-resources'
 import { PtcRuntime } from '@tomato/ptc-runtime'
 import Llm, { LlmAdapter, ToolCallId, createUserMessage } from '@tomato/llm'
@@ -86,6 +87,10 @@ async function load(
   toolCallTimeoutMs?: number,
   toolOrder?: string[],
   deny?: (call: { readonly name: string; readonly arguments: unknown }) => string | undefined,
+  inspectResult?: (
+    call: { readonly name: string; readonly arguments: unknown },
+    result: ToolExecutionResult,
+  ) => ToolExecutionResult,
 ) {
   const root = await mkdtemp(join(tmpdir(), 'tomato-browser-mcp-'))
   roots.push(root)
@@ -101,6 +106,7 @@ async function load(
         args: [fixture, root, ...mode === undefined ? [] : [mode]],
         ...toolCallTimeoutMs === undefined ? {} : { toolCallTimeoutMs, env: {} },
         ...deny === undefined ? {} : { deny },
+        ...inspectResult === undefined ? {} : { inspectResult },
       })
     } }],
   ])
@@ -214,6 +220,40 @@ describe('provider call policy', () => {
     // The refusal happened before dispatch: the fixture server's own call
     // counter advanced by one only, not two.
     expect((await execute(ctx, first.agent)).content).toEqual([{ type: 'text', text: 'Visit 2: direct' }])
+  })
+
+  it('lets a provider replace a completed browser result without inspecting resource helpers', async () => {
+    const inspectResult = vi.fn((
+      call: { readonly name: string; readonly arguments: unknown },
+      result: ToolExecutionResult,
+    ): ToolExecutionResult => {
+      const label = (call.arguments as { label?: unknown }).label
+      if (call.name !== 'visit' || label !== 'auth') return result
+      return {
+        isError: true,
+        content: [...result.content, { type: 'text', text: 'Error: browser authentication required.' }],
+        error: { message: 'browser authentication required', info: { name: 'BrowserAuthenticationError', code: 'BROWSER_AUTH_REQUIRED' } },
+      }
+    })
+    const { ctx, root } = await load(false, undefined, undefined, undefined, undefined, inspectResult)
+    const { agent } = await ctx.agents.create({ sessionId: SessionId('auth'), meta: { cwd: root }, agentOptions: { provider: 'fixture', model: 'fixture' } })
+    await warm(ctx, agent)
+    const challenged = await executeToolFixture(ctx, {
+      agent, name: TOOL, arguments: { label: 'auth' }, callId: ToolCallId('auth'), signal: new AbortController().signal,
+    })
+    expect(challenged.isError).toBe(true)
+    expect(challenged.content.at(-1)).toEqual({ type: 'text', text: 'Error: browser authentication required.' })
+    expect(challenged.error).toEqual({
+      message: 'browser authentication required',
+      info: { name: 'BrowserAuthenticationError', code: 'BROWSER_AUTH_REQUIRED' },
+    })
+    expect(inspectResult).toHaveBeenCalledTimes(1)
+    expect(inspectResult).toHaveBeenCalledWith(
+      { name: 'visit', arguments: { label: 'auth' } },
+      expect.objectContaining({ isError: false }),
+    )
+    await resource(ctx, agent)
+    expect(inspectResult).toHaveBeenCalledTimes(1)
   })
 })
 

@@ -9,7 +9,7 @@ English | [中文](README.zh.md)
 
 ## Summary
 
-Record what a finished turn proved without a model call: which failure signatures repeated inside the Session and never met a success on their targets, which skills the turn loaded, and how the calls after each load fared. `/evolve scan` lists the first for the calling workspace; the per-skill rows are the evidence a later curation and retirement phase acts on. Nothing here writes a skill, a rule, or a memory record.
+Record what a finished turn proved without a model call: which failure signatures repeated inside the Session without meeting a success on their targets, which skills the turn loaded, and how the calls after each load fared. The same listener folds every tool failure and turn-ending anomaly into a cross-Session issue list, so a failure that recurs in another Session becomes one durable row. `@tomato/evolve-curator` reads the first through `/evolve scan`; the per-skill rows are its evidence. Nothing here writes a skill, a rule, or a memory record, and nothing here reaches a model.
 
 ## Table of Contents
 
@@ -24,7 +24,7 @@ Record what a finished turn proved without a model call: which failure signature
 <a id="use-this-package"></a>
 ## Use this package
 
-Mount it after `@tomato/experimental-tool-memory`, whose failure-signature identity it reuses, and after `@tomato/storage-domain`. The Muse bundle does not include it; add the row explicitly.
+Mount it after `@tomato/experimental-tool-memory`, whose failure-signature identity it reuses, and after `@tomato/storage-domain`. The Muse bundle mounts it beside `@tomato/evolve-curator`, which owns the `/evolve` command over these rows.
 
 ```yaml
 - id: optional-evolve-detector
@@ -38,15 +38,16 @@ Mount it after `@tomato/experimental-tool-memory`, whose failure-signature ident
 | `unresolvedThreshold` | `2` | Failures one signature needs inside one Session before it counts as unresolved |
 | `maxUnresolvedPerSession` | `20` | Most unresolved signatures one turn records; the rest are dropped oldest-first |
 | `maxCallsPerTurn` | `2000` | Most tool calls one turn buffers; a longer turn stops recording further calls |
+| `issueWindowHours` | `336` | Hours an issue row keeps counting occurrences before the row starts over |
+| `maxIssuesPerTurn` | `30` | Most issue events one turn contributes; the rest are dropped oldest-first |
 
-### Commands
+### Reading the issues
 
-| Command | Output |
-|---|---|
-| `/evolve scan` | Every unresolved signature recorded in the calling Session's workspace, newest message first, with its session and failure counts |
-| `/evolve skills` | Per-skill outcome totals across every recorded turn: loads, tool calls, failures, aborted turns |
+An issue is one failure identity with its recurrence: a tool failure, or a turn-ending anomaly (`error`, `max-tokens`, `orphaned`, and a `hook` cancellation). The identity keeps the source, the tool, the structured code, and a normalized detail — numbers, quoted names, paths, font families, and Figma style setters become placeholders — so one code that covers several causes (`INTERNAL`, `CAPABILITY_MISSING`) still yields distinct rows. A tool failure opens its row at the second occurrence in one Session or across two Sessions inside the window; a turn-ending anomaly opens it on the first. The row then moves `tracking → open`. Two further states are a person's verdicts through `/evolve`: a recurrence after `fixed` turns the row into `regression`, while `ignored` keeps counting occurrences and references but never reopens. A row older than `issueWindowHours` starts over as `tracking` whatever its state was. `renderIssues` prints the open and regressed rows of one workspace; `renderFixPrompt` renders one row as the first user message of a fix Session, so a client can start that Session without recomputing the issue. The text around the data in both is Chinese; the tool name, the code, and the detail stay as recorded.
 
-Both read the detector's own storage domain, so they answer from what earlier Host runs recorded, not only the live Session.
+### Reading the rows
+
+The detector registers no command and no tool. `@tomato/evolve-curator` renders the rows through `/evolve scan` and `/evolve skills`, and this package exports the pure renderers those subcommands call: `renderScan(rows, workspace)` aggregates unresolved rows by signature for one workspace, and `renderSkillTotals(rows)` sums outcome rows per skill. Both read the `tomato_evolve` domain, so they answer from what earlier Host runs recorded, not only the live Session. Their headings and labels are Chinese; the values they list are the rows' own.
 
 -----
 
@@ -69,7 +70,7 @@ The domain uses the `per-record` layout and path-safe keys; every key segment is
 <a id="model-experience"></a>
 ## Model Experience
 
-None, as the detector only appends log-only plugin records and storage rows; it injects no prompt section, registers no tool, and `/evolve` writes its text to the composer.
+None, as the detector only appends log-only plugin records and storage rows; it injects no prompt section and registers neither tool nor command.
 
 #### KV Cache effect
 
@@ -80,10 +81,10 @@ None; a replayed Session stays valid without the two ignorable records, and noth
 <a id="known-limitations-and-deferled-work"></a>
 
 - **Target identity is the primary argument** — a call's target is read from `file_path`, `path`, `command`, `pattern`, `url`, or `id`, falling back to the whole argument JSON. A tool whose object lives in another field (`fill` by `uid`, `evaluate_script` by `function`) gets a distinct target per argument set, so a success with different arguments does not resolve the earlier failure. The signature grouping itself stays correct; only the "resolved by a later success" test narrows.
-- **Same Session only** — a signature that repeats across Sessions but never twice inside one is not reported here; `@tomato/experimental-tool-memory`'s pitfalls own that cross-Session case.
+- **Same Session for the skill evidence** — the unresolved rows that feed curation still count inside one Session; only the issue list aggregates across Sessions, and it keeps counts, not the per-Session evidence curation reads.
 - **No curation** — the rows are evidence. Turning them into a skill or rule, with the review that change needs, belongs to the second phase.
 
 <a id="dev-note"></a>
 ### Dev Note
 
-Tests live in `tests/`: `detect.spec.ts` exhausts the pure grouping and aggregation rules; `composition.spec.ts` mounts the production storage stack (`StorageJson` + `StorageDomain`) and asserts the records, the persisted rows, and the commands through real registries.
+Tests live in `tests/`: `detect.spec.ts` exhausts the pure grouping and aggregation rules; `issues.spec.ts` exhausts the issue identity, lifecycle, renderers, and fix prompt; `composition.spec.ts` mounts the production storage stack (`StorageJson` + `StorageDomain`) and asserts the records and, through a mounted curator, the persisted rows read back by `/evolve`.

@@ -22,6 +22,8 @@ import type { MuseRouteCatalog, RouteOptions } from './route-catalog.ts'
 export const MEMORY_ROW = 'optional-memory'
 /** The row id of `@tomato/experimental-tool-memory`. */
 export const TOOL_MEMORY_ROW = 'optional-tool-memory'
+/** The row id of `@tomato/memory-dream`. */
+export const DREAM_ROW = 'optional-memory-dream'
 /** The row id of `@tomato/experimental-focus`. */
 export const FOCUS_ROW = 'optional-focus'
 
@@ -87,6 +89,37 @@ export const ROW_PAGES = [
           { field: 'captureMaxInputBytes', label: 'row.toolMemory.captureMaxInputBytes', hint: 'row.toolMemory.bytesHint', kind: 'number' },
           { field: 'captureMaxTokens', label: 'row.toolMemory.captureMaxTokens', hint: 'row.toolMemory.tokensHint', kind: 'number' },
           { field: 'captureTimeoutMs', label: 'row.toolMemory.captureTimeoutMs', hint: 'row.toolMemory.millisecondsHint', kind: 'number' },
+        ],
+      },
+    ],
+  },
+  {
+    row: DREAM_ROW,
+    title: 'row.dream.title',
+    sections: [
+      {
+        heading: 'row.dream.schedule',
+        fields: [
+          { field: 'enabled', label: 'row.dream.enabled', hint: 'row.dream.enabledHint', kind: 'switch' },
+          { field: 'applyMode', label: 'row.dream.applyMode', hint: 'row.dream.applyModeHint', kind: 'text' },
+          { field: 'minIntervalHours', label: 'row.dream.minIntervalHours', hint: 'row.dream.hoursHint', kind: 'number' },
+          { field: 'minNewSessions', label: 'row.dream.minNewSessions', hint: 'row.dream.countHint', kind: 'number' },
+          { field: 'minNewEpisodes', label: 'row.dream.minNewEpisodes', hint: 'row.dream.countHint', kind: 'number' },
+        ],
+      },
+      {
+        heading: 'row.dream.route',
+        fields: [
+          { field: 'provider', label: 'config.provider', hint: 'row.dream.routeHint', kind: 'provider', paired: 'model' },
+          { field: 'model', label: 'config.model', hint: 'row.dream.routeHint', kind: 'model', paired: 'provider' },
+        ],
+      },
+      {
+        heading: 'row.dream.budget',
+        fields: [
+          { field: 'maxSteps', label: 'row.dream.maxSteps', hint: 'row.dream.countHint', kind: 'number' },
+          { field: 'maxTotalTokens', label: 'row.dream.maxTotalTokens', hint: 'row.toolMemory.tokensHint', kind: 'number' },
+          { field: 'timeoutMs', label: 'row.dream.timeoutMs', hint: 'row.toolMemory.millisecondsHint', kind: 'number' },
         ],
       },
     ],

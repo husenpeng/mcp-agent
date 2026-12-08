@@ -33,6 +33,8 @@ MCP providers use `mountSessionMcp` from `@tomato/experimental-browser-use-runti
 
 A provider may also pass `deny`, a policy evaluated for each of its tool calls before dispatch. The call arrives with its server prefix removed; a returned reason skips the call and becomes the model-facing failure text, so a provider can refuse an unsafe request without running it.
 
+`inspectResult` runs after a browser tool call completes and before the result is published. It receives the same prefix-free call identity and the completed result, and may return a replacement result — typically an error that turns a page-level outcome into model-facing recovery instructions. Resource helpers are not inspected. Returning the original result leaves the call unchanged.
+
 A busy attachment skips startup permanently for that live activation while its other work continues. Releasing the attachment does not retry skipped activations; a newly created or resumed Agent can acquire it. Startup failure or cancellation rejects Agent creation or resume and triggers creation rollback, including client cleanup. Reconnection is disabled. Loading or reloading a provider applies only to future Agent activations.
 
 Callers can inspect prompt assembly and scoped tool definitions after awaited Agent creation or resume completes.

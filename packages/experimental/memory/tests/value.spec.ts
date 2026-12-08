@@ -55,8 +55,6 @@ function value(input: Partial<Parameters<typeof recordValue>[0]> & { record?: Me
   return recordValue({
     record: input.record ?? record(),
     relatedCount: input.relatedCount ?? 0,
-    hits: input.hits ?? 0,
-    lastUsedAt: input.lastUsedAt ?? 0,
     now: input.now ?? NOW,
   })
 }
@@ -126,11 +124,15 @@ describe('recordValue', () => {
   })
 
   it('adds usage hits and a bonus for use inside fourteen days', () => {
-    expect(value({ hits: 2 })).toBe(69)
-    expect(value({ hits: 9 })).toBe(78)
-    expect(value({ lastUsedAt: NOW - DAY })).toBe(69)
-    expect(value({ lastUsedAt: NOW - 14 * DAY })).toBe(69)
-    expect(value({ lastUsedAt: NOW - 15 * DAY })).toBe(63)
+    expect(value({ record: record({ hits: 2 }) })).toBe(69)
+    expect(value({ record: record({ hits: 9 }) })).toBe(78)
+    expect(value({ record: record({ lastUsedAt: NOW - DAY }) })).toBe(69)
+    expect(value({ record: record({ lastUsedAt: NOW - 14 * DAY }) })).toBe(69)
+    expect(value({ record: record({ lastUsedAt: NOW - 15 * DAY }) })).toBe(63)
+    // Usage is read from the stored record alone; the input carries no usage fields.
+    expect(Object.keys(recordValue({ record: record(), relatedCount: 0, now: NOW }))).toEqual([])
+
+
   })
 
   it('penalizes a derived identity and rewards a pending proposal', () => {
@@ -152,16 +154,16 @@ describe('recordValue', () => {
         source: { sessionId: SessionId('session-1'), userMessageSeq: SessionSeq(1) },
         scope: { kind: 'profile' },
         proposalFor: MemoryId('memory-2'),
+        hits: 9,
+        lastUsedAt: NOW,
       }),
       relatedCount: 9,
-      hits: 9,
-      lastUsedAt: NOW,
     })
     expect(ceiling).toBe(100)
     const floor = value({ record: record({ kind: 'fact', status: 'candidate', key: 'project/x', updatedAt: NOW - 400 * DAY }) })
     expect(floor).toBe(0)
     expect(value({ record: record({ updatedAt: Number.NaN }), now: Number.NaN })).toBe(63)
-    expect(value({ hits: Number.NaN, relatedCount: Number.NaN, lastUsedAt: Number.NaN })).toBe(63)
+    expect(value({ record: record({ hits: Number.NaN, lastUsedAt: Number.NaN }), relatedCount: Number.NaN })).toBe(63)
   })
 })
 
@@ -212,11 +214,11 @@ describe('episodeValue', () => {
     expect(episodeScore({ hits: 2 })).toBe(43)
     expect(episodeScore({ hits: 9 })).toBe(52)
     const ceiling = episodeScore({
+      hits: 9,
       episode: episode({
         kind: 'summary', type: 'lesson', narrative: 'n', promotedTo: MemoryId('memory-1'),
         facts: Array.from({ length: 20 }, (_, index) => `f${index}`),
       }),
-      hits: 9,
     })
     expect(ceiling).toBe(100)
     expect(episodeScore({ episode: episode({ createdAt: Number.NaN }), now: Number.NaN, hits: Number.NaN })).toBe(37)

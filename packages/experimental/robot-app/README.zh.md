@@ -8,7 +8,7 @@ kind: "package-bundle"
 
 ## 概述
 
-`@tomato/experimental-robot-app` 把 Tomato Rbot 作为一个可选 bundle 挂载：`@tomato/experimental-robot-local` 存储规格、robot 与 run；`@tomato/experimental-robot-runtime` 用每个 run 一个 Agent 执行排队中的 run 并记录其 Session；`@tomato/experimental-robot-triggers` 按 cron 与事件日程启动 run；`@tomato/experimental-robot-templates-marketing` 与 `@tomato/experimental-robot-templates-knowledge-work` 提供可聘用的模板；`@tomato/api-robot-controller` 通过 `robot` Remote 命名空间暴露注册表；`@tomato/client-ui-robot` 渲染模板网格、名册、创建向导、规格编辑器与 run 对话；`@tomato/experimental-tool-robot` 提供 `robot_create` 与 `robot_update`；bundle 还注册 `robot-creation` 与 `grilling` 技能。未添加该 bundle 的 profile 不变。
+`@tomato/experimental-robot-app` 把 Tomato Rbot 作为一个可选 bundle 挂载：`@tomato/experimental-robot-local` 存储规格、robot 与 run；`@tomato/experimental-robot-runtime` 注册每台机器人隐藏的 `@tomato/robot-agent` preset，并用每个 run 一个 Agent 执行排队中的 run；`@tomato/experimental-robot-triggers` 按 cron 与事件日程启动 run；模板包提供可聘用的起点；`@tomato/api-robot-controller` 通过 `robot` Remote 命名空间暴露注册表；`@tomato/client-ui-robot` 渲染模板网格、名册、规格编辑器与 Chat 界面；`@tomato/experimental-tool-robot` 提供创建工具；bundle 提供 `robot-creation` 与 `grilling` 技能，并重新启用 Web bundle 交给 preset 的宿主 `skill-filesystem` 行，因此 run 可读取 app、项目与用户技能。未添加该 bundle 的 profile 不变。
 
 ## 目录
 
@@ -22,7 +22,7 @@ kind: "package-bundle"
 <a id="use-this-package"></a>
 ## 使用本包
 
-把 `@tomato/experimental-robot-app` 加入 profile 的 bundle 列表（或从官方可选 bundle 目录安装）。Host 行需要经由 `@tomato/storage-domain` 提供的存储后端、Agent 工厂、Session 投影注册表；cron 触发器还需要 `@tomato/schedule`。浏览器行只在 `ctx.robotRuns` 已挂载处渲染。
+把 `@tomato/experimental-robot-app` 加入 profile 的 bundle 列表（或从官方可选 bundle 目录安装）。Host 行需要经由 `@tomato/storage-domain` 提供的存储后端、Agent 工厂、Session 投影注册表；cron 触发器还需要 `@tomato/schedule`。bundle 还会重新启用基础 `skill-filesystem` 行：机器人会话、安装校验与编辑器技能选项都需要宿主目录中的项目与用户技能；在 Web bundle 之后组合本 bundle 的 profile 会保留该行。浏览器行只在 `ctx.robotRuns` 已挂载处渲染。
 
 <a id="create-a-robot"></a>
 ## 创建机器人
@@ -40,11 +40,11 @@ kind: "package-bundle"
 
 #### 模型看到什么
 
-每次运行的 Agent 会收到一个 `robot:mission` 系统提示区段，由规格中的使命、成功标准、停止条件与输出验收文本组成，并叠加允许/禁止工具限制与配置的权限预设。页面与 Remote 命名空间不添加其他模型可见输入。
+每次运行的 Agent 会收到由规格中的配置技能、使命、成功标准、停止条件与输出验收文本组成的 `robot:mission` 区段、在动手前与用户聊清每个任务需求的 `robot:clarify-requirements` 区段、`robot:capability-ladder` 区段、能力基线工具 schema、会话技能目录，并叠加允许/禁止工具限制与配置的权限预设。页面与 Remote 命名空间不添加其他模型可见输入。
 
 #### Token 影响
 
-每个 run 一个提示区段，大小由规格文本决定。
+区段大小由规格文本决定；基线与技能目录在整份组合内固定。
 
 #### KV 缓存影响
 
@@ -55,7 +55,7 @@ kind: "package-bundle"
 <a id="known-limitations-and-deferred-work"></a>
 
 - run 租约、预算、A2A 传输、审批、任务与记忆视图尚未实现。
-- runtime 消费使命、工具限制、选中的技能、选中的 MCP 服务器、第一个工作区根与权限预设；记忆、沙箱、网络、数据等级、凭据与 agent-to-agent 字段会被存储但不被执行。
+- runtime 消费使命、配置技能、工具限制、选中的 MCP 服务器、第一个工作区根、网络策略（决定是否挂载 web 工具）与权限预设；记忆、沙箱、数据等级、凭据与 agent-to-agent 字段会被存储但不被执行。
 - MCP 服务器由部署以 `@tomato/mcp-client` 条目挂载；robot 只能选择部署已配置的服务器，runtime 不会自行启动。
 - cron 与事件触发器可能启动计费的模型运行；因此该 bundle 为可选安装。
 - 机器人会话需要 agent preset registry；缺少时控制器报告组合失败，而不是打开 Session。

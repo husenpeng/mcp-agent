@@ -27,6 +27,24 @@ describe('room specification', () => {
     expect(() => { requireRoomSpec(spec) }).not.toThrow()
   })
 
+  it('accepts an absolute per-member working directory and rejects a relative one', () => {
+    const spec = room()
+    const withWorkspace: RoomSpec = {
+      ...spec,
+      members: spec.members.map((member, index) => index === 1
+        ? { ...member, workspaceRoot: '/Users/example/project' }
+        : member),
+    }
+    expect(validateRoomSpec(withWorkspace)).toEqual([])
+    const relative: RoomSpec = {
+      ...spec,
+      members: spec.members.map((member, index) => index === 1
+        ? { ...member, workspaceRoot: 'project' }
+        : member),
+    }
+    expect(validateRoomSpec(relative).map(issue => issue.path)).toContain('members.1.workspaceRoot')
+  })
+
   it('reports every field problem at once', () => {
     const spec = room()
     const broken: RoomSpec = {

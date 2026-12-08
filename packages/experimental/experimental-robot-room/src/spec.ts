@@ -222,6 +222,9 @@ export function validateRoomSpec(spec: RoomSpec): RoomSpecIssue[] {
     if (member.fallbackModel !== undefined && (member.fallbackModel.provider.trim() === '' || member.fallbackModel.model.trim() === '')) {
       issue(`${path}.fallbackModel`, 'provider and model must be non-empty when set')
     }
+    if (member.workspaceRoot !== undefined && (member.workspaceRoot.trim() === '' || !/^(?:[A-Za-z]:[\\/]|\/)/u.test(member.workspaceRoot))) {
+      issue(`${path}.workspaceRoot`, 'must be an absolute path when set')
+    }
   }
   if (members.length > 0 && !members.some(member => member.role === 'coordinator') && spec.routing.humanDefault === 'coordinator') {
     issue('members', 'a room routing unmentioned messages to the coordinator needs a coordinator member')

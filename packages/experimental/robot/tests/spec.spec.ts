@@ -12,7 +12,7 @@ describe('empty robot specification', () => {
 
 describe('robot capability baseline', () => {
   it('drops the baseline capabilities a tool filter lists and keeps the rest in order', () => {
-    expect(withoutBaselineTools(['grep', 'read', 'mcp__github__create_issue', 'bash', 'web_fetch', 'pwsh', 'skill', 'read_image']))
+    expect(withoutBaselineTools(['grep', 'read', 'mcp__github__create_issue', 'bash', 'web_fetch', 'pwsh', 'skill', 'read_image', 'ask_user_question']))
       .toEqual(['grep', 'mcp__github__create_issue'])
     expect(withoutBaselineTools(['grep'])).toEqual(['grep'])
   })

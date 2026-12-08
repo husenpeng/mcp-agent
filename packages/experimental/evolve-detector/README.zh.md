@@ -9,7 +9,7 @@ kind: "package-reference"
 
 ## 概述
 
-不调用模型，记录一轮对话证明了什么：哪些失败签名在 Session 内重复出现且其目标从未遇到成功、这一轮加载了哪些 skill、每次加载之后的调用结果如何。`/evolve scan` 列出当前工作区的第一类；按 skill 聚合的行是后续策展与退役阶段依赖的证据。本包不写 skill、不写规则、不写记忆记录。
+不调用模型，记录一轮对话证明了什么：哪些失败签名在 Session 内重复出现且目标从未遇到成功、这一轮加载了哪些 skill、每次加载之后的调用结果如何。同一个监听器把每次工具失败与中断异常折叠成跨 Session 的 issue 列表，在另一个 Session 复发的失败因此也落成一条持久记录。`@tomato/evolve-curator` 通过 `/evolve scan` 读取第一类；按 skill 聚合的行是它的证据。本包不写 skill、不写规则、不写记忆记录，也没有任何东西进入模型。
 
 ## 目录
 
@@ -24,7 +24,7 @@ kind: "package-reference"
 <a id="use-this-package"></a>
 ## 使用此包
 
-挂在 `@tomato/experimental-tool-memory`（复用其失败签名身份）和 `@tomato/storage-domain` 之后。Muse bundle 不包含本包；需显式添加该行。
+挂在 `@tomato/experimental-tool-memory`（复用其失败签名身份）和 `@tomato/storage-domain` 之后。Muse bundle 把它和 `@tomato/evolve-curator` 一起挂载，后者拥有读取这些行的 `/evolve` 命令。
 
 ```yaml
 - id: optional-evolve-detector
@@ -38,15 +38,16 @@ kind: "package-reference"
 | `unresolvedThreshold` | `2` | 一个签名在一个 Session 内失败多少次才算未解决 |
 | `maxUnresolvedPerSession` | `20` | 一轮最多记录多少个未解决签名；多出的按最旧先丢 |
 | `maxCallsPerTurn` | `2000` | 一轮最多缓冲多少次工具调用；超出的调用不再记录 |
+| `issueWindowHours` | `336` | issue 行保留出现次数的时长（小时）；超时后重新计数 |
+| `maxIssuesPerTurn` | `30` | 一轮最多贡献多少条 issue 事件；多出的按最旧先丢 |
 
-### 命令
+### 读取 issue
 
-| 命令 | 输出 |
-|---|---|
-| `/evolve scan` | 调用方 Session 所在工作区记录的每个未解决签名，最新消息在前，附 Session 数与失败次数 |
-| `/evolve skills` | 所有已记录轮次按 skill 聚合的效果：加载次数、工具调用、失败、被中断的轮次 |
+一条 issue 是一个失败身份加上它的复发情况：工具失败，或中断异常（`error`、`max-tokens`、`orphaned`，以及 `hook` 取消）。身份保留来源、工具、结构化错误码与归一化细节——数字、引号内名字、路径、字体族名、Figma 样式 setter 都变成占位符——因此一个覆盖多种原因的码（`INTERNAL`、`CAPABILITY_MISSING`）仍会分出不同的行。工具失败在同一 Session 第二次出现、或在窗口内跨两个 Session 出现时开行；中断异常首次出现即开行。之后状态沿 `tracking → open` 变化。另外两个状态是人通过 `/evolve` 给出的判定：标记 `fixed` 之后再次出现转为 `regression`；标记 `ignored` 之后仍累计出现次数与引用，但不再重新打开。无论此前是什么状态，超过 `issueWindowHours` 的行都会作为 `tracking` 重新开始。`renderIssues` 打印某个 workspace 的 open 与 regression 行；`renderFixPrompt` 把一条行渲染成修复会话的首条用户消息，client 无需自行拼装 issue 即可发起该会话。两者围绕数据的文案是中文；工具名、错误码与归一化细节保持原样。
 
-两者都读取检测器自己的存储域，所以回答的是此前 Host 运行记录的内容，而不只是当前 Session。
+### 读取行
+
+检测器不注册命令也不注册工具。`@tomato/evolve-curator` 通过 `/evolve scan` 与 `/evolve skills` 渲染这些行，本包导出这两个子命令调用的纯渲染函数：`renderScan(rows, workspace)` 按签名为一个工作区聚合未解决行，`renderSkillTotals(rows)` 按 skill 汇总效果行。两者都读取 `tomato_evolve` 域，所以回答的是此前 Host 运行记录的内容，而不只是当前 Session。它们的标题与标签是中文；列出的值则是行自身的数据。
 
 -----
 
@@ -69,7 +70,7 @@ kind: "package-reference"
 <a id="model-experience"></a>
 ## 模型体验
 
-无，因为检测器只追加仅入日志的插件记录与存储行；它不注入 prompt 段、不注册工具，`/evolve` 的文本写入输入框。
+无，因为检测器只追加仅入日志的插件记录与存储行；它不注入 prompt 段，也不注册工具或命令。
 
 #### KV 缓存效果
 
@@ -86,4 +87,4 @@ kind: "package-reference"
 <a id="dev-note"></a>
 ### 开发备注
 
-测试在 `tests/`：`detect.spec.ts` 穷举纯分组与聚合规则；`composition.spec.ts` 挂载生产存储栈（`StorageJson` + `StorageDomain`），通过真实注册表断言记录、持久化行和命令。
+测试在 `tests/`：`detect.spec.ts` 穷举纯分组与聚合规则；`issues.spec.ts` 穷举 issue 身份、生命周期、渲染函数与修复提示；`composition.spec.ts` 挂载生产存储栈（`StorageJson` + `StorageDomain`），通过真实注册表断言记录，并经挂载的策展器断言 `/evolve` 读回的持久化行。

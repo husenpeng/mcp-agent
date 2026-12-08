@@ -16,7 +16,7 @@ function config(overrides: Partial<Config> = {}): Config {
 /** The shell tool this platform's baseline row registers. */
 const SHELL = process.platform === 'win32' ? 'pwsh' : 'bash'
 
-async function bench() {
+async function bench(options: { questions?: boolean } = { questions: true }) {
   const ctx = new Context()
   const sections: unknown[] = []
   const filters: unknown[] = []
@@ -37,6 +37,7 @@ async function bench() {
   ctx.provide('workingDirectory', {} as never)
   ctx.provide('web', { searchReady: () => false, fetchReady: () => false } as never)
   ctx.provide('agents', {} as never)
+  if (options.questions === true) ctx.provide('userQuestions', { ask: () => Promise.reject(new Error('unused')) } as never)
   await ctx.plugin(SkillRegistry)
   return { ctx, sections, filters, registered }
 }
@@ -47,7 +48,7 @@ async function settle(): Promise<void> {
 }
 
 describe('robot agent preset child', () => {
-  it('registers the mission, the capability ladder, and the baseline with the resolved filters', async () => {
+  it('registers the mission, the requirement interview, the capability ladder, and the baseline with the resolved filters', async () => {
     const test = await bench()
     try {
       await test.ctx.plugin({ name, inject, apply }, config({
@@ -60,8 +61,26 @@ describe('robot agent preset child', () => {
         (section as { name?: string }).name === 'robot:capability-ladder') as { text: string } | undefined
       expect(ladder?.text).toContain('search the web for an existing tool')
       expect([...test.registered].sort())
-        .toEqual(['edit', SHELL, 'read', 'skill', 'web_fetch', 'web_search', 'write'].sort())
+        .toEqual(['ask_user_question', 'edit', SHELL, 'read', 'skill', 'web_fetch', 'web_search', 'write'].sort())
       expect(test.filters).toEqual([{ allow: ['grep', 'mcp__github__create_issue'], deny: ['todo_write'] }])
+    } finally {
+      await test.ctx.fiber.dispose()
+    }
+  })
+
+  it('places the requirement interview between the mission and the capability ladder', async () => {
+    const test = await bench()
+    try {
+      await test.ctx.plugin({ name, inject, apply }, config())
+      await settle()
+      expect(test.sections.map(section => (section as { name?: string }).name)
+        .filter(section => section !== undefined && section.startsWith('robot:')))
+        .toEqual(['robot:mission', 'robot:clarify-requirements', 'robot:capability-ladder'])
+      const clarify = test.sections.find(section =>
+        (section as { name?: string }).name === 'robot:clarify-requirements') as { order: number; text: string } | undefined
+      if (clarify === undefined) throw new Error('missing robot:clarify-requirements section')
+      expect(clarify.order).toBe(-490)
+      await expect(`${clarify.text}\n`).toMatchFileSnapshot('./expected/clarify-requirements.txt')
     } finally {
       await test.ctx.fiber.dispose()
     }
@@ -73,7 +92,7 @@ describe('robot agent preset child', () => {
       await test.ctx.plugin({ name, inject, apply }, config({ deny: ['todo_write'] }))
       await settle()
       expect([...test.registered].sort())
-        .toEqual(['edit', SHELL, 'read', 'skill', 'web_fetch', 'web_search', 'write'].sort())
+        .toEqual(['ask_user_question', 'edit', SHELL, 'read', 'skill', 'web_fetch', 'web_search', 'write'].sort())
       expect(test.filters).toEqual([{ deny: ['todo_write'] }])
     } finally {
       await test.ctx.fiber.dispose()
@@ -85,13 +104,25 @@ describe('robot agent preset child', () => {
     try {
       await test.ctx.plugin({ name, inject, apply }, config({ network: 'none' }))
       await settle()
-      expect([...test.registered].sort()).toEqual(['edit', SHELL, 'read', 'skill', 'write'].sort())
+      expect([...test.registered].sort()).toEqual(['ask_user_question', 'edit', SHELL, 'read', 'skill', 'write'].sort())
       const ladder = test.sections.find(section =>
         (section as { name?: string }).name === 'robot:capability-ladder') as { text: string } | undefined
       expect(ladder?.text).toContain('This robot has no web tools.')
       expect(ladder?.text).not.toContain('search the web')
     } finally {
       await test.ctx.fiber.dispose()
+    }
+  })
+
+  it('mounts the question tool only where the deployment offers a question service', async () => {
+    const withoutQuestions = await bench({ questions: false })
+    try {
+      await withoutQuestions.ctx.plugin({ name, inject, apply }, config())
+      await settle()
+      expect([...withoutQuestions.registered].sort())
+        .toEqual(['edit', SHELL, 'read', 'skill', 'web_fetch', 'web_search', 'write'].sort())
+    } finally {
+      await withoutQuestions.ctx.fiber.dispose()
     }
   })
 

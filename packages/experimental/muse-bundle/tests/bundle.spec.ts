@@ -194,7 +194,7 @@ it('publishes one default-off layer whose rows are its only runtime dependencies
       config: { baseUrl: 'http://127.0.0.1:11434/v1', model: 'nomic-embed-text', dimensions: 768, timeoutMs: 2000 },
     },
     { id: 'optional-tool-memory', name: '@tomato/experimental-tool-memory', config: { capture: true } },
-    { id: 'optional-memory-dream', name: '@tomato/memory-dream', config: { enabled: true, applyMode: 'candidates' } },
+    { id: 'optional-memory-dream', name: '@tomato/memory-dream', config: { enabled: true, applyMode: 'full' } },
     { id: 'optional-focus', name: '@tomato/experimental-focus' },
     { id: 'optional-evolve-detector', name: '@tomato/evolve-detector' },
     {

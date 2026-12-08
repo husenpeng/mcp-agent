@@ -67,6 +67,7 @@ function snapshot(overrides: Partial<MuseInsightsSnapshot> = {}): MuseInsightsSn
     unfinished: { analyzedAt: new Date(2026, 10, 2, 18, 10).getTime(), tasks },
     analyzing: false,
     noticeIntervalMs: 60 * 60_000,
+    taskNoticeIntervalMs: 60 * 60_000,
     ...overrides,
   }
 }

@@ -54,6 +54,8 @@ declare module '@tomato/cordis' {
 export interface Config {
   /** Minutes between recap popups; omission defaults to 240. */
   recapNoticeMinutes?: Volatile<number>
+  /** Minutes between unfinished-task reminders; omission defaults to 240. */
+  taskNoticeMinutes?: Volatile<number>
   /** Minutes between summary runs that refresh the day's recap and unfinished tasks; omission defaults to 120. */
   summaryIntervalMinutes?: Volatile<number>
   /** Seconds after activation before the first background run; omission defaults to 5. */
@@ -85,6 +87,7 @@ export interface Config {
 /** Fully resolved policy. */
 interface ResolvedConfig extends SummarySettings {
   readonly noticeIntervalMs: number
+  readonly taskNoticeIntervalMs: number
   readonly summaryIntervalMs: number
   readonly initialDelayMs: number
   readonly lookbackDays: number
@@ -99,6 +102,7 @@ interface ResolvedConfig extends SummarySettings {
 /** Raw Loader input before each volatile field becomes its live reference. */
 interface ConfigInput {
   recapNoticeMinutes?: number
+  taskNoticeMinutes?: number
   summaryIntervalMinutes?: number
   initialDelaySeconds?: number
   lookbackDays?: number
@@ -127,7 +131,7 @@ export const DEFAULT_RECAP_MODEL = 'DeepSeek-V4.1-Flash-1017'
  * values the service never read.
  */
 const CONFIG_KEYS = new Set([
-  'recapNoticeMinutes', 'summaryIntervalMinutes', 'initialDelaySeconds', 'lookbackDays', 'maxSessions',
+  'recapNoticeMinutes', 'taskNoticeMinutes', 'summaryIntervalMinutes', 'initialDelaySeconds', 'lookbackDays', 'maxSessions',
   'maxMessageChars', 'maxMessagesPerSession', 'maxInputBytes', 'maxOutputTokens', 'timeoutMs', 'maxTasks',
   'maxRecapDays', 'provider', 'model',
 ])
@@ -156,6 +160,7 @@ function rejectUnknownConfigKeys(config: Config): void {
 /** Loader schema; the generated configuration catalog is the exhaustive field source. */
 export const Config: z<ConfigInput, Config> = z.object({
   recapNoticeMinutes: z.number().step(1).min(1).max(1_440).default(240).volatile(),
+  taskNoticeMinutes: z.number().step(1).min(1).max(1_440).default(240).volatile(),
   summaryIntervalMinutes: z.number().step(1).min(1).max(1_440).default(120).volatile(),
   initialDelaySeconds: z.number().step(1).min(1).max(3_600).default(5).volatile(),
   lookbackDays: z.number().step(1).min(1).max(365).default(7).volatile(),
@@ -186,6 +191,7 @@ function resolveConfig(config: Config): ResolvedConfig {
     return resolved
   }
   const noticeMinutes = integer(config.recapNoticeMinutes?.get(), 'recapNoticeMinutes', 1, 1_440, 240)
+  const taskNoticeMinutes = integer(config.taskNoticeMinutes?.get(), 'taskNoticeMinutes', 1, 1_440, 240)
   const summaryMinutes = integer(config.summaryIntervalMinutes?.get(), 'summaryIntervalMinutes', 1, 1_440, 120)
   const lookbackDays = integer(config.lookbackDays?.get(), 'lookbackDays', 1, 365, 7)
   const provider = (config.provider?.get() ?? DEFAULT_RECAP_PROVIDER).trim()
@@ -195,6 +201,7 @@ function resolveConfig(config: Config): ResolvedConfig {
   }
   return {
     noticeIntervalMs: noticeMinutes * 60_000,
+    taskNoticeIntervalMs: taskNoticeMinutes * 60_000,
     summaryIntervalMs: summaryMinutes * 60_000,
     initialDelayMs: integer(config.initialDelaySeconds?.get(), 'initialDelaySeconds', 1, 3_600, 5) * 1_000,
     lookbackDays,
@@ -417,6 +424,7 @@ export default class MuseInsights extends TypertRemoteService {
       unfinished: analysis,
       analyzing: this.tasksRunning || this.recapRunning,
       noticeIntervalMs: this.policy().noticeIntervalMs,
+      taskNoticeIntervalMs: this.policy().taskNoticeIntervalMs,
     }
   }
 

@@ -7,6 +7,7 @@ import { DomainFacility } from '@tomato/storage-domain'
 import { describe, expect, it, vi } from 'vitest'
 import { MemoryMediaPool, MemoryStorageBackend } from '../../../storage/storage-domain/tests/helpers/memory-backend.ts'
 import LocalRooms from '../src/index.ts'
+import { missingStoredSession } from './session-fakes.ts'
 
 function spec(): RoomSpec {
   return {
@@ -21,7 +22,14 @@ function spec(): RoomSpec {
   }
 }
 
-async function contextOf(pool: MemoryMediaPool, delivered: string[], hang = false, withLlm = false): Promise<Context> {
+async function contextOf(
+  pool: MemoryMediaPool,
+  delivered: string[],
+  hang = false,
+  withLlm = false,
+  requested: string[] = [],
+  appends: { type: string; opts?: unknown }[] = [],
+): Promise<Context> {
   const ctx = new Context()
   await ctx.plugin(SessionStore)
   await ctx.plugin(Storage)
@@ -36,12 +44,26 @@ async function contextOf(pool: MemoryMediaPool, delivered: string[], hang = fals
       unmount()
     }
   })
+  const session = {
+    id: 'agent-1',
+    append: (type: string, _data: unknown, opts?: unknown) => {
+      const event = { seq: appends.length + 1, type, opts }
+      appends.push(event)
+      ctx.emit('session/event', session as never, event as never)
+      return event
+    },
+  }
   const agent = {
     id: 'agent-1',
-    session: { id: 'agent-1' },
+    session,
     followup: (message: { content: readonly { type: string; text?: string }[] }) => {
       const text = message.content.map(block => block.text ?? '').join('')
       delivered.push(text)
+      ctx.emit('session/event', agent.session as never, {
+        type: 'user/message',
+        seq: appends.length + 1,
+        data: { message: { content: [{ type: 'text', text }] } },
+      } as never)
       const answer = text.includes('## Self-review') || text.includes('## Acceptance') ? 'REVIEW: pass' : 'the answer'
       ctx.emit('session/event', agent.session as never, {
         type: 'assistant/message',
@@ -53,8 +75,14 @@ async function contextOf(pool: MemoryMediaPool, delivered: string[], hang = fals
   }
   ctx.provide('agents', {
     get: () => hang ? agent : undefined,
-    resume: async () => { throw new Error('no persisted session') },
-    create: async () => ({ agent, dispose: async () => {} }),
+    resume: async (options: { resumeSessionId: string }) => {
+      requested.push(options.resumeSessionId)
+      throw missingStoredSession()
+    },
+    create: async (options: { sessionId: string }) => {
+      requested.push(options.sessionId)
+      return { agent, dispose: async () => {} }
+    },
     list: () => [],
     turnBoundaryOf: () => ({ openTurnStartSeq: null, lastStepStartSeq: null, lastStepBoundary: null, lastTurn: 0 }),
   } as never)
@@ -82,10 +110,12 @@ describe('room routing', () => {
       const room = await ctx.rooms.publish(undefined, spec())
       const message = await ctx.rooms.post({ room: room.id, text: '请出本周周报', author: { id: 'alice', name: 'Alice' } })
       expect(message.seq).toBe(1)
-      await vi.waitFor(() => { expect(delivered).toHaveLength(2) })
+      await vi.waitFor(() => { expect(delivered).toHaveLength(3) })
       expect(delivered[0]).toContain('请出本周周报')
       expect(delivered[0]).toContain('Why you were woken')
       expect(delivered[1]).toContain('## Self-review')
+      // No reviewer member exists, so the coordinator accepts in its place.
+      expect(delivered[2]).toContain('## Acceptance')
       const messages = await ctx.rooms.messages(room.id)
       expect(messages.some(item => item.author.kind === 'system' && item.text === 'self-review passed in round 1')).toBe(true)
       const activities = messages.filter(item => item.kind === 'activity' && item.author.kind === 'member' && item.author.id === 'coord')
@@ -109,9 +139,12 @@ describe('room routing', () => {
       for (const text of ['第一条', '第二条', '第三条']) {
         await ctx.rooms.post({ room: room.id, text, author: { id: 'alice', name: 'Alice' } })
       }
+      // The window keeps one message: the third wake reads 第一/二条 summarized and
+      // the third verbatim, then its own self-review and acceptance follow.
       await vi.waitFor(() => { expect(delivered.some(text => text.includes('MODEL SUMMARY'))).toBe(true) })
-      console.log('DELIVERED', JSON.stringify(delivered, null, 2))
-      expect(delivered.filter(text => !text.includes('## Self-review')).at(-1)).toContain('MODEL SUMMARY')
+      const work = delivered.filter(text => text.includes('Why you were woken'))
+      expect(work.at(-1)).toContain('MODEL SUMMARY')
+      expect(work.at(-1)).toContain('第三条')
     } finally {
       await ctx.fiber.dispose()
     }
@@ -160,14 +193,43 @@ describe('room routing', () => {
     try {
       const room = await ctx.rooms.publish(undefined, spec())
       await ctx.rooms.post({ room: room.id, text: '第一条', author: { id: 'alice', name: 'Alice' } })
-      await vi.waitFor(() => { expect(delivered).toHaveLength(2) })
+      await vi.waitFor(() => { expect(delivered).toHaveLength(3) })
       await ctx.rooms.pause(room.id, true)
       await ctx.rooms.post({ room: room.id, text: '暂停期间的消息', author: { id: 'alice', name: 'Alice' } })
       await new Promise(resolve => setTimeout(resolve, 50))
-      expect(delivered).toHaveLength(2)
+      expect(delivered).toHaveLength(3)
       await ctx.rooms.resume(room.id)
-      await vi.waitFor(() => { expect(delivered).toHaveLength(4) })
-      expect(delivered[2]).toContain('暂停期间的消息')
+      await vi.waitFor(() => { expect(delivered).toHaveLength(6) })
+      expect(delivered[3]).toContain('暂停期间的消息')
+    } finally {
+      await ctx.fiber.dispose()
+    }
+  })
+
+  it('replaces the previous wake room input inside the same member Session', async () => {
+    const delivered: string[] = []
+    const requested: string[] = []
+    const appends: { type: string; opts?: unknown }[] = []
+    const ctx = await contextOf(new MemoryMediaPool(), delivered, false, false, requested, appends)
+    try {
+      const room = await ctx.rooms.publish(undefined, spec())
+      await ctx.rooms.post({ room: room.id, text: '第一批要求', author: { id: 'alice', name: 'Alice' } })
+      await vi.waitFor(() => { expect(delivered).toHaveLength(3) })
+      await ctx.rooms.post({ room: room.id, text: '第二批要求', author: { id: 'alice', name: 'Alice' } })
+      await vi.waitFor(() => { expect(delivered).toHaveLength(6) })
+
+      // One Session per member: the second wake resumes the identity the first used.
+      expect(new Set(requested).size).toBe(1)
+
+      // The second wake's room input enters the surface as the replacement of the
+      // previous wake's span, so a request cannot replay the earlier dump.
+      const inputs = appends.filter(entry => entry.type === 'user/message')
+      const replacing = inputs.find((entry) => {
+        const intent = entry.opts as { surfaceOp?: { op?: string; startSeq?: number } } | undefined
+        return intent?.surfaceOp?.op === 'replace'
+      }) as { opts?: { surfaceOp?: { startSeq?: number } } } | undefined
+      expect(replacing).toBeDefined()
+      expect(replacing?.opts?.surfaceOp?.startSeq).toBe((inputs[0] as { seq?: number }).seq)
     } finally {
       await ctx.fiber.dispose()
     }

@@ -90,6 +90,7 @@ function snapshot(overrides: Partial<MuseInsightsSnapshot> = {}): MuseInsightsSn
     unfinished: { analyzedAt: 0, tasks: [] },
     analyzing: false,
     noticeIntervalMs: 60 * 60_000,
+    taskNoticeIntervalMs: 60 * 60_000,
     ...overrides,
   }
 }

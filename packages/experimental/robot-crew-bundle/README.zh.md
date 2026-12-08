@@ -3,7 +3,7 @@ description: "可选的机器人协作团队层：协作流程提供方、Remote
 kind: "package-bundle"
 ---
 
-# @tomato/experimental-robot-crew-bundle
+# @tomato/robot-crew-bundle
 
 [English](README.md) | 中文
 

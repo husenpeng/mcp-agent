@@ -20,6 +20,7 @@ export const CONFIG_ROW_KEY = '@tomato/experimental-muse-bundle#optional-muse-in
 /** The row's settings section, as the page stages edits over it. */
 export interface MuseInsightsConfig {
   recapNoticeMinutes?: number
+  taskNoticeMinutes?: number
   summaryIntervalMinutes?: number
   initialDelaySeconds?: number
   lookbackDays?: number
@@ -37,7 +38,7 @@ export interface MuseInsightsConfig {
 
 /** Whole-number fields of the section; the rest hold free text. */
 const NUMBER_FIELDS = [
-  'recapNoticeMinutes', 'summaryIntervalMinutes', 'initialDelaySeconds', 'lookbackDays', 'maxSessions',
+  'recapNoticeMinutes', 'taskNoticeMinutes', 'summaryIntervalMinutes', 'initialDelaySeconds', 'lookbackDays', 'maxSessions',
   'maxMessagesPerSession', 'maxMessageChars', 'maxInputBytes', 'maxOutputTokens', 'timeoutMs', 'maxTasks', 'maxRecapDays',
 ] as const satisfies readonly (keyof MuseInsightsConfig)[]
 
@@ -50,6 +51,7 @@ export type MuseInsightsConfigField = typeof CONFIG_FIELDS[number]
 /** What the configuration page renders. */
 export interface MuseInsightsConfigState extends SettingsFormShell {
   recapNoticeMinutes: SettingsFieldState
+  taskNoticeMinutes: SettingsFieldState
   summaryIntervalMinutes: SettingsFieldState
   initialDelaySeconds: SettingsFieldState
   lookbackDays: SettingsFieldState
@@ -95,6 +97,7 @@ export class MuseInsightsConfigController {
     return {
       ...this.form.shell(),
       recapNoticeMinutes: this.form.field('recapNoticeMinutes'),
+      taskNoticeMinutes: this.form.field('taskNoticeMinutes'),
       summaryIntervalMinutes: this.form.field('summaryIntervalMinutes'),
       initialDelaySeconds: this.form.field('initialDelaySeconds'),
       lookbackDays: this.form.field('lookbackDays'),

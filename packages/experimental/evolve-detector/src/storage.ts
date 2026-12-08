@@ -9,6 +9,7 @@
  */
 
 import { z } from 'zod'
+import type { IssueRow as IssueRowShape } from './issues.ts'
 import { defineDomain, domainTable } from '@tomato/storage-domain'
 
 /** Targets list bound per unresolved row. */
@@ -16,6 +17,14 @@ const MAX_TARGETS = 8
 
 /** Message bound per unresolved row; the full message stays in the Session log. */
 const MAX_MESSAGE_CHARS = 300
+
+/** Detail bound per issue row: the normalized first line that separates causes. */
+const MAX_DETAIL_CHARS = 160
+
+/** Session, reference, and workspace bounds per issue row. */
+const MAX_SESSIONS = 20
+const MAX_REFS = 8
+const MAX_WORKSPACES = 8
 
 const unresolvedRowSchema = z.object({
   sessionId: z.string().min(1),
@@ -26,6 +35,27 @@ const unresolvedRowSchema = z.object({
   count: z.number().int().positive(),
   lastMessage: z.string().max(MAX_MESSAGE_CHARS),
   recordedAt: z.number().int().nonnegative(),
+}).strict()
+
+/** One durable issue row: a failure identity with its recurrence and lifecycle. */
+const issueRowSchema: z.ZodType<IssueRowShape> = z.object({
+  signature: z.string().min(1),
+  source: z.enum(['tool', 'turn']),
+  tool: z.string(),
+  code: z.string(),
+  detail: z.string().max(MAX_DETAIL_CHARS),
+  state: z.enum(['tracking', 'open', 'fixed', 'regression', 'ignored']),
+  count: z.number().int().positive(),
+  sessions: z.array(z.string()).max(MAX_SESSIONS),
+  refs: z.array(z.string()).max(MAX_REFS),
+  workspaces: z.array(z.string()).max(MAX_WORKSPACES),
+  lastMessage: z.string().max(MAX_MESSAGE_CHARS),
+  firstSeen: z.number().int().nonnegative(),
+  lastSeen: z.number().int().nonnegative(),
+  title: z.string().max(120).optional(),
+  suspectedCause: z.string().max(600).optional(),
+  suggestedFix: z.string().max(600).optional(),
+  narrativeAt: z.number().int().nonnegative().optional(),
 }).strict()
 
 const skillStatsRowSchema = z.object({
@@ -42,6 +72,8 @@ const skillStatsRowSchema = z.object({
 export type UnresolvedRow = z.infer<typeof unresolvedRowSchema>
 /** One stored skill-turn outcome row. */
 export type SkillStatsRow = z.infer<typeof skillStatsRowSchema>
+/** One stored issue row. */
+export type { IssueRow } from './issues.ts'
 
 /** Domain name under the tomato home; one per installation. */
 export const EVOLVE_DOMAIN_NAME = 'tomato_evolve'
@@ -57,6 +89,7 @@ export const evolveDomain = defineDomain({
   tables: {
     unresolved: domainTable<string, UnresolvedRow>(unresolvedRowSchema),
     skill_stats: domainTable<string, SkillStatsRow>(skillStatsRowSchema),
+    issues: domainTable<string, IssueRowShape>(issueRowSchema),
   },
 })
 
@@ -94,4 +127,21 @@ export function skillStatsKey(sessionId: string, turn: number, skill: string): s
 }
 
 /** Row bound constants re-exported for the writer that clips before storing. */
-export const EVOLVE_ROW_BOUNDS = { maxTargets: MAX_TARGETS, maxMessageChars: MAX_MESSAGE_CHARS } as const
+export const EVOLVE_ROW_BOUNDS = {
+  maxTargets: MAX_TARGETS,
+  maxMessageChars: MAX_MESSAGE_CHARS,
+  maxDetailChars: MAX_DETAIL_CHARS,
+  maxSessions: MAX_SESSIONS,
+  maxRefs: MAX_REFS,
+  maxWorkspaces: MAX_WORKSPACES,
+} as const
+
+/**
+ * Key of one issue row. The signature is global, so the key carries no
+ * Session segment and the same failure updates one row wherever it happened.
+ * @param signature - global issue signature.
+ * @returns the row key.
+ */
+export function issueKey(signature: string): string {
+  return `issue-${keySegment(signature)}`
+}

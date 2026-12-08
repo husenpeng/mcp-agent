@@ -1,0 +1,104 @@
+{
+  "name": "@tomato/client-ui-evolve-issues",
+  "description": "Open-issue worklist above the Trajectory ledger: the detector's visible issue rows with the person's ignore and fix decisions",
+  "version": "0.2.2-rc.6",
+  "publishConfig": {
+    "access": "public"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/deepseek-ai/deepseek-harness.git",
+    "directory": "packages/experimental/client-ui-evolve-issues"
+  },
+  "type": "module",
+  "main": "lib/index.js",
+  "types": "lib/types/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./lib/types/index.d.ts",
+      "default": "./lib/index.js"
+    },
+    "./client": {
+      "types": "./lib/types/client/index.d.ts",
+      "default": "./lib/client.js"
+    },
+    "./src/*": "./src/*",
+    "./package.json": "./package.json",
+    "./locale/*.json": "./locale/*.json",
+    "./typert": {
+      "types": "./lib/typert.host.d.ts",
+      "default": "./lib/typert.host.js"
+    },
+    "./remote": {
+      "types": "./lib/typert.remote-client.d.ts",
+      "default": "./lib/typert.remote-client.js"
+    },
+    "./types": {
+      "types": "./lib/types/types.d.ts"
+    }
+  },
+  "tomato": {
+    "client": {
+      "inject": [
+        "@tomato/api-remotes",
+        "@tomato/api-session-controller",
+        "@tomato/api-workspace-controller",
+        "@tomato/client-locale",
+        "@tomato/client-ui-primitives",
+        "@tomato/client-ui-renderer",
+        "@tomato/client-ui-slots",
+        "@tomato/client-ui-trajectory",
+        "@tomato/client-ui-workspace"
+      ],
+      "platform": "web"
+    }
+  },
+  "scripts": {
+    "bundle": "tsdown",
+    "watch": "tsdown --watch"
+  },
+  "license": "MIT",
+  "peerDependencies": {
+    "@tomato/cordis": "workspace:~"
+  },
+  "devDependencies": {
+    "@testing-library/react": "^16.3.3",
+    "@tomato/api-remotes": "workspace:*",
+    "@tomato/api-session-controller": "workspace:*",
+    "@tomato/api-workspace-controller": "workspace:*",
+    "@tomato/client-locale": "workspace:*",
+    "@tomato/client-test-runtime": "workspace:*",
+    "@tomato/client-ui-primitives": "workspace:*",
+    "@tomato/client-ui-renderer": "workspace:*",
+    "@tomato/client-ui-slots": "workspace:*",
+    "@tomato/client-ui-trajectory": "workspace:*",
+    "@tomato/client-ui-workspace": "workspace:*",
+    "@tomato/cordis": "workspace:~",
+    "@tomato/session": "workspace:*",
+    "@tomato/storage": "workspace:*",
+    "@tomato/storage-domain": "workspace:*",
+    "@tomato/storage-json": "workspace:*",
+    "@tomato/typert-registry": "workspace:*",
+    "react": "^18.2.0",
+    "react-dom": "^18.2.0"
+  },
+  "files": [
+    "locale/*.json",
+    "lib/index.js",
+    "lib/client.js",
+    "lib/types/**/*.d.ts",
+    "lib/types/**/*.d.ts.map",
+    "lib/**/*.js.map",
+    "lib/typert.host.js",
+    "lib/typert.host.d.ts",
+    "lib/typert.remote-client.js",
+    "lib/typert.remote-client.d.ts",
+    "lib/typert.remote-client.d.ts.map",
+    "src"
+  ],
+  "dependencies": {
+    "@tomato/evolve-detector": "workspace:*",
+    "@tomato/typert-protocol": "workspace:*",
+    "zod": "4.6.6"
+  }
+}

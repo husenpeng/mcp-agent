@@ -20,6 +20,7 @@ const snapshot: MuseInsightsSnapshot = {
   unfinished: { analyzedAt: 0, tasks: [] },
   analyzing: false,
   noticeIntervalMs: 60 * 60_000,
+  taskNoticeIntervalMs: 60 * 60_000,
 }
 
 /** Registration shape the fake tab registry receives. */
@@ -273,6 +274,7 @@ it('pages the schema rows the Plugins page holds no entry for, and yields a key 
       '@tomato/experimental-muse-bundle#optional-embeddings-http',
       '@tomato/experimental-muse-bundle#optional-focus',
       '@tomato/experimental-muse-bundle#optional-memory',
+      '@tomato/experimental-muse-bundle#optional-memory-dream',
       '@tomato/experimental-muse-bundle#optional-muse-insights',
       '@tomato/experimental-muse-bundle#optional-tool-memory',
     ])

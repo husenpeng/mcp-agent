@@ -21,6 +21,7 @@ interface FieldSpec {
 
 const RHYTHM: readonly FieldSpec[] = [
   { field: 'recapNoticeMinutes', label: 'config.recapNoticeMinutes', hint: 'config.recapNoticeHint' },
+  { field: 'taskNoticeMinutes', label: 'config.taskNoticeMinutes', hint: 'config.taskNoticeHint' },
   { field: 'summaryIntervalMinutes', label: 'config.summaryIntervalMinutes', hint: 'config.summaryIntervalHint' },
   { field: 'initialDelaySeconds', label: 'config.initialDelaySeconds' },
 ]

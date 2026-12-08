@@ -149,6 +149,24 @@ describe('room work records', () => {
     await reopened.close()
     await second.fiber.dispose()
   })
+
+  it('keeps the retractable room input pointer across a reopen', async () => {
+    const pool = new MemoryMediaPool()
+    const first = await createContext(pool)
+    const store = await createRoomWorkStore(first)
+    store.putSpan({ room: 'room-a', member: 'coord', dump: 3, at: 2 })
+    await store.flush()
+    await store.close()
+    await first.fiber.dispose()
+    const second = await createContext(pool)
+    const reopened = await createRoomWorkStore(second)
+    expect(reopened.span('room-a:coord')?.dump).toBe(3)
+    // A zeroed span means the pointer was dropped; the next wake appends plainly.
+    reopened.putSpan({ room: 'room-a', member: 'coord', dump: 0, at: 3 })
+    expect(reopened.span('room-a:coord')).toBeUndefined()
+    await reopened.close()
+    await second.fiber.dispose()
+  })
 })
 
 describe('room work store', () => {

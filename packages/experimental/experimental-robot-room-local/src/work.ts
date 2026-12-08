@@ -13,7 +13,7 @@ import type {
   ActorId, AssignmentReport, MandateId, MandateScope, StoredTicket, SuperagentStore,
   ThreadRef, Ticket, TicketId,
 } from '@tomato/superagent'
-import type { RoomWorkRecord } from '@tomato/experimental-robot-room'
+import type { RoomId, RoomWorkRecord } from '@tomato/experimental-robot-room'
 import { z } from 'zod'
 import { storedTicketSchema } from '@tomato/superagent-local'
 import { defineDomain, domainTable } from '@tomato/storage-domain'
@@ -47,6 +47,17 @@ const seatSchema = z.object({
 /** Where one ticket came from in a room. */
 export type RoomWorkSeat = z.infer<typeof seatSchema>
 
+/** The retractable room input of one member: the dump node its next wake replaces. */
+const spanSchema = z.object({
+  room: z.string().min(1),
+  member: z.string().min(1),
+  dump: z.number().int().nonnegative(),
+  at: z.number().int().nonnegative(),
+})
+
+/** One member's retractable room input. */
+export type RoomWorkSpan = z.infer<typeof spanSchema>
+
 /** Durable room work records: one ticket document and one seat record per id. */
 export const roomWorkDomain = defineDomain({
   name: 'tomato_room_work',
@@ -55,6 +66,7 @@ export const roomWorkDomain = defineDomain({
   tables: {
     tickets: domainTable<TicketId, StoredTicket>(storedTicketSchema),
     seats: domainTable<TicketId, RoomWorkSeat>(seatSchema),
+    spans: domainTable<string, RoomWorkSpan>(spanSchema),
   },
 })
 
@@ -66,6 +78,12 @@ export interface RoomWorkStore extends SuperagentStore {
   seat(ticket: TicketId): RoomWorkSeat | undefined
   /** Every recorded seat. */
   seats(): readonly [TicketId, RoomWorkSeat][]
+  /** Record one member's retractable room input. */
+  putSpan(span: RoomWorkSpan): void
+  /** Read one member's retractable room input. */
+  span(key: string): RoomWorkSpan | undefined
+  /** Delete every ticket, seat, and member input one room produced. */
+  purgeRoom(room: RoomId): Promise<void>
   /** Resolve once every queued write is durable. */
   flush(): Promise<void>
   /** Close the domain, after the queued writes settle. */
@@ -81,8 +99,10 @@ export async function createRoomWorkStore(ctx: Context): Promise<RoomWorkStore> 
   const domain = await ctx.storageDomain.open(roomWorkDomain)
   const tickets = new Map<TicketId, StoredTicket>()
   const seats = new Map<TicketId, RoomWorkSeat>()
+  const spans = new Map<string, RoomWorkSpan>()
   for (const [id, entry] of domain.table('tickets').entries()) tickets.set(id, entry)
   for (const [id, seat] of domain.table('seats').entries()) seats.set(id, seat)
+  for (const [key, span] of domain.table('spans').entries()) spans.set(key, span)
   let pending: Promise<void> = Promise.resolve()
   const write = (operation: () => Promise<void>): void => {
     pending = pending.then(operation)
@@ -112,6 +132,30 @@ export async function createRoomWorkStore(ctx: Context): Promise<RoomWorkStore> 
     },
     seat: ticket => seats.get(ticket),
     seats: () => [...seats.entries()],
+    putSpan: (span) => {
+      const key = `${span.room}:${span.member}`
+      spans.set(key, span)
+      write(async () => { await domain.table('spans').put(key, span) })
+    },
+    span: (key) => {
+      const span = spans.get(key)
+      return span?.dump === 0 ? undefined : span
+    },
+    purgeRoom: async (room) => {
+      const ticketsHere = [...seats.entries()].filter(([, seat]) => seat.room === room).map(([id]) => id)
+      const spansHere = [...spans.entries()].filter(([, span]) => span.room === room).map(([key]) => key)
+      for (const id of ticketsHere) {
+        tickets.delete(id)
+        seats.delete(id)
+      }
+      for (const key of spansHere) spans.delete(key)
+      write(async () => {
+        await domain.table('tickets').deleteMany(ticketsHere)
+        await domain.table('seats').deleteMany(ticketsHere)
+        await domain.table('spans').deleteMany(spansHere)
+      })
+      await pending
+    },
     flush: async () => { await pending },
     close: async () => {
       await pending

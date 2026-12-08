@@ -8,15 +8,16 @@
 import { randomUUID } from 'node:crypto'
 import type { Agent, AgentHandle } from '@tomato/agent'
 import type {} from '@tomato/agent-default-model'
+import type {} from '@tomato/agent-preset-registry'
 import { brandString } from '@tomato/branded'
 import type { Context } from '@tomato/cordis'
 import {
-  Rooms, RoomGuard, buildMemberInput, createEnvelopeV2, estimateTokens, grantFor, preflight,
+  RoomDeletionRefusedError, Rooms, RoomGuard, buildMemberInput, createEnvelopeV2, estimateTokens, grantFor, preflight,
   reviewSpecOf, routeHuman, validateRoomSpec, visibleTo,
 } from '@tomato/experimental-robot-room'
 import type {
   A2aEnvelopeV2, A2aIntent, AdmissionBudgets, MemberInput, Room, RoomApproval, RoomEpisode, RoomEpisodeId, RoomId,
-  RoomMemberId, RoomMemberSpec, RoomMessage, RoomMessageId, RoomPost, RoomSpec, RoomWorkRecord, WakeReason,
+  RoomDeletionRefusal, RoomMemberId, RoomMemberSpec, RoomMessage, RoomMessageId, RoomPost, RoomSpec, RoomWorkRecord, WakeReason,
 } from '@tomato/experimental-robot-room'
 import { createUserMessage } from '@tomato/llm'
 import {
@@ -25,8 +26,9 @@ import {
 import type { Assignment, AssignmentReport, Ticket } from '@tomato/superagent'
 import type { ReasoningEffortId } from '@tomato/llm/brand'
 import type { RobotSpecId } from '@tomato/experimental-robot'
-import type { SessionEvent } from '@tomato/session'
+import type { SessionEvent, SessionSeq } from '@tomato/session'
 import type {} from '@tomato/skill'
+import type {} from '@tomato/working-directory'
 import { Service } from '@tomato/cordis'
 import z from '@tomato/schemastery'
 import {
@@ -35,7 +37,7 @@ import {
 import type { RoomRow, RoomStore } from './storage.ts'
 import { acceptanceInstruction, memberCharter, reworkInstruction, selfReviewInstruction } from './prompt.ts'
 import { summarizeWithModel } from './summary.ts'
-import { registerRoomTools } from './tools.ts'
+import { registerRoomTools, ROOM_TOOLS } from './tools.ts'
 import type { RoomToolHost, RoomToolResult } from './tools.ts'
 import { createRoomWorkStore, openRoomTicket, parseSelfReview, reportForTurn, workRecordOf } from './work.ts'
 import type { RoomWorkStore, SelfReview } from './work.ts'
@@ -44,13 +46,21 @@ import type { RoomWorkStore, SelfReview } from './work.ts'
 export interface Config {
   /** Most members one room may run at the same time. */
   readonly maxConcurrentMembers?: number
+  /** Agent preset mounted into every member before its room tools; empty disables it. */
+  readonly memberPreset?: string
 }
 
 const DEFAULT_MAX_CONCURRENT = 4
+const DEFAULT_MEMBER_PRESET = 'standard'
 
 const now = (): number => Date.now()
 const messageKey = (room: RoomId, seq: number): string => `${room}:${String(seq).padStart(12, '0')}`
 const readKey = (room: RoomId, member: RoomMemberId): string => `${room}:${member}`
+
+/** Text a wake leaves where it shadowed the previous wake's room context. */
+const ROOM_CONTEXT_MARKER = '（上一轮的房间上下文已从本会话移除，以本轮内容为准）'
+
+
 
 /** One member turn's Session reference recorded on the messages it produced. */
 type MemberSessionRef = NonNullable<RoomMessage['sessionRef']>
@@ -78,6 +88,20 @@ interface MemberCapability {
 /** Prefix one MCP tool name carries for its server. */
 const MCP_TOOL_PREFIX = 'mcp__'
 
+/**
+ * Whether a failure says the Session was never stored, the only case that
+ * creates a member Session instead of resuming it.
+ *
+ * The persistence contract names {@link SessionPersistenceNotFoundError} for an
+ * absent Session, and bundles do not share error-class identity, so the class
+ * name decides.
+ * @param error - the failure a member Session resume rejected with.
+ * @returns whether nothing is stored under that identity.
+ */
+function isMissingStoredSession(error: unknown): boolean {
+  return error instanceof Error && error.name === 'SessionPersistenceNotFoundError'
+}
+
 /** The ticket one member wake owns and the assignment its current round runs as. */
 interface MemberWork {
   readonly ticket: Ticket
@@ -96,10 +120,13 @@ export default class LocalRooms extends Rooms {
 
   static Config: z<Config> = z.object({
     maxConcurrentMembers: z.number().step(1).min(1).default(DEFAULT_MAX_CONCURRENT),
+    memberPreset: z.string().default(DEFAULT_MEMBER_PRESET),
   })
 
   /** Validated execution limits. */
   private readonly maxConcurrent: number
+  /** Agent preset every member mounts before its own room tools. */
+  private readonly memberPreset: string
   private domain!: RoomStore
   private workStore!: RoomWorkStore
   private chain: Promise<unknown> = Promise.resolve()
@@ -115,6 +142,7 @@ export default class LocalRooms extends Rooms {
   constructor(ctx: Context, config: Config = {}) {
     super(ctx)
     this.maxConcurrent = Math.max(1, Math.floor(config.maxConcurrentMembers ?? DEFAULT_MAX_CONCURRENT))
+    this.memberPreset = config.memberPreset?.trim() ?? DEFAULT_MEMBER_PRESET
   }
 
   protected async [Service.init](): Promise<void> {
@@ -215,6 +243,36 @@ export default class LocalRooms extends Rooms {
   }
 
   /**
+   * Shadow the room input of the member's previous wake.
+   *
+   * A member Session persists across wakes, so a plain append would make every
+   * request replay the earlier room dumps. This marker replaces the previous
+   * dump on the surface: the log keeps it, the request no longer carries it, and
+   * the member's own turns stay where they are.
+   * @param agent - the woken member Agent.
+   * @param key - room-and-member key whose previous dump this wake retracts.
+   */
+  private retractRoomInput(agent: Agent, room: RoomId, member: RoomMemberId): void {
+    const key = `${room}:${member}`
+    const previous = this.workStore.span(key)
+    if (previous === undefined) return
+    try {
+      const marker = agent.session.append('user/message', createUserMessage({
+        content: [{ type: 'text', text: ROOM_CONTEXT_MARKER }],
+        source: { kind: 'user' },
+      }), {
+        surfaceOp: { op: 'replace', startSeq: previous.dump as unknown as SessionSeq, endSeq: previous.dump as unknown as SessionSeq },
+        sourceEventSeqs: [previous.dump as unknown as SessionSeq],
+      })
+      this.workStore.putSpan({ room, member, dump: marker.seq, at: now() })
+    } catch {
+      // A compaction may have shadowed the dump while the room was idle; the
+      // span is then no longer a surface node and this wake simply appends.
+      this.workStore.putSpan({ room, member, dump: 0, at: now() })
+    }
+  }
+
+  /**
    * Read room messages in sequence order.
    * @param id - room identity.
    * @param afterSeq - read messages after this sequence.
@@ -223,10 +281,12 @@ export default class LocalRooms extends Rooms {
    *   carries the member's stable Session and turn 0.
    */
   messages(id: RoomId, afterSeq = 0, limit = 200): Promise<readonly RoomMessage[]> {
-    return Promise.resolve(this.messagesFor(id)
-      .filter(message => message.seq > afterSeq)
-      .slice(0, Math.max(1, Math.min(500, limit)))
-      .map(message => withMemberSession(id, message)))
+    const capped = Math.max(1, Math.min(500, limit))
+    const visible = this.messagesFor(id).filter(message => message.seq > afterSeq)
+    // A first read returns the latest page so a long room keeps showing new
+    // messages; a cursor read returns the next page in order.
+    const page = afterSeq === 0 ? visible.slice(-capped) : visible.slice(0, capped)
+    return Promise.resolve(page.map(message => withMemberSession(id, message)))
   }
 
   /** Work records one room produced, oldest first. */
@@ -328,6 +388,65 @@ export default class LocalRooms extends Rooms {
       this.ctx.emit('room/changed', id)
       return roomOf(row)
     })
+  }
+
+  /**
+   * Delete one room and every record it produced.
+   *
+   * A room still owning work — a running member turn, a queued wake, or the
+   * paused or tripped lifecycle — refuses deletion, because the records it would
+   * lose are the ones that owner is about to write. Member Sessions are not
+   * touched: they are the members' own conversations.
+   * @param id - the room to delete.
+   */
+  async remove(id: RoomId): Promise<void> {
+    await this.serialized(async () => {
+      const row = this.rooms.get(id)
+      if (row === undefined) return
+      const refusal = this.deletionRefusal(row)
+      if (refusal !== undefined) throw new RoomDeletionRefusedError(id, refusal)
+      const messages = this.keysUnder(this.messageTable, `${id}:`)
+      const approvals = this.keysUnder(this.approvals, `${id}:`)
+      const reads = this.keysUnder(this.reads, `${id}:`)
+      const episodes = [...this.episodes.entries()].filter(([, episode]) => episode.room === id).map(([key]) => key)
+      const revisions = [...this.revisions.entries()].filter(([, revision]) => revision.room === id).map(([key]) => key)
+      await this.messageTable.deleteMany(messages)
+      await this.approvals.deleteMany(approvals)
+      await this.reads.deleteMany(reads)
+      await this.episodes.deleteMany(episodes)
+      await this.revisions.deleteMany(revisions)
+      await this.guardTable.delete(id)
+      await this.rooms.delete(id)
+      this.forgetRuntime(id)
+      await this.workStore.purgeRoom(id)
+      this.ctx.emit('room/changed', id)
+    })
+  }
+
+  /** What keeps one room from being deleted: work that still owns records it would lose. */
+  private deletionRefusal(row: RoomRow): RoomDeletionRefusal | undefined {
+    if ((this.running.get(row.id)?.size ?? 0) > 0) return 'running'
+    if ((this.queues.get(row.id)?.length ?? 0) > 0) return 'queued'
+    if (row.state === 'paused') return 'paused'
+    if (row.state === 'tripped') return 'tripped'
+    return undefined
+  }
+
+  /** Every key one room owns in a table whose keys start with the room id. */
+  private keysUnder(table: { entries(): IterableIterator<[string, unknown]> }, prefix: string): string[] {
+    return [...table.entries()].filter(([key]) => key.startsWith(prefix)).map(([key]) => key)
+  }
+
+  /** Drop one room's runtime state, whose records are gone. */
+  private forgetRuntime(room: RoomId): void {
+    this.guards.delete(room)
+    this.queues.delete(room)
+    this.running.delete(room)
+    this.pumping.delete(room)
+    const prefix = `${room}:`
+    for (const key of [...this.summaries.keys()]) if (key.startsWith(prefix)) this.summaries.delete(key)
+    for (const key of [...this.currentTurns.keys()]) if (key.startsWith(prefix)) this.currentTurns.delete(key)
+    for (const key of [...this.outbound.keys()]) if (key.startsWith(prefix)) this.outbound.delete(key)
   }
 
   private get rooms() { return this.domain.table('rooms') }
@@ -559,8 +678,16 @@ export default class LocalRooms extends Rooms {
     let delivered = false
     try {
       let input = prepared.input.text
+      this.retractRoomInput(agent, row.id, member.id)
+      // Only the wake's room dump is retractable; a rework or review input that
+      // follows it belongs to the member's own history and stays on the surface.
+      let dumpSeq: SessionSeq | undefined
       for (;;) {
         const turn = await this.runMemberTurn(agent, input, row.spec.guard.memberTurnTimeoutMs)
+        if (dumpSeq === undefined && turn.inputSeq !== undefined) {
+          dumpSeq = turn.inputSeq
+          this.workStore.putSpan({ room: row.id, member: member.id, dump: dumpSeq, at: now() })
+        }
         usage += turn.usage
         output = turn.text
         if (turn.timedOut) {
@@ -740,11 +867,17 @@ export default class LocalRooms extends Rooms {
     readonly text: string
     readonly usage: number
     readonly timedOut: boolean
+    readonly inputSeq?: SessionSeq
   }> {
     let captured = ''
     let usage = 0
+    let inputSeq: SessionSeq | undefined
     const stop = this.ctx.on('session/event', (session, event: SessionEvent) => {
       if (session !== agent.session) return
+      if (event.type === 'user/message') {
+        inputSeq ??= event.seq
+        return
+      }
       if (event.type === 'assistant/message') {
         captured = event.data.message.content.filter(block => block.type === 'text').map(block => block.text).join('\n')
         if (event.data.usage !== undefined) usage += event.data.usage.inputTokens + event.data.usage.outputTokens
@@ -753,7 +886,7 @@ export default class LocalRooms extends Rooms {
     try {
       agent.followup(createUserMessage({ content: [{ type: 'text', text }], source: { kind: 'user' } }))
       const settled = await this.settles(agent, timeoutMs)
-      return { text: captured, usage, timedOut: !settled }
+      return { text: captured, usage, timedOut: !settled, ...inputSeq === undefined ? {} : { inputSeq } }
     } finally {
       stop()
     }
@@ -777,7 +910,7 @@ export default class LocalRooms extends Rooms {
         ? { kind: 'member' as const, id: message.author.id }
         : { kind: 'member' as const, id: member.id }
     const session = String(agent.session.id)
-    const directory = this.workDirectory(row)
+    const directory = this.workDirectory(row, member)
     const seq = message?.seq ?? messages.at(-1)?.seq ?? 1
     const ticket = openRoomTicket({
       store: this.workStore,
@@ -827,12 +960,13 @@ export default class LocalRooms extends Rooms {
   }
 
   /**
-   * Directory every member of one room works in.
-   * @param row - room row supplying its workspace root.
+   * Directory one member works in: its own override, else the room's root.
+   * @param row - room row supplying the shared workspace root.
+   * @param member - member whose working directory is resolved.
    * @returns the absolute working directory.
    */
-  private workDirectory(row: RoomRow): string {
-    return row.spec.workspaceRoot ?? this.ctx.get('workspaceRegistry')?.list()[0]?.path ?? process.cwd()
+  private workDirectory(row: RoomRow, member?: RoomMemberSpec): string {
+    return member?.workspaceRoot ?? row.spec.workspaceRoot ?? this.ctx.get('workspaceRegistry')?.list()[0]?.path ?? process.cwd()
   }
 
   private async prepare(row: RoomRow, member: RoomMemberSpec, reason: WakeReason): Promise<PreparedWake | undefined> {
@@ -898,9 +1032,12 @@ export default class LocalRooms extends Rooms {
       throw new Error('Robot Room execution needs the agents and agentDefaultModel services')
     }
     const sessionId = memberSessionOf(row.id, member.id)
+    const cwd = this.workDirectory(row, member)
     const existing = agents.get(sessionId)
-    if (existing !== undefined) return existing
-    const cwd = this.workDirectory(row)
+    if (existing !== undefined) {
+      this.alignWorkingDirectory(existing, cwd)
+      return existing
+    }
     const used = this.memberUsage(row.id, member.id)
     const soft = used >= member.budget.dailyTokens * row.spec.budget.softLimitRatio
     const selection = member.model ?? (soft && member.fallbackModel !== undefined ? member.fallbackModel : undefined)
@@ -915,13 +1052,18 @@ export default class LocalRooms extends Rooms {
       }
     const host = this.toolHost(row, member)
     const capability = await this.capabilityOf(row, member)
-    const setup = (agentCtx: Context, agent: Agent): void => {
+    const setup = async (agentCtx: Context, agent: Agent): Promise<void> => {
       agentCtx.systemPrompt.section({
         name: 'room:charter', order: -600,
         text: memberCharter(row.spec, member),
       })
+      // Room members are real Agents, not a bare tool host: compose the preset
+      // that owns the baseline tools before narrowing anything. A restrict
+      // before this point can only see global registrations and would fail the
+      // turn (or silently empty the member's toolset).
+      await this.mountMemberPreset(agentCtx, row, member)
       registerRoomTools(agentCtx, member.id, host)
-      if (capability.tools !== undefined) agentCtx.get('tools')?.restrict(capability.tools)
+      if (capability.tools !== undefined) this.restrictMemberTools(agentCtx, row, member, capability.tools)
       if (capability.skills.length > 0) agentCtx.get('skills')?.restrict({ allow: [...capability.skills] })
       if (capability.permissionPreset !== undefined) {
         this.ctx.get('permissionPresets')?.set(agent.session, capability.permissionPreset)
@@ -934,16 +1076,39 @@ export default class LocalRooms extends Rooms {
         setup,
         agentOptions: options,
       })
+      this.alignWorkingDirectory(handle.agent, cwd)
       return handle.agent
-    } catch {
-      const handle: AgentHandle = await agents.create({
-        sessionId,
-        meta: { cwd },
-        setup,
-        agentOptions: options,
-      })
-      return handle.agent
+    } catch (error: unknown) {
+      // The member Session id is durable — derived from the room and the member —
+      // so creating it after any other failure can only collide with the row the
+      // failed attempt left behind, and the collision then hides what actually
+      // went wrong. Only a Session the backend has never stored is created here.
+      if (!isMissingStoredSession(error)) throw error
     }
+    const handle: AgentHandle = await agents.create({
+      sessionId,
+      meta: { cwd },
+      setup,
+      agentOptions: options,
+    })
+    return handle.agent
+  }
+
+  /**
+   * Move one member Session into the room's current directory. A resumed
+   * Session keeps the directory recorded at creation, so a room whose
+   * workspace root changed would otherwise keep running members in the old
+   * folder and never reach the files the room now names. The change is a
+   * durable system decision, so it appends the directory event without
+   * fabricating a user message in the member's history.
+   * @param agent - live member Agent.
+   * @param directory - the room's current absolute working directory.
+   */
+  private alignWorkingDirectory(agent: Agent, directory: string): void {
+    const workingDirectory = this.ctx.get('workingDirectory')
+    if (workingDirectory === undefined) return
+    if (workingDirectory.get(agent.session) === directory) return
+    agent.session.append('working-directory/change', { cwd: directory })
   }
 
   /**
@@ -992,11 +1157,77 @@ export default class LocalRooms extends Rooms {
     if (preset !== undefined && robotPreset !== '' && preset !== robotPreset) {
       throw new Error(`room ${row.id} names permission preset "${preset}" but member ${member.id} runs as ${robotPreset}`)
     }
+    const named = [...new Set(allow)]
+    const denied = [...new Set(deny)]
+    const narrowsTools = named.length > 0 || denied.length > 0
     return {
-      ...allow.length === 0 && deny.length === 0 ? {} : { tools: { allow: [...new Set(allow)], deny: [...new Set(deny)] } },
+      ...narrowsTools ? { tools: { allow: named, deny: denied } } : {},
       skills,
       ...((preset ?? robotPreset) === '' ? {} : { permissionPreset: preset ?? robotPreset }),
     }
+  }
+
+  /**
+   * Mount the configured Agent preset into one member scope. The preset owns
+   * the baseline tools (files, search, shell, skills); a member without it is a
+   * bare tool host and can only reach globally registered tools.
+   * @param agentCtx - scoped context of the member's Agent.
+   * @param row - room row naming the member.
+   * @param member - member the preset composes.
+   */
+  private async mountMemberPreset(agentCtx: Context, row: RoomRow, member: RoomMemberSpec): Promise<void> {
+    if (this.memberPreset === '') return
+    const presets = this.ctx.get('agentPresets')
+    if (presets === undefined) {
+      this.ctx.logger.warn(
+        `room ${row.id} member ${member.id}: no agent-preset registry is mounted, `
+        + `so member preset "${this.memberPreset}" is not available`,
+      )
+      return
+    }
+    try {
+      await presets.mount(agentCtx, this.memberPreset)
+    } catch (error: unknown) {
+      // A room still has to answer when its configured preset is missing; the
+      // member keeps the room tools and the operator sees the composition gap.
+      const reason = error instanceof Error ? error.message : String(error)
+      this.ctx.logger.warn(`room ${row.id} member ${member.id}: agent preset "${this.memberPreset}" could not be mounted: ${reason}`)
+    }
+  }
+
+  /**
+   * Narrow a member's mounted tools to the intersection of its robot and room
+   * lists. Room tools live in the member's own scope and never join the
+   * restriction; names this composition does not mount are reported and
+   * dropped, and a list whose every name was dropped still restricts to none.
+   * @param agentCtx - scoped context after its preset has mounted.
+   * @param row - room row naming the member.
+   * @param member - member whose tools are narrowed.
+   * @param filter - requested allow and deny names.
+   */
+  private restrictMemberTools(
+    agentCtx: Context,
+    row: RoomRow,
+    member: RoomMemberSpec,
+    filter: { readonly allow: readonly string[]; readonly deny: readonly string[] },
+  ): void {
+    const tools = agentCtx.get('tools')
+    if (tools === undefined) return
+    const mounted = new Set(tools.definitions().map(tool => tool.name))
+    const scopeLocal = new Set<string>(ROOM_TOOLS)
+    const allow = filter.allow.filter(name => !scopeLocal.has(name))
+    const deny = filter.deny.filter(name => !scopeLocal.has(name))
+    const skipped = [...new Set([...filter.allow, ...filter.deny])].filter(name => scopeLocal.has(name) || !mounted.has(name))
+    if (skipped.length > 0) {
+      this.ctx.logger.warn(
+        `room ${row.id} member ${member.id}: dropped tool name(s) ${skipped.join(', ')}; `
+        + 'room tools need no allowance, and this composition mounts nothing under the other names',
+      )
+    }
+    tools.restrict({
+      allow: allow.filter(name => mounted.has(name)),
+      deny: deny.filter(name => mounted.has(name)),
+    })
   }
 
   private toolHost(row: RoomRow, member: RoomMemberSpec): RoomToolHost {

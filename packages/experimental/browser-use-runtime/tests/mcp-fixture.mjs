@@ -50,7 +50,10 @@ lines.on('line', line => {
       record('call', { name: request.params.name, cwd: process.cwd() })
       if (request.params.name === 'disconnect') process.exit(0)
       counter += 1
-      reply(request.id, { content: [{ type: 'text', text: `Visit ${counter}: ${request.params.arguments.label}` }], structuredContent: { counter, pid: process.pid } })
+      const text = request.params.arguments.label === 'auth'
+        ? '### Page\n- Page URL: http://127.0.0.1:43110/\n- HTTP status: 401 Unauthorized'
+        : `Visit ${counter}: ${request.params.arguments.label}`
+      reply(request.id, { content: [{ type: 'text', text }], structuredContent: { counter, pid: process.pid } })
       break
     case 'resources/list':
       record('resource', { name: request.method })

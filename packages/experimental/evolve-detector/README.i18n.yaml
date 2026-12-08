@@ -9,29 +9,32 @@
   en: ca904aeeb6eb98ea
   zh: e0e169a4f0ffeec0
 /tomato-evolve-detector/summary:
-  en: a788d50693f90fe9
-  zh: bc608d2d2c87a8e0
+  en: 3b4e6f7f591ded5e
+  zh: 6c76416de4b0ef8c
 /tomato-evolve-detector/table-of-contents:
   en: 76368b6b1da79c80
   zh: ff1aad10e0ebcbce
 /tomato-evolve-detector/use-this-package:
-  en: 4534ccfa0091a477
-  zh: 245798d3da997da4
-/tomato-evolve-detector/use-this-package/commands:
-  en: f54e05ce6bb29143
-  zh: 3aeb21157eaa8317
+  en: ebd9044f0369ed5a
+  zh: 919091a626e6de60
+/tomato-evolve-detector/use-this-package/reading-the-issues:
+  en: 44fd2d8ee8973867
+  zh: cacaf1fb5f8bf489
+/tomato-evolve-detector/use-this-package/reading-the-rows:
+  en: db4b00c19cfde926
+  zh: 8c4deec9d89b2911
 /tomato-evolve-detector/understand-the-implementation:
   en: f4b3072b4e26fb35
   zh: c6a380d57bec4b39
 /tomato-evolve-detector/model-experience:
-  en: c34e6539eddd1f79
-  zh: 8333655a2dabe894
+  en: a97d900343a20a7d
+  zh: b7678b39fecdc55c
 /tomato-evolve-detector/model-experience/kv-cache-effect:
   en: f4e6f32e378a00d4
   zh: 180ac6f8b50a5536
 /tomato-evolve-detector/known-limitations-and-deferred-work:
-  en: 79b6f229243dc235
+  en: 69e900cbaf7f39aa
   zh: 88405af915e0e1cb
 /tomato-evolve-detector/known-limitations-and-deferred-work/dev-note:
-  en: 20a1d67586ba686d
-  zh: ba7a3b37d03b5950
+  en: a5274ff34037fb17
+  zh: c5eac4de86a3f29d

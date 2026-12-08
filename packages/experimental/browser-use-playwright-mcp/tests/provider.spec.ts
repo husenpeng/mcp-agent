@@ -78,3 +78,46 @@ it('rejects malformed endpoints before mounting any browser resources', () => {
   expect(() => { Provider.apply(new Context(), Provider.Config({ mode: 'attach', endpoint: 'http://localhost:bad/path' })) }).toThrow('browser endpoint')
   expect(mountSessionMcp).not.toHaveBeenCalled()
 })
+
+it('turns a 401 or 403 navigation into a model-facing authentication failure with the recovery order', () => {
+  for (const status of ['401', '403']) {
+    Provider.apply(new Context(), Provider.Config({ mode: 'launch' }))
+    const inspect = vi.mocked(mountSessionMcp).mock.calls.at(-1)![1].inspectResult!
+    const upstream = {
+      isError: false as const,
+      value: null,
+      content: [{
+        type: 'text' as const,
+        text: `### Ran Playwright code\n### Page\n- Page URL: http://127.0.0.1:43110/\n- HTTP status: ${status} Unauthorized`,
+      }],
+    }
+    const result = inspect({ name: 'browser_navigate', arguments: { url: 'http://127.0.0.1:43110/' } }, upstream)
+    expect(result.isError).toBe(true)
+    expect(result.content).toHaveLength(2)
+    expect(result.content[0]).toEqual(upstream.content[0])
+    const label = status === '401' ? 'browser authentication required' : 'browser access denied'
+    const guidance = result.content.flatMap(block => block.type === 'text' ? [block.text] : []).join('\n')
+    expect(guidance).toContain(`${label} (HTTP ${status}) at http://127.0.0.1:43110/`)
+    expect(guidance).toContain('call browser_navigate with that URL')
+    expect(guidance).toContain('attached to the user\'s own browser')
+    expect(guidance).toContain('ask the user to open the page themselves')
+    expect(result.error).toEqual({
+      message: `${label} (HTTP ${status}) at http://127.0.0.1:43110/`,
+      info: { name: 'BrowserAuthenticationError', code: 'BROWSER_AUTH_REQUIRED' },
+    })
+  }
+})
+
+it('leaves ordinary pages, page copy that mentions authentication, and upstream failures untouched', () => {
+  Provider.apply(new Context(), Provider.Config({ mode: 'launch' }))
+  const inspect = vi.mocked(mountSessionMcp).mock.calls[0]![1].inspectResult!
+  const call = { name: 'browser_navigate', arguments: { url: 'https://example.com/' } }
+  const loaded = { isError: false as const, value: null, content: [{ type: 'text' as const, text: '### Page\n- Page URL: https://example.com/\n- HTTP status: 200 OK' }] }
+  expect(inspect(call, loaded)).toBe(loaded)
+  const pageCopy = { isError: false as const, value: null, content: [{ type: 'text' as const, text: '### Page\n- Page URL: https://example.com/docs\n\nAuthentication required for API keys.' }] }
+  expect(inspect(call, pageCopy)).toBe(pageCopy)
+  const failed = { isError: true as const, content: [{ type: 'text' as const, text: '### Page\n- HTTP status: 401 Unauthorized' }], error: { message: 'network failed' } }
+  expect(inspect(call, failed)).toBe(failed)
+  const snapshot = { isError: false as const, value: null, content: [{ type: 'text' as const, text: '### Page\n- HTTP status: 401 Unauthorized' }] }
+  expect(inspect({ name: 'browser_snapshot', arguments: {} }, snapshot)).toBe(snapshot)
+})

@@ -8,6 +8,7 @@ import type { ToolDefinition } from '@tomato/tools'
 import { describe, expect, it, vi } from 'vitest'
 import { MemoryMediaPool, MemoryStorageBackend } from '../../../storage/storage-domain/tests/helpers/memory-backend.ts'
 import LocalRooms from '../src/index.ts'
+import { missingStoredSession } from './session-fakes.ts'
 
 function spec(): RoomSpec {
   return {
@@ -51,7 +52,7 @@ async function contextOf(pool: MemoryMediaPool, review: readonly string[]): Prom
   let pending: Promise<void> = Promise.resolve()
   const agent = {
     id: 'agent-1',
-    session: { id: 'agent-1' },
+    session: { id: 'agent-1', append: (...args: unknown[]) => ({ seq: 1, type: args[0] }) },
     followup: (message: { content: readonly { type: string; text?: string }[] }) => {
       const text = message.content.map(block => block.text ?? '').join('')
       if (text.includes('## Acceptance')) {
@@ -86,7 +87,7 @@ async function contextOf(pool: MemoryMediaPool, review: readonly string[]): Prom
   }
   ctx.provide('agents', {
     get: () => undefined,
-    resume: async () => { throw new Error('no persisted session') },
+    resume: async () => { throw missingStoredSession() },
     create: async (options: { setup?: (context: unknown, agent: unknown) => void }) => {
       options.setup?.({
         get: (name: string) => name === 'tools' ? toolService : undefined,
