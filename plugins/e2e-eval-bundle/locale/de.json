@@ -1,0 +1,6 @@
+{
+  "meta": {
+    "title": "E2E-Bewertung",
+    "description": "Bewertet Interaktion, API, Performance und Produktlogik eines Laufs an festen Schwellenwerten, schreibt den achtteiligen Bericht mit Belegen und führt die Basislinie fort."
+  }
+}

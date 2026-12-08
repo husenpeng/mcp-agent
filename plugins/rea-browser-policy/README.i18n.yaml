@@ -1,0 +1,13 @@
+# Bilingual-pair consistency record for README.md (docs/i18n/README.md): per heading
+# section, a hash of its English and Chinese blocks outside code blocks and generated regions.
+# After editing either side, bring the other along and re-record with:
+#   pnpm run verify-translation-pairing --write plugins/rea-browser-policy/README.md
+/tomato-rea-browser-policy:
+  en: 2de4bd59cf165f29
+  zh: f005af70f71ecc25
+/tomato-rea-browser-policy/what-it-does:
+  en: c7e7aa504b03c3bf
+  zh: 3230d90f2e649210
+/tomato-rea-browser-policy/model-experience:
+  en: a8b5cb4ebdbfbf2f
+  zh: b8130505e89338a0

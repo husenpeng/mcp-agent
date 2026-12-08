@@ -1,0 +1,18 @@
+<svg width="36" height="36" viewBox="0 0 36 36" fill="none" xmlns="http://www.w3.org/2000/svg">
+  <rect x="5" y="5" width="26" height="26" rx="6" fill="url(#e2e-scorecard)" />
+  <rect x="10" y="11" width="9" height="3" rx="1.5" fill="#FFFFFF" fill-opacity="0.9" />
+  <rect x="10" y="17" width="14" height="3" rx="1.5" fill="#FFFFFF" fill-opacity="0.55" />
+  <rect x="10" y="23" width="11" height="3" rx="1.5" fill="#FFFFFF" fill-opacity="0.55" />
+  <circle cx="25.5" cy="24.5" r="6.5" fill="url(#e2e-verdict)" />
+  <path d="M22.4 24.6L24.6 26.8L28.8 22.2" stroke="#FFFFFF" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" />
+  <defs>
+    <linearGradient id="e2e-scorecard" x1="7" y1="6" x2="29" y2="30" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#6DB9FB" />
+      <stop offset="1" stop-color="#3650DE" />
+    </linearGradient>
+    <linearGradient id="e2e-verdict" x1="20" y1="19" x2="31" y2="31" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#45D9E7" />
+      <stop offset="1" stop-color="#0E9488" />
+    </linearGradient>
+  </defs>
+</svg>

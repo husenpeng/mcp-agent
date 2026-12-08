@@ -1,0 +1,22 @@
+# Bilingual-pair consistency record for README.md (docs/i18n/README.md): per heading
+# section, a hash of its English and Chinese blocks outside code blocks and generated regions.
+# After editing either side, bring the other along and re-record with:
+#   pnpm run verify-translation-pairing --write plugins/firecrawl-local/README.md
+/firecrawl-local-corpus-tools:
+  en: d130fe5dd1dc9f0b
+  zh: 982aafc68ad74b96
+/firecrawl-local-corpus-tools/tools:
+  en: 341dc402fd2ec7cb
+  zh: 49d050d2f6eeb3db
+/firecrawl-local-corpus-tools/corpus:
+  en: a7849a26c1e22ecd
+  zh: 788b9689141ec140
+/firecrawl-local-corpus-tools/configuration:
+  en: 296181cce5dce7d0
+  zh: 2cbb78d161126c29
+/firecrawl-local-corpus-tools/install:
+  en: 3356f583e6d0b646
+  zh: 363f097c0f06f0b2
+/firecrawl-local-corpus-tools/verification:
+  en: 80937328f4f7b240
+  zh: 80937328f4f7b240

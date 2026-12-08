@@ -53,7 +53,7 @@ Keep the MCP row's `toolCallTimeoutMs` above `FIGMA_BRIDGE_OP_TIMEOUT_MS` plus `
 
 | Tool | Op | Result |
 |---|---|---|
-| `figma_file_bind` | `file.bind` | `fileKey`, `currentPageId`, `pages`, `capabilities` |
+| `figma_file_bind` | `file.bind` | nullable `fileKey`, `fileKeySource`, `diagnostics`, `currentPageId`, `pages`, `capabilities` |
 | `figma_design_system` | `include`, `query` → `design.system` | variable collections with variables and per-mode values, text, paint, and effect styles, components and component sets; each list is capped at 400 entries with a `truncated` flag |
 | `figma_page_create` | `page.create` | `pageId` |
 | `figma_node_create` | `parentId`, `spec`, `dryRun` → `node.create` | `rootId`, `rootIds`, `created[{path,nodeId}]`, `warnings` |
@@ -63,9 +63,13 @@ Keep the MCP row's `toolCallTimeoutMs` above `FIGMA_BRIDGE_OP_TIMEOUT_MS` plus `
 | `figma_export` | `nodeIds`, `scale` → `node.export` | PNG image blocks beside an `exports[]` summary |
 | `figma_variable_upsert` | `variable.upsert` | `tmpIdToId`, `created`, `updated` |
 
-`figma_node_create` takes one declarative tree or an array of sibling trees. Spec keys: `type` (`FRAME`, `TEXT`, `RECTANGLE`, `ELLIPSE`, `LINE`, `COMPONENT`, `INSTANCE`), `name`, `box {x,y,w,h}` with numbers or `FILL`/`HUG`, `layout {mode, gap, padding, align, wrap}`, `fill` and `stroke` (`#RRGGBB`, `#RRGGBBAA`, `var:<name>`, `style:<paint style name>`, `none`, or `{gradient, angle}`), `strokeWidth`, `radius`, `opacity`, `clipsContent`, `effects`, `effectStyle`, `children`. Text nodes also take `text`, `size`, `font {family, style}`, `style` (a text style name), `textAlign`, `lineHeight`, `letterSpacing`, and `textCase`; an `INSTANCE` takes `componentId` or `component`. Layout applies before box, so a numeric size pins an auto-layout node and `FILL` stretches it inside an auto-layout parent. `dryRun: true` resolves fonts, styles, variables, and component references and returns the planned paths without creating nodes.
+`figma_node_create` takes one declarative tree or an array of sibling trees. Spec keys: `type` (`FRAME`, `TEXT`, `RECTANGLE`, `ELLIPSE`, `LINE`, `COMPONENT`, `INSTANCE`), `name`, `box {x,y,w,h}` with numbers or `FILL`/`HUG`, `layout {mode, gap, padding, align, wrap}`, `fill` and `stroke` (`#RRGGBB`, `#RRGGBBAA`, `var:<name>`, `style:<paint style name>`, `none`, or `{gradient, angle}`), `strokeWidth`, `radius`, `opacity`, `clipsContent`, `effects`, `effectStyle`, `children`. Text nodes also take `text`, `size`, `font {family, style}`, `style` (a text style name), `textAlign`, `lineHeight`, `letterSpacing`, and `textCase`; an `INSTANCE` takes `componentId` or `component`. Layout applies before box, so a numeric size pins an auto-layout node and `FILL` stretches it inside an auto-layout parent. `dryRun: true` resolves explicit fonts, styles, variables, and local component references and returns planned paths with `validation: "references-only"` without creating nodes. It rejects invalid references and supported structural errors, but does not invoke style setters or guarantee that Figma accepts every property or layout during a write.
 
 A design run reads `figma_design_system` first, so fills name real variables, styles reuse the file's paint and effect styles, and `INSTANCE` nodes place the file's components and icons instead of redrawn glyphs. After writing a screen, `figma_export` returns the rendered PNG for review and `figma_nodes_read` confirms sizes, children, and text.
+
+`file.bind` reports the document seen by the connected plugin, not a cloud URL binding. `fileKeySource: "unavailable"` accompanies `fileKey: null` when the API does not expose the key; `diagnostics` explains that local operations still use page/node ids. Figma restricts [`fileKey`](https://raw.githubusercontent.com/figma/plugin-typings/master/plugin-api.d.ts) to authorized private plugins and Figma-owned resources. Saving a document to the cloud does not grant this development plugin that permission. Supply the file URL separately to other tools that require a cloud file key.
+
+`capabilities.dynamicPageApi: true` confirms that the running main script uses the [dynamic-page style APIs](https://developers.figma.com/docs/plugins/updates/page/7/) and loads pages before component traversal. If the marker is absent, rerun the plugin in Figma to load the script from disk; the plugin version remains `0.2.0`.
 
 ## Limits
 
@@ -73,7 +77,7 @@ A design run reads `figma_design_system` first, so fills name real variables, st
 - **No new file.** A plugin cannot create a Figma file, and the REST API has no create-file endpoint. Locally, `page.create` in the open file is the ceiling; a genuinely new document needs a human duplicate of a template or the cloud MCP.
 - **Rollback cannot remove a page.** A failure after `page.create` leaves the empty page behind and reports it in `warnings`.
 - **One file at a time.** The bound plugin sees only the document it was launched in; switching files needs a fresh `file.bind` from the plugin in that file.
-- **Local components only.** `INSTANCE` and `figma_design_system` resolve components in the open file; a published library component needs its node key from that library.
+- **Local components only.** `INSTANCE` and `figma_design_system` load each page before synchronous component traversal without switching the selected page. Names must match exactly and uniquely; component sets require a variant id. A key must identify a component already in this file; external published libraries are not imported.
 - **Fonts must exist.** Text creation fails with `FONT_UNAVAILABLE` when a style or font is not licensed to the account; the plugin retries one failed load before reporting it.
 - **Plan gating.** Variables are absent on plans without them; `variable.upsert` and the variables section of `figma_design_system` then report `CAPABILITY_MISSING`.
 - **A reset cancels in-flight ops.** When the plugin does not acknowledge a cancel, the relay drops the connection; the plugin removes the cancelled op's nodes when its UI reconnects. If Figma never reopens the plugin UI, a build that was already running can finish on the canvas.
@@ -81,7 +85,10 @@ A design run reads `figma_design_system` first, so fills name real variables, st
 ## Verify without Figma
 
 ```sh
+node --test plugins/figma-bridge/tests/plugin-main.mjs
 node plugins/figma-bridge/tests/smoke.mjs
 ```
+
+The main-thread regressions execute `figma-plugin/main.js` through UI request/reply messages against a simulated Figma host that rejects synchronous style setters and requires page loading. They directly assert model-visible binding diagnostics and plans, applied styles, component enumeration and instance creation, rejection diagnostics, and rollback. They do not validate rendering or contact a live Figma document.
 
 The smoke spawns the relay on an ephemeral port, connects a fake plugin, and drives the MCP tools over stdio: bad-token and second-plugin refusal, tool listing, `file.bind`, `page.create`, `node.create` replay, sibling arrays, multi-node `node.update`, the design-system, read, and export pass-throughs, a timeout whose cancel is acknowledged, a late success replayed by its idempotency key, a cancel that is not acknowledged, and a plugin socket released by the heartbeat. `tests/live-check.mjs` runs the same tools against the open Figma file; `FIGMA_LIVE_WRITE=1` writes, reads back, exports, and removes one probe frame.

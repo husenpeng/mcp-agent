@@ -1,0 +1,26 @@
+{
+  "name": "tomato-rea-browser-policy",
+  "version": "0.1.0",
+  "description": "REA robot browser policy: session-scoped domain binding plus a whitelist over chrome-devtools-mcp calls, for reverse-analysis tasks on a logged-in attach browser.",
+  "type": "module",
+  "main": "index.mjs",
+  "exports": {
+    ".": "./index.mjs",
+    "./package.json": "./package.json"
+  },
+  "tomato": {
+    "manifestVersion": 1,
+    "bundle": {
+      "patch": "./cordis.patch.yml"
+    }
+  },
+  "icon": "./icon.svg",
+  "files": [
+    "index.mjs",
+    "cordis.patch.yml",
+    "icon.svg",
+    "README.md",
+    "README.zh.md"
+  ],
+  "license": "MIT"
+}

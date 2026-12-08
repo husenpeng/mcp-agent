@@ -1,0 +1,6 @@
+{
+  "meta": {
+    "title": "Évaluation E2E",
+    "description": "Évalue l'interaction, l'API, les performances et la logique produit d'une exécution selon des seuils fixes, rédige le rapport en huit chapitres avec ses preuves et met à jour la base de référence."
+  }
+}

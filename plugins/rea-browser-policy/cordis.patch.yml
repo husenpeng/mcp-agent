@@ -1,0 +1,20 @@
+# tomato-rea-browser-policy bundle patch
+# Installing this bundle appends one host row (the REA browser policy) plus the
+# attach-mode chrome-devtools-mcp server the whitelist governs.
+- insert:
+    - id: rea-browser-policy
+      name: 'tomato-rea-browser-policy'
+- insert:
+    - id: rea-mcp-chrome-devtools
+      name: '@tomato/mcp-client'
+      config:
+        serverName: rea-chrome
+        transport: stdio
+        command: npx
+        args:
+          - '-y'
+          - '--package'
+          - chrome-devtools-mcp@1.12.0
+          - chrome-devtools-mcp
+          - '--browser-url'
+          - 'http://127.0.0.1:9222'

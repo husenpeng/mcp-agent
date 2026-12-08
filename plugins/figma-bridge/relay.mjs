@@ -346,7 +346,7 @@ function toolDefinitions() {
   return [
     {
       name: 'figma_file_bind',
-      description: 'Bind the Figma file currently open in the desktop app and report its file key, pages, and plugin capabilities. Call this first; PLUGIN_DISCONNECTED means the bridge plugin is not running in Figma.',
+      description: 'Report the document open in the bridge plugin: pages, local capabilities, and cloud file-key availability diagnostics. Call this first. fileKey can be null: the public Plugin API does not expose it to development plugins, even for cloud-saved files. This does not bind a cloud URL.',
       inputSchema: { type: 'object', properties: {}, additionalProperties: false },
     },
     {
@@ -389,7 +389,7 @@ function toolDefinitions() {
             description: 'Node tree, or an array of sibling trees; see the tool description for keys.',
             oneOf: [{ type: 'object' }, { type: 'array', items: { type: 'object' } }],
           },
-          dryRun: { type: 'boolean', description: 'Validate fonts, styles, variables, and component references without creating nodes; returns the planned paths.' },
+          dryRun: { type: 'boolean', description: 'Resolve explicit fonts, styles, variables, and local components without creating nodes; returns planned paths. This is not a guarantee that Figma will accept every property or layout when writing.' },
           idempotencyKey: { type: 'string', description: 'Replay key; a repeat returns the first result, including a result that arrived after a TIMEOUT.' },
         },
         required: ['parentId', 'spec'],
@@ -526,7 +526,11 @@ async function callTool(name, args) {
     case 'figma_page_create':
       return { result: await request('page.create', { name: args.name, ...(args.index === undefined ? {} : { index: args.index }) }) }
     case 'figma_node_create': {
-      const spec = args.spec
+      // Some MCP clients serialize oneOf parameters as JSON strings; accept both forms.
+      let spec = args.spec
+      if (typeof spec === 'string') {
+        try { spec = JSON.parse(spec) } catch { throw new BridgeError('INTERNAL', 'spec string must be valid JSON') }
+      }
       const trees = Array.isArray(spec) ? spec : [spec]
       if (trees.length === 0) throw new BridgeError('INTERNAL', 'spec must hold at least one node')
       const result = await request('node.create', { parentId: args.parentId, spec }, {

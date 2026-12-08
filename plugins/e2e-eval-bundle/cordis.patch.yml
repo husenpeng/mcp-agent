@@ -1,0 +1,10 @@
+# E2E experience evaluation toolkit for the Tomato assistant (test environment).
+# Three deterministic tools: judge the four dimensions against fixed gates,
+# write the fixed-format run report plus raw evidence, and diff the current run
+# against the rolling baseline. Collecting evidence stays outside this plugin:
+# the browser MCP owns the network panel and the SSE replay, the agent hands the
+# observations in as JSON, and this package only decides and writes.
+
+- insert:
+    - id: tool-e2e-eval
+      name: '@tomato/e2e-eval-bundle'

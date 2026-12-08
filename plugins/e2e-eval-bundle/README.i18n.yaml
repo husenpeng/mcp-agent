@@ -1,0 +1,16 @@
+# Bilingual-pair consistency record for README.md (docs/i18n/README.md): per heading
+# section, a hash of its English and Chinese blocks outside code blocks and generated regions.
+# After editing either side, bring the other along and re-record with:
+#   pnpm run verify-translation-pairing --write plugins/e2e-eval-bundle/README.md
+/e2e-evaluation-bundle:
+  en: a318944f82b14723
+  zh: 6bd598afd63779c4
+/e2e-evaluation-bundle/gates:
+  en: a30374350053d836
+  zh: 242bf6a15136182a
+/e2e-evaluation-bundle/configuration:
+  en: fc27d581e9b9d279
+  zh: 34ca605f15eed1ec
+/e2e-evaluation-bundle/implementation:
+  en: 42cc7f5083ad6bd2
+  zh: 94dc41c2e0252d31

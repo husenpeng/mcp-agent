@@ -1,0 +1,44 @@
+{
+  "name": "@tomato/e2e-eval-bundle",
+  "description": "E2E experience evaluation for the Tomato assistant: judge four dimensions, write a fixed-format report, and diff against the previous run",
+  "version": "0.1.0",
+  "private": true,
+  "icon": "./icon.svg",
+  "type": "module",
+  "main": "lib/index.js",
+  "exports": {
+    ".": {
+      "default": "./lib/index.js"
+    },
+    "./cordis.patch.yml": "./cordis.patch.yml",
+    "./locale/*.json": "./locale/*.json",
+    "./src/*": "./src/*",
+    "./package.json": "./package.json"
+  },
+  "files": [
+    "icon.svg",
+    "locale/*.json",
+    "lib/index.js",
+    "src",
+    "cordis.patch.yml",
+    "README.md",
+    "README.zh.md"
+  ],
+  "license": "MIT",
+  "dependencies": {
+    "@tomato/schemastery": "workspace:~"
+  },
+  "peerDependencies": {
+    "@tomato/cordis": "workspace:~",
+    "@tomato/tools": "workspace:*"
+  },
+  "devDependencies": {
+    "@tomato/cordis": "workspace:~",
+    "@tomato/tools": "workspace:*"
+  },
+  "tomato": {
+    "bundle": {
+      "patch": "./cordis.patch.yml"
+    }
+  }
+}

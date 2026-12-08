@@ -1,0 +1,6 @@
+# The local Firecrawl corpus tools. The row names the package rather than a
+# relative path, so a robot specification can declare this plugin by name.
+
+- insert:
+    - id: tool-firecrawl-local
+      name: '@tomato/firecrawl-local'

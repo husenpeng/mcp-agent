@@ -14,7 +14,7 @@ const PROTOCOL_VERSION = 1
 const PLUGIN_VERSION = '0.2.0'
 const HEX = /^#([0-9a-f]{6}|[0-9a-f]{8})$/i
 /** Upper bound on one design-system section or node read, so a large file cannot overflow one reply. */
-const LIST_CAP = 400
+const LIST_CAP = 2000
 const READ_NODE_CAP = 1500
 const TEXT_PREVIEW = 120
 /** One retry absorbs the font load failure Figma reports right after a plugin restart. */
@@ -89,6 +89,7 @@ async function nodeById(id) {
   if (typeof id !== 'string' || !id) throw bridgeError('NODE_NOT_FOUND', `No node ${JSON.stringify(id)}`)
   const node = figma.getNodeByIdAsync ? await figma.getNodeByIdAsync(id) : figma.getNodeById(id)
   if (!node) throw bridgeError('NODE_NOT_FOUND', `No node ${id}`)
+  if (node.type === 'PAGE') await node.loadAsync()
   return node
 }
 
@@ -329,7 +330,7 @@ async function loadFont(ctx, font, path) {
  * @returns {Promise<void>} resolves after every font in use is loaded.
  */
 async function ensureNodeFont(node, ctx) {
-  const names = node.fontName === figma.mixed ? (await node.getRangeAllFontNamesAsync(0, node.characters.length)) : [node.fontName]
+  const names = node.fontName === figma.mixed ? node.getRangeAllFontNames(0, node.characters.length) : [node.fontName]
   for (const name of names) await loadFont(ctx, name)
 }
 
@@ -348,16 +349,17 @@ async function applyTextContent(node, spec, ctx, path) {
     }
     const style = await findTextStyle(ctx, spec.style)
     if (style.fontName !== figma.mixed) await loadFont(ctx, style.fontName, path)
-    node.textStyleId = style.id
+    await ensureNodeFont(node, ctx)
+    await node.setTextStyleIdAsync(style.id)
   }
   const font = fontSpec(spec, path)
   if (font) {
     // Figma needs both the font in use and the new one loaded before a text node changes family.
-    if (node.fontName !== figma.mixed) await loadFont(ctx, node.fontName, path)
+    await ensureNodeFont(node, ctx)
     await loadFont(ctx, font, path)
     node.fontName = font
   } else if (spec.style === undefined) {
-    await loadFont(ctx, node.fontName === figma.mixed ? { family: 'Inter', style: 'Regular' } : node.fontName, path)
+    await ensureNodeFont(node, ctx)
   }
   if (spec.text !== undefined) node.characters = String(spec.text)
   const size = fontSizeOf(spec)
@@ -383,11 +385,19 @@ function applyTextProps(node, spec, path) {
       ? { unit: 'PIXELS', value: spec.letterSpacing }
       : { unit: 'PERCENT', value: Number(spec.letterSpacing.value) }
   }
-  if (spec.textCase !== undefined) {
-    const word = String(spec.textCase).toUpperCase()
-    if (!['ORIGINAL', 'UPPER', 'LOWER', 'TITLE'].includes(word)) throw bridgeError('INTERNAL', `textCase must be ORIGINAL, UPPER, LOWER, or TITLE, got ${JSON.stringify(spec.textCase)}`, { path })
-    node.textCase = word
-  }
+  if (spec.textCase !== undefined) node.textCase = textCaseOf(spec.textCase, path)
+}
+
+/**
+ * Normalize the text case accepted by both planning and writing.
+ * @param {unknown} value - raw text case.
+ * @param {string} path - spec path for errors.
+ * @returns {string} Figma text case.
+ */
+function textCaseOf(value, path) {
+  const word = String(value).toUpperCase()
+  if (!['ORIGINAL', 'UPPER', 'LOWER', 'TITLE'].includes(word)) throw bridgeError('INTERNAL', `textCase must be ORIGINAL, UPPER, LOWER, or TITLE, got ${JSON.stringify(value)}`, { path })
+  return word
 }
 
 /**
@@ -468,7 +478,7 @@ function normalizeAlign(layout) {
 }
 
 /** Node types the spec vocabulary creates. */
-const NODE_TYPES = ['FRAME', 'TEXT', 'RECTANGLE', 'ELLIPSE', 'LINE', 'COMPONENT', 'INSTANCE']
+const NODE_TYPES = ['FRAME', 'TEXT', 'RECTANGLE', 'ELLIPSE', 'LINE', 'COMPONENT', 'INSTANCE', 'CLONE', 'SVG']
 /** Keys a layout block accepts; any other key is reported and ignored. */
 const LAYOUT_KEYS = ['mode', 'gap', 'padding', 'align', 'justify', 'primaryAlign', 'alignItems', 'counterAlign', 'wrap']
 
@@ -519,7 +529,10 @@ function applyLayout(node, layout, warnings) {
       warnings.push(`${node.name}: ${axis} align ${align[axis]} does not apply to this layout (${error instanceof Error ? error.message : String(error)})`)
     }
   }
-  if (layout.wrap === true && node.layoutMode !== 'NONE') node.layoutWrap = 'WRAP'
+  if (layout.wrap === true && node.layoutMode !== 'NONE') {
+    node.layoutWrap = 'WRAP'
+    if (gap !== undefined) node.counterAxisSpacing = gap
+  }
 }
 
 /**
@@ -638,6 +651,34 @@ function gradientPaint(value) {
 }
 
 /**
+ * Resolve a COLOR variable's concrete RGBA (following VARIABLE_ALIAS chains) so
+ * `setBoundVariableForPaint` carries the real RGB rather than `{0,0,0}`. Re-binding
+ * the same variable with `{0,0,0}` leaves Figma's cached paint color black.
+ * @param {Variable} variable - color variable.
+ * @param {object} ctx - op context.
+ * @returns {Promise<{r: number, g: number, b: number, a?: number}>} resolved color.
+ */
+async function resolveColorVariable(variable, ctx) {
+  let current = variable
+  const seen = new Set()
+  for (let hop = 0; hop < 8 && current && !seen.has(current.id); hop++) {
+    seen.add(current.id)
+    const values = Object.values(current.valuesByMode ?? {})
+    const first = values[0]
+    if (!first || typeof first !== 'object') break
+    if (first.type === 'VARIABLE_ALIAS' && first.id) {
+      current = await figma.variables.getVariableByIdAsync(first.id)
+      continue
+    }
+    if ('r' in first && 'g' in first && 'b' in first) {
+      return { r: first.r, g: first.g, b: first.b, a: first.a ?? 1 }
+    }
+    break
+  }
+  return { r: 0, g: 0, b: 0, a: 1 }
+}
+
+/**
  * Convert a fill value into a paint.
  * @param {string | object} value - hex color, `var:` reference, or gradient spec.
  * @param {object} ctx - op context.
@@ -647,8 +688,10 @@ async function toPaint(value, ctx) {
   if (typeof value === 'string') {
     if (value.startsWith('var:')) {
       const variable = await findVariable(value.slice(4), ctx)
+      if (variable.resolvedType !== 'COLOR') throw bridgeError('CAPABILITY_MISSING', `Variable ${value.slice(4)} is ${variable.resolvedType}, not COLOR`)
+      const resolved = await resolveColorVariable(variable, ctx)
       return figma.variables.setBoundVariableForPaint(
-        { type: 'SOLID', color: { r: 0, g: 0, b: 0 } },
+        { type: 'SOLID', color: { r: resolved.r, g: resolved.g, b: resolved.b }, opacity: resolved.a ?? 1 },
         'color',
         variable,
       )
@@ -673,7 +716,8 @@ async function applyPaints(node, value, ctx, property) {
   if (typeof value === 'string' && value.startsWith('style:')) {
     const style = await findPaintStyle(ctx, value.slice(6))
     if (!(styleId in node)) throw bridgeError('CAPABILITY_MISSING', `${node.type} nodes cannot take a ${property} style`)
-    node[styleId] = style.id
+    const setter = property === 'fills' ? 'setFillStyleIdAsync' : 'setStrokeStyleIdAsync'
+    await node[setter](style.id)
     return
   }
   const values = Array.isArray(value) ? value : [value]
@@ -726,6 +770,10 @@ function normalizeEffects(effects) {
  * @returns {Promise<void>} resolves after async fills.
  */
 async function applyProperties(node, spec, warnings, ctx, path) {
+  // A fresh TEXT node carries the default font (Inter Regular) unloaded, so the
+  // auto-resize write in applyBox throws until that font is loaded. Load what the
+  // node already uses before any geometry is applied.
+  if (node.type === 'TEXT') await ensureNodeFont(node, ctx)
   if (spec.layout !== undefined) {
     if (!('layoutMode' in node)) throw bridgeError('CAPABILITY_MISSING', `${node.type} nodes have no auto layout; wrap the content in a FRAME`, { path })
     applyLayout(node, spec.layout, warnings)
@@ -740,6 +788,28 @@ async function applyProperties(node, spec, warnings, ctx, path) {
     await applyPaints(node, spec.stroke, ctx, 'strokes')
     if (typeof spec.strokeWidth === 'number') node.strokeWeight = spec.strokeWidth
     if (typeof spec.strokeAlign === 'string') node.strokeAlign = spec.strokeAlign.toUpperCase()
+    if (Array.isArray(spec.dashPattern) && 'dashPattern' in node) node.dashPattern = spec.dashPattern.map(Number)
+  }
+  if (spec.dashPattern !== undefined && spec.stroke === undefined && 'dashPattern' in node) {
+    node.dashPattern = Array.isArray(spec.dashPattern) ? spec.dashPattern.map(Number) : []
+  }
+  if (spec.vectorFill !== undefined) {
+    if (!('findAll' in node)) throw bridgeError('CAPABILITY_MISSING', `${node.type} nodes cannot hold vectors`, { path })
+    for (const vector of node.findAll((child) => child.type === 'VECTOR' || child.type === 'BOOLEAN_OPERATION')) {
+      await applyPaints(vector, spec.vectorFill, ctx, 'fills')
+    }
+  }
+  if (spec.childFills !== undefined && 'findAll' in node) {
+    for (const child of node.findAll((c) => c.type === 'VECTOR' || c.type === 'BOOLEAN_OPERATION' || c.type === 'ELLIPSE' || c.type === 'RECTANGLE')) {
+      if (child.name === spec.childFills.match || !spec.childFills.match) {
+        await applyPaints(child, spec.childFills.fill, ctx, 'fills')
+      }
+    }
+  }
+  if (typeof spec.moveTo === 'string') {
+    const target = await nodeById(spec.moveTo)
+    if (!('appendChild' in target)) throw bridgeError('CAPABILITY_MISSING', `moveTo target ${spec.moveTo} is not a container`, { path })
+    target.appendChild(node)
   }
   if (spec.radius !== undefined) {
     if (!('cornerRadius' in node)) throw bridgeError('CAPABILITY_MISSING', `${node.type} nodes have no corner radius`, { path })
@@ -752,7 +822,7 @@ async function applyProperties(node, spec, warnings, ctx, path) {
   if (spec.effectStyle !== undefined) {
     const style = await findEffectStyle(ctx, spec.effectStyle)
     if (!('effectStyleId' in node)) throw bridgeError('CAPABILITY_MISSING', `${node.type} nodes cannot take an effect style`, { path })
-    node.effectStyleId = style.id
+    await node.setEffectStyleIdAsync(style.id)
   }
   if (spec.effects !== undefined) node.effects = normalizeEffects(spec.effects)
   if (node.type === 'TEXT') {
@@ -764,21 +834,38 @@ async function applyProperties(node, spec, warnings, ctx, path) {
 }
 
 /**
- * Resolve the component an INSTANCE spec names.
+ * Read local components after loading every page; loading does not change the selected page.
+ * @param {object} ctx - op context.
+ * @returns {Promise<Array<ComponentNode | ComponentSetNode>>} local components and sets.
+ */
+async function localComponents(ctx) {
+  const nodes = []
+  for (const page of figma.root.children) {
+    throwIfAborted(ctx)
+    await page.loadAsync()
+    throwIfAborted(ctx)
+    nodes.push(...page.findAll((node) => node.type === 'COMPONENT' || node.type === 'COMPONENT_SET'))
+  }
+  return nodes
+}
+
+/**
+ * Resolve the local component an INSTANCE spec names. Component sets require a variant id.
  * @param {object} spec - node spec with `componentId` or `component`.
+ * @param {object} ctx - op context.
  * @returns {Promise<ComponentNode>} the main component.
  */
-async function resolveComponent(spec) {
+async function resolveComponent(spec, ctx) {
   if (typeof spec.componentId === 'string' && spec.componentId) {
     const reference = spec.componentId
     let node = await figma.getNodeByIdAsync(reference)
     if (!node) {
-      node = await figma.root.findOneAsync((candidate) => 'key' in candidate && candidate.key === reference)
+      node = (await localComponents(ctx)).find((candidate) => candidate.key === reference)
     }
     return requireComponent(node, reference)
   }
   if (typeof spec.component === 'string' && spec.component) {
-    const matches = await figma.root.findAllAsync((candidate) => (candidate.type === 'COMPONENT' || candidate.type === 'COMPONENT_SET') && candidate.name === spec.component)
+    const matches = (await localComponents(ctx)).filter((candidate) => candidate.name === spec.component)
     if (matches.length === 0) throw bridgeError('CAPABILITY_MISSING', `No component named "${spec.component}" in this file; call figma_design_system to list components`, { component: spec.component })
     if (matches.length > 1) {
       throw bridgeError('CAPABILITY_MISSING', `Component name "${spec.component}" matches ${matches.length} components; pass componentId`, { candidates: matches.map((match) => ({ id: match.id, key: match.key, name: match.name })) })
@@ -804,6 +891,74 @@ function requireComponent(node, reference) {
 }
 
 /**
+ * Duplicate an existing node: `sourceId` names the node, `detach` turns a library
+ * instance into plain frames/vectors, and `asComponent` promotes the copy to a local
+ * main component so it can own variable-bound paints.
+ * @param {object} spec - node spec with sourceId.
+ * @param {string} path - result path, for error detail.
+ * @returns {Promise<SceneNode>} the duplicate.
+ */
+async function cloneFromSpec(spec, path) {
+  if (typeof spec.sourceId !== 'string' || !spec.sourceId) {
+    throw bridgeError('INTERNAL', 'CLONE needs sourceId: the id of the node to duplicate', { path })
+  }
+  const source = await nodeById(spec.sourceId)
+  if (!('clone' in source)) throw bridgeError('CAPABILITY_MISSING', `${source.type} nodes cannot be cloned`, { path })
+  let node = source.clone()
+  if (spec.detach === true && node.type === 'INSTANCE') node = node.detachInstance()
+  if (spec.asComponent === true) node = figma.createComponentFromNode(node)
+  return node
+}
+
+/**
+ * Create or update a local style. Styles are document-level, not canvas nodes, so they
+ * take `parentId` only to satisfy the tool signature and are never appended anywhere.
+ * A spec is `{type:'STYLE', kind:'PAINT'|'TEXT'|'EFFECT', name, ...}`.
+ * @param {object} spec - style spec.
+ * @param {object} ctx - op context.
+ * @param {string} path - result path, for error detail.
+ * @param {Array<{path: string, nodeId: string}>} created - accumulator.
+ * @returns {Promise<BaseStyle>} the style.
+ */
+async function createStyleFromSpec(spec, ctx, path, created) {
+  const kind = String(spec.kind || '').toUpperCase()
+  const name = typeof spec.name === 'string' && spec.name ? spec.name : 'Style'
+  let style
+  if (kind === 'PAINT') {
+    const styles = await figma.getLocalPaintStylesAsync()
+    style = styles.find((candidate) => candidate.name === name) ?? figma.createPaintStyle()
+    style.name = name
+    const values = Array.isArray(spec.fill) ? spec.fill : [spec.fill]
+    if (values.some((item) => item === undefined)) throw bridgeError('INTERNAL', 'PAINT style needs fill', { path })
+    const paints = []
+    for (const item of values) paints.push(await toPaint(item, ctx))
+    style.paints = paints
+  } else if (kind === 'TEXT') {
+    const styles = await figma.getLocalTextStylesAsync()
+    style = styles.find((candidate) => candidate.name === name) ?? figma.createTextStyle()
+    style.name = name
+    const font = fontSpec(spec, path) ?? { family: 'Noto Sans SC', style: 'Regular' }
+    await loadFont(ctx, font, path)
+    style.fontName = font
+    const size = fontSizeOf(spec)
+    if (size !== undefined) style.fontSize = size
+    if (typeof spec.lineHeight === 'number') style.lineHeight = { unit: 'PIXELS', value: spec.lineHeight }
+    else if (spec.lineHeight && typeof spec.lineHeight.value === 'number') style.lineHeight = { unit: String(spec.lineHeight.unit ?? 'PERCENT').toUpperCase(), value: spec.lineHeight.value }
+    if (typeof spec.letterSpacing === 'number') style.letterSpacing = { unit: 'PIXELS', value: spec.letterSpacing }
+    if (typeof spec.textCase === 'string') style.textCase = spec.textCase.toUpperCase()
+  } else if (kind === 'EFFECT') {
+    const styles = await figma.getLocalEffectStylesAsync()
+    style = styles.find((candidate) => candidate.name === name) ?? figma.createEffectStyle()
+    style.name = name
+    style.effects = normalizeEffects(Array.isArray(spec.effects) ? spec.effects : [])
+  } else {
+    throw bridgeError('CAPABILITY_MISSING', `Unsupported style kind ${JSON.stringify(spec.kind)}; use PAINT, TEXT, or EFFECT`, { path })
+  }
+  created.push({ path, nodeId: style.id })
+  return style
+}
+
+/**
  * Create a node for one spec.
  * @param {object} spec - node spec.
  * @param {object} ctx - op context.
@@ -817,10 +972,13 @@ async function instantiate(spec, ctx, path) {
     case 'ELLIPSE': return figma.createEllipse()
     case 'LINE': return figma.createLine()
     case 'COMPONENT': return figma.createComponent()
-    case 'INSTANCE': return (await resolveComponent(spec)).createInstance()
-    case 'TEXT': {
-      const node = figma.createText()
-      await applyTextContent(node, spec, ctx, path)
+    case 'INSTANCE': return (await resolveComponent(spec, ctx)).createInstance()
+    case 'TEXT': return figma.createText()
+    case 'CLONE': return cloneFromSpec(spec, path)
+    case 'SVG': {
+      if (typeof spec.svg !== 'string' || !spec.svg.trim()) throw bridgeError('INTERNAL', 'SVG needs svg markup string', { path })
+      let node = figma.createNodeFromSvg(spec.svg)
+      if (spec.asComponent === true) node = figma.createComponentFromNode(node)
       return node
     }
     default:
@@ -841,10 +999,11 @@ async function instantiate(spec, ctx, path) {
 async function buildNode(spec, parent, path, created, warnings, ctx) {
   throwIfAborted(ctx)
   if (!spec || typeof spec !== 'object') throw bridgeError('INTERNAL', 'Each node spec must be an object with a type', { path })
+  validateSpecStructure(spec, path)
   const node = await instantiate(spec, ctx, path)
+  created.push({ path, nodeId: node.id })
   node.name = typeof spec.name === 'string' && spec.name ? spec.name : node.type
   parent.appendChild(node)
-  created.push({ path, nodeId: node.id })
   await applyProperties(node, spec, warnings, ctx, path)
   if (Array.isArray(spec.children)) {
     for (let index = 0; index < spec.children.length; index++) {
@@ -853,6 +1012,24 @@ async function buildNode(spec, parent, path, created, warnings, ctx) {
     }
   }
   return node
+}
+
+/**
+ * Reject structure that the node type cannot support in both planning and writing.
+ * @param {object} spec - node spec.
+ * @param {string} path - spec path for errors.
+ */
+function validateSpecStructure(spec, path) {
+  const container = ['FRAME', 'COMPONENT', 'INSTANCE'].includes(spec.type)
+  if (spec.layout !== undefined && !container) {
+    throw bridgeError('CAPABILITY_MISSING', `${spec.type} nodes have no auto layout; wrap the content in a FRAME`, { path })
+  }
+  if (spec.children !== undefined && !Array.isArray(spec.children)) {
+    throw bridgeError('INTERNAL', 'children must be an array of node specs', { path })
+  }
+  if (spec.children?.length > 0 && !container) {
+    throw bridgeError('CAPABILITY_MISSING', `${spec.type} nodes cannot contain children; wrap the content in a FRAME`, { path })
+  }
 }
 
 /**
@@ -865,12 +1042,31 @@ async function buildNode(spec, parent, path, created, warnings, ctx) {
  * @returns {Promise<void>} resolves after every reference resolves.
  */
 async function planNode(spec, path, plan, warnings, ctx) {
+  try {
+    await planNodeReferences(spec, path, plan, warnings, ctx)
+  } catch (error) {
+    error.detail = { path, ...error.detail }
+    throw error
+  }
+}
+
+/**
+ * Validate spec references and supported structure without allocating nodes.
+ * @param {object} spec - node spec.
+ * @param {string} path - planned path.
+ * @param {object[]} plan - accumulator.
+ * @param {string[]} warnings - non-fatal diagnostics.
+ * @param {object} ctx - op context.
+ * @returns {Promise<void>} resolves after reference validation.
+ */
+async function planNodeReferences(spec, path, plan, warnings, ctx) {
   throwIfAborted(ctx)
   if (!spec || typeof spec !== 'object' || typeof spec.type !== 'string') throw bridgeError('INTERNAL', 'Each node spec needs a type', { path })
   if (!NODE_TYPES.includes(spec.type)) {
     throw bridgeError('CAPABILITY_MISSING', `Unsupported node type ${JSON.stringify(spec.type)}; use ${NODE_TYPES.join(', ')}`, { path, type: spec.type })
   }
-  if (spec.type === 'INSTANCE') await resolveComponent(spec)
+  validateSpecStructure(spec, path)
+  if (spec.type === 'INSTANCE') await resolveComponent(spec, ctx)
   if (spec.type === 'TEXT') {
     if (spec.style !== undefined) {
       if (typeof spec.style !== 'string') throw bridgeError('INTERNAL', 'style must be the name of a text style in this file; for a custom text set font and size directly', { path })
@@ -881,6 +1077,7 @@ async function planNode(spec, path, plan, warnings, ctx) {
     if (font) await loadFont(ctx, font, path)
     fontSizeOf(spec)
     validateTextAlign(spec.textAlign, path)
+    if (spec.textCase !== undefined) textCaseOf(spec.textCase, path)
   }
   for (const value of [spec.fill, spec.stroke]) {
     if (value === undefined) continue
@@ -888,18 +1085,19 @@ async function planNode(spec, path, plan, warnings, ctx) {
       await findPaintStyle(ctx, value.slice(6))
       continue
     }
-    for (const item of Array.isArray(value) ? value : [value]) {
-      if (typeof item === 'string' && item.startsWith('var:')) await findVariable(item.slice(4), ctx)
-      else if (item && typeof item === 'object') gradientPaint(item)
-      else if (typeof item === 'string' && item !== 'none' && item !== 'transparent') parseHex(item)
-    }
+    const values = Array.isArray(value) ? value : [value]
+    if (values.length === 1 && (values[0] === 'none' || values[0] === 'transparent')) continue
+    for (const item of values) await toPaint(item, ctx)
   }
   if (spec.effectStyle !== undefined) await findEffectStyle(ctx, spec.effectStyle)
   if (spec.effects !== undefined) normalizeEffects(spec.effects)
   if (spec.box) {
     for (const [side, alias] of [['w', 'width'], ['h', 'height']]) boxSide(spec.box[side] ?? spec.box[alias], side)
   }
-  if (spec.layout) validateLayout(spec.layout)
+  if (spec.layout) {
+    const { unknown } = validateLayout(spec.layout)
+    for (const key of unknown) warnings.push(`${spec.name || spec.type}: unknown layout key "${key}"`)
+  }
   plan.push({ path, type: spec.type })
   if (Array.isArray(spec.children)) {
     for (let index = 0; index < spec.children.length; index++) {
@@ -924,12 +1122,18 @@ function requireWritable(op) {
 }
 
 /**
- * `file.bind` / `hello`: report the open file and what the plugin can do.
- * @returns {object} file identity and capabilities.
+ * `file.bind` / `hello`: report local document metadata and capabilities, not a cloud binding.
+ * The public Plugin API cannot determine the cloud file key for a development plugin.
+ * @returns {object} local metadata, nullable file key with source, and diagnostics.
  */
 function fileInfo() {
+  const fileKey = figma.fileKey ?? null
   return {
-    fileKey: figma.fileKey ?? null,
+    fileKey,
+    fileKeySource: fileKey === null ? 'unavailable' : 'plugin-api',
+    diagnostics: fileKey === null
+      ? ['The public Plugin API does not expose the cloud file key to this development plugin. Access requires an authorized private or Figma-owned plugin; saving the file to the cloud does not grant access. Local bridge operations use page/node ids. Provide the file URL separately to tools that require a cloud file key.']
+      : [],
     fileName: figma.root.name,
     currentPageId: figma.currentPage.id,
     pages: figma.root.children.map((page) => ({ id: page.id, name: page.name })),
@@ -939,6 +1143,7 @@ function fileInfo() {
       writable: figma.editorType !== 'dev',
       pageCount: figma.root.children.length,
       pluginVersion: PLUGIN_VERSION,
+      dynamicPageApi: true,
     },
   }
 }
@@ -1000,7 +1205,7 @@ async function designSystem(args, ctx) {
     out.effectStyles = cap(items)
   }
   if (requested.includes('components')) {
-    const nodes = await figma.root.findAllAsync((candidate) => (candidate.type === 'COMPONENT' || candidate.type === 'COMPONENT_SET') && matches(candidate.name))
+    const nodes = (await localComponents(ctx)).filter((candidate) => matches(candidate.name))
     const components = nodes.filter((node) => node.type === 'COMPONENT').map((node) => ({ id: node.id, key: node.key, name: node.name, ...(node.description ? { description: node.description } : {}) }))
     const componentSets = nodes.filter((node) => node.type === 'COMPONENT_SET').map((node) => ({
       id: node.id,
@@ -1029,6 +1234,20 @@ function variableValue(value) {
 }
 
 /**
+ * List the variable ids bound to a paint's color, so a read can prove a fill comes
+ * from a token rather than from a literal hex.
+ * @param {Paint | Paint[] | symbol} paints - node fills or strokes.
+ * @returns {string[] | undefined} bound variable ids, if any.
+ */
+function paintVars(paints) {
+  if (!Array.isArray(paints)) return undefined
+  const ids = paints
+    .map((paint) => paint.boundVariables && paint.boundVariables.color && paint.boundVariables.color.id)
+    .filter((id) => typeof id === 'string')
+  return ids.length ? ids : undefined
+}
+
+/**
  * Describe paints for JSON: solids become hex, gradients keep their stops.
  * @param {Paint | Paint[] | symbol} paints - node fills or style paints.
  * @returns {string | object | object[] | null} JSON-safe description.
@@ -1036,7 +1255,7 @@ function variableValue(value) {
 function paintSummary(paints) {
   if (paints === figma.mixed) return 'mixed'
   const one = (paint) => {
-    if (paint.type === 'SOLID') return toHex({ ...paint.color, a: paint.color.a * (paint.opacity ?? 1) })
+    if (paint.type === 'SOLID') return toHex({ ...paint.color, a: (paint.color.a ?? 1) * (paint.opacity ?? 1) })
     if ('gradientStops' in paint) return { type: paint.type, stops: paint.gradientStops.map((stop) => ({ at: round(stop.position), color: toHex(stop.color) })) }
     return { type: paint.type }
   }
@@ -1066,6 +1285,8 @@ async function readNodes(args, ctx) {
     if ('fills' in node) {
       const fill = paintSummary(node.fills)
       if (fill !== null && !(Array.isArray(fill) && fill.length === 0)) entry.fill = fill
+      const fillVars = paintVars(node.fills)
+      if (fillVars) entry.fillVars = fillVars
     }
     if ('cornerRadius' in node && node.cornerRadius !== figma.mixed && node.cornerRadius !== 0) entry.radius = node.cornerRadius
     if ('layoutMode' in node && node.layoutMode !== 'NONE') {
@@ -1134,10 +1355,13 @@ function createPage(args) {
  * @param {object} args - `{parentId, spec}`; `spec` is one tree or an array of trees.
  * @param {object} envelope - request envelope, for `dryRun`.
  * @param {object} ctx - op context.
- * @returns {Promise<object>} `{rootId, rootIds, created, warnings}` or `{plan, warnings}`.
+ * @returns {Promise<object>} created node ids, or `{plan, warnings, validation: 'references-only'}`.
  */
 async function createNodes(args, envelope, ctx) {
   const parent = await nodeById(args.parentId)
+  if (parent.type === 'DOCUMENT' || typeof parent.appendChild !== 'function') {
+    throw bridgeError('CAPABILITY_MISSING', `${parent.type} is not a node container; use a page or frame id`, { parentId: args.parentId })
+  }
   const specs = Array.isArray(args.spec) ? args.spec : [args.spec]
   if (specs.length === 0) throw bridgeError('INTERNAL', 'spec must hold at least one node')
   const pathOf = (index) => Array.isArray(args.spec) ? `/${index}` : '/'
@@ -1146,13 +1370,17 @@ async function createNodes(args, envelope, ctx) {
   if (envelope.dryRun) {
     const plan = []
     for (let index = 0; index < specs.length; index++) await planNode(specs[index], pathOf(index), plan, warnings, ctx)
-    return { plan, warnings }
+    return { plan, warnings, validation: 'references-only' }
   }
   requireWritable('node.create')
   try {
     const roots = []
     for (let index = 0; index < specs.length; index++) {
-      roots.push(await buildNode(specs[index], parent, pathOf(index), created, warnings, ctx))
+      if (specs[index].type === 'STYLE') {
+        roots.push(await createStyleFromSpec(specs[index], ctx, pathOf(index), created))
+      } else {
+        roots.push(await buildNode(specs[index], parent, pathOf(index), created, warnings, ctx))
+      }
     }
     return {
       rootId: roots[0].id,
@@ -1266,6 +1494,15 @@ async function upsertVariables(args, envelope, ctx) {
   const variableByRef = new Map()
 
   for (const entry of args.variables ?? []) {
+    if (entry.id) {
+      const existing = await figma.variables.getVariableByIdAsync(entry.id)
+      if (!existing) throw bridgeError('VARIABLE_CONFLICT', `Unknown variable id ${entry.id}`)
+      if (typeof entry.name === 'string' && entry.name && entry.name !== existing.name) existing.name = entry.name
+      variableByRef.set(entry.id, existing)
+      report.tmpIdToId[entry.id] = existing.id
+      report.updated++
+      continue
+    }
     const collection = collectionByRef.get(entry.collection)
       ?? collectionById.get(entry.collection)
       ?? collectionsByName.get(entry.collection)
@@ -1290,7 +1527,17 @@ async function upsertVariables(args, envelope, ctx) {
       ?? (await variableCollections(ctx)).find((candidate) => candidate.id === variable.variableCollectionId)
     const mode = collection?.modes.find((candidate) => candidate.name === entry.mode)
     if (!mode) throw bridgeError('VARIABLE_CONFLICT', `Unknown mode ${entry.mode}`, { variable: entry.variable })
-    variable.setValueForMode(mode.modeId, coerceValue(variable.resolvedType, entry.value))
+    const alias = typeof entry.value === 'string' && entry.value.startsWith('alias:')
+      ? entry.value.slice(6).trim()
+      : null
+    if (alias) {
+      const target = variablesByName.get(alias)
+        ?? (await localVariables(ctx)).find((candidate) => candidate.id === alias || candidate.name === alias)
+      if (!target) throw bridgeError('VARIABLE_CONFLICT', `Unknown alias target ${alias}`, { variable: entry.variable })
+      variable.setValueForMode(mode.modeId, figma.variables.createVariableAlias(target))
+    } else {
+      variable.setValueForMode(mode.modeId, coerceValue(variable.resolvedType, entry.value))
+    }
   }
 
   return report

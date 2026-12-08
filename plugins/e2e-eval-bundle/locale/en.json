@@ -1,0 +1,6 @@
+{
+  "meta": {
+    "title": "E2E evaluation",
+    "description": "Judge one run's interaction, API, performance, and product logic against fixed gates, write the eight-chapter report with its evidence, and roll the baseline forward."
+  }
+}
