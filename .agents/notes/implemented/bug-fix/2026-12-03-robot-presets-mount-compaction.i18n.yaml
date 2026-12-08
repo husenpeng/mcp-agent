@@ -1,0 +1,22 @@
+# Bilingual-pair consistency record for 2026-12-03-robot-presets-mount-compaction.md (docs/i18n/README.md): per heading
+# section, a hash of its English and Chinese blocks outside code blocks and generated regions.
+# After editing either side, bring the other along and re-record with:
+#   pnpm run verify-translation-pairing --write .agents/notes/implemented/bug-fix/2026-12-03-robot-presets-mount-compaction.md
+/agent-note-robot-presets-mount-the-compaction-group:
+  en: dc8216d99335ba42
+  zh: a769eeac3ddea8ba
+/agent-note-robot-presets-mount-the-compaction-group/problem:
+  en: fc017b6373fd5146
+  zh: d0b4188e578278a2
+/agent-note-robot-presets-mount-the-compaction-group/decision:
+  en: 97ed733f43c22714
+  zh: 5e1ff1aaec1a540e
+/agent-note-robot-presets-mount-the-compaction-group/alternatives-considered:
+  en: 24e1bc5703071690
+  zh: 557bbbd1eafaddc9
+/agent-note-robot-presets-mount-the-compaction-group/consequences:
+  en: c297c237b1d44614
+  zh: 6efcfc4443eab2d5
+/agent-note-robot-presets-mount-the-compaction-group/verification:
+  en: d1a2098c6c389554
+  zh: 30142caa2c8f2646

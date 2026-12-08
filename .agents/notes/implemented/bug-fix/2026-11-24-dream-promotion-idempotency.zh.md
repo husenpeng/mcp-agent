@@ -6,7 +6,7 @@ Status: implemented
 
 ## Problem
 
-对应用 2026-11-23 会话的真实 API dreaming 测试显示，同一条事实每次运行都被重复提升。[`apply.ts`](../../../../packages/experimental/memory-dream/src/apply.ts) 通过 `remember()` 写入提升，却从不把源情节标记 `promotedTo`，重复事实工作表目标因此每次运行都重新出现；其去重守卫用的 `duplicates()` 又按设计排除同 `(entity, key)` 写入将要替换的记录，已有的提升永远拦不住下一次。于是每次运行都花掉一次模型调用，并为同一条候选追加一个取代版本。
+对应用 2026-11-23 会话的真实 API dreaming 测试显示，同一条事实每次运行都被重复提升。[`apply.ts`](../../../../packages/experimental/memory-dream/README.zh.md#understand-the-implementation) 通过 `remember()` 写入提升，却从不把源情节标记 `promotedTo`，重复事实工作表目标因此每次运行都重新出现；其去重守卫用的 `duplicates()` 又按设计排除同 `(entity, key)` 写入将要替换的记录，已有的提升永远拦不住下一次。于是每次运行都花掉一次模型调用，并为同一条候选追加一个取代版本。
 
 ## Decision
 

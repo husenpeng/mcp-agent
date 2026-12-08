@@ -1,0 +1,19 @@
+# Bilingual-pair consistency record for 2026-12-02-evolve-issue-panel.md (docs/i18n/README.md): per heading
+# section, a hash of its English and Chinese blocks outside code blocks and generated regions.
+# After editing either side, bring the other along and re-record with:
+#   pnpm run verify-translation-pairing --write .agents/notes/implemented/feature/2026-12-02-evolve-issue-panel.md
+/agent-note-issue-panel-in-the-trajectory-tab:
+  en: 2fba13d5443a93ca
+  zh: 712a6fcf82fa7607
+/agent-note-issue-panel-in-the-trajectory-tab/problem:
+  en: 64333beda5cfdfea
+  zh: a43e0673016bac11
+/agent-note-issue-panel-in-the-trajectory-tab/decision:
+  en: 1085f3860fd806e6
+  zh: c2817b6b20be4678
+/agent-note-issue-panel-in-the-trajectory-tab/alternatives-considered:
+  en: a19e6a70e48deb6c
+  zh: c23141b4948c7601
+/agent-note-issue-panel-in-the-trajectory-tab/consequences:
+  en: 8bd54750050c6954
+  zh: 1d47b31295580e29

@@ -19,7 +19,7 @@ Project memories by subject (counts only; memory_search returns the values):
 
 一个主体至少拥有 `MIN_INDEXED_RECORDS`（2）条生效工作区记忆后才会出现。行按条数、再按主体名排序；最多 `MAX_INDEXED_SUBJECTS`（8）个主体、每个最多 `MAX_INDEXED_ATTRIBUTES`（6）个属性，多出的以 `…` 表示，主体被裁剪时追加 `(<count> more subjects omitted; memory_search by subject.)`。索引只带主体、条数和属性名，从不带值。
 
-索引与既有快照共用同一条消息及它的摘要，因此记录集不变时后续回合仍不增加内容。字节预算上值优先：先渲染快照，索引最多使用剩余空间且上限 1024 字节；宁可让索引消失，也不把一条置顶记忆挤出去。`projectIndex` 是带校验的配置字段，默认开启。
+索引与既有快照共用同一条消息及它的摘要，因此记录集不变时后续回合仍不增加内容。字节预算上值优先：先渲染快照，索引最多使用剩余空间且上限 1024 字节；宁可让索引消失，也不把一条置顶记忆挤出去。`projectIndex` 是带校验的配置字段；自从[记忆目录](2026-12-03-memory-progressive-disclosure.zh.md)为每个键附上摘要后，它默认关闭。
 
 ## 考虑过的替代方案
 

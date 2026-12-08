@@ -1,0 +1,22 @@
+# Bilingual-pair consistency record for 2026-12-04-reveal-hand-off-for-panel-conversation-file-opens.md (docs/i18n/README.md): per heading
+# section, a hash of its English and Chinese blocks outside code blocks and generated regions.
+# After editing either side, bring the other along and re-record with:
+#   pnpm run verify-translation-pairing --write .agents/notes/implemented/architecture/2026-12-04-reveal-hand-off-for-panel-conversation-file-opens.md
+/agent-note-a-chat-that-reveals-its-own-session-hands-files-to-the-sidebar-waiting-for-it:
+  en: c37e1a4b453421e7
+  zh: 7a0bdaf8b0a65574
+/agent-note-a-chat-that-reveals-its-own-session-hands-files-to-the-sidebar-waiting-for-it/problem:
+  en: ae012f8c67c11db0
+  zh: fac02d10a7fa533c
+/agent-note-a-chat-that-reveals-its-own-session-hands-files-to-the-sidebar-waiting-for-it/decision:
+  en: 29009cfa30ad6ca2
+  zh: ea9933f065010d32
+/agent-note-a-chat-that-reveals-its-own-session-hands-files-to-the-sidebar-waiting-for-it/alternatives-considered:
+  en: 3ae9252755a5ae51
+  zh: 2ded18f2a9e2134e
+/agent-note-a-chat-that-reveals-its-own-session-hands-files-to-the-sidebar-waiting-for-it/consequences:
+  en: 973e7a24df8c11d1
+  zh: afb9d1606e3ef5ed
+/agent-note-a-chat-that-reveals-its-own-session-hands-files-to-the-sidebar-waiting-for-it/verification:
+  en: 5ba672bf823dfb42
+  zh: f682e1fd14d33abc

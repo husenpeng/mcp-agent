@@ -23,7 +23,7 @@ Room provider 保留 `ctx.rooms`、房间日志、准入、预算与 A2A 信封�
 - `RoomSpec.capability` 对每个成员的 Rbot 修订做收窄：工具 allow 取交集、deny 取并集、技能取交集、房间未点名的 MCP 服务器按工具名 deny，权限预设必须与机器人一致，否则成员 turn 失败。房间从不放大机器人权限。
 - `RoomSpec.review` 是可选字段：`selfReview`、`acceptance`、`maxRounds` 默认为开、开、三轮，因此在这个字段之前写入的既有 revision 继续可用。新工单读取房间当前配置；一次 assignment 沿用其启动时的配置。
 
-协作群聊流程从 Rbot bundle 移到 `@tomato/experimental-robot-crew-bundle`，该 bundle 默认关闭；因此只选 Rbot 层的 profile 会挂载房间，但没有第二个群聊标签页，也没有协作工具。
+协作群聊流程从 Rbot bundle 移到 `@tomato/robot-crew-bundle`，该 bundle 默认关闭；因此只选 Rbot 层的 profile 会挂载房间，但没有第二个群聊标签页，也没有协作工具。
 
 ## 考虑过的替代方案
 

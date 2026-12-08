@@ -1,0 +1,19 @@
+# Bilingual-pair consistency record for 2026-12-01-robot-spec-output-token-cap.md (docs/i18n/README.md): per heading
+# section, a hash of its English and Chinese blocks outside code blocks and generated regions.
+# After editing either side, bring the other along and re-record with:
+#   pnpm run verify-translation-pairing --write .agents/notes/implemented/feature/2026-12-01-robot-spec-output-token-cap.md
+/agent-note-robot-specification-output-token-cap:
+  en: 3d0f44cccf43f1f8
+  zh: 7916ee209e5575e7
+/agent-note-robot-specification-output-token-cap/problem:
+  en: 7f49443b1f1334d8
+  zh: 9204b19a014d1be5
+/agent-note-robot-specification-output-token-cap/decision:
+  en: 86befd6663fe45b8
+  zh: df6068c422d14519
+/agent-note-robot-specification-output-token-cap/alternatives-considered:
+  en: 8d7dbbb5f9908448
+  zh: 11214d11aee380a9
+/agent-note-robot-specification-output-token-cap/consequences:
+  en: edf8aae55a040acb
+  zh: 38e2a76c8a287b48

@@ -19,7 +19,7 @@ Project memories by subject (counts only; memory_search returns the values):
 
 A subject appears once it holds at least `MIN_INDEXED_RECORDS` (2) active workspace memories. Lines order by count, then subject name; at most `MAX_INDEXED_SUBJECTS` (8) subjects and `MAX_INDEXED_ATTRIBUTES` (6) attributes each, with `…` when more exist, and `(<count> more subjects omitted; memory_search by subject.)` when subjects are cut. The index carries subjects, counts, and attribute names only — never values.
 
-The index shares the existing snapshot message and its digest, so an unchanged record set still adds nothing to later turns. Values take precedence for the byte budget: the snapshot renders first, and the index receives at most the remaining bytes up to 1024, so it disappears rather than pushing a pinned memory out. `projectIndex` is a validated config field defaulting to true.
+The index shares the existing snapshot message and its digest, so an unchanged record set still adds nothing to later turns. Values take precedence for the byte budget: the snapshot renders first, and the index receives at most the remaining bytes up to 1024, so it disappears rather than pushing a pinned memory out. `projectIndex` is a validated config field; it defaults to false since [the memory directory](2026-12-03-memory-progressive-disclosure.md) carries every key with a summary.
 
 ## Alternatives considered
 

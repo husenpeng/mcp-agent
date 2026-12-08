@@ -6,7 +6,7 @@ English | [中文](2026-11-24-dream-promotion-idempotency.zh.md)
 
 ## Problem
 
-A real-API dreaming test over the app's 2026-11-23 sessions showed the same fact promoted on every run. [`apply.ts`](../../../../packages/experimental/memory-dream/src/apply.ts) wrote the promotion through `remember()` but never marked the source episodes `promotedTo`, so the repeated-fact worklist target resurfaced each run; and its duplicate guard used `duplicates()`, which by design excludes the record a same-`(entity, key)` write would replace, so an existing promotion never blocked the next one. Each run therefore spent one model call and appended another superseding version of the same candidate.
+A real-API dreaming test over the app's 2026-11-23 sessions showed the same fact promoted on every run. [`apply.ts`](../../../../packages/experimental/memory-dream/README.md#understand-the-implementation) wrote the promotion through `remember()` but never marked the source episodes `promotedTo`, so the repeated-fact worklist target resurfaced each run; and its duplicate guard used `duplicates()`, which by design excludes the record a same-`(entity, key)` write would replace, so an existing promotion never blocked the next one. Each run therefore spent one model call and appended another superseding version of the same candidate.
 
 ## Decision
 

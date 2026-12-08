@@ -13,12 +13,12 @@ Muse 记忆层存得多、学得少。使用中报告的三个症状都能追溯
 - [`normalizeFailure`](../../../../packages/experimental/tool-memory/src/observations.ts) 只在路径后跟 `:行号` 时替换路径，因此引号内的路径留在文本里，119 条情节带着 95 种不同的首条事实。
 - [`retryLesson`](../../../../packages/experimental/tool-memory/src/lessons.ts) 只把失败与之后同一工具、同一目标的成功配对，用目标做指纹，并写下通用叙述"检查重试参数或环境"，而不是真正修复它的那一步（对同一路径的 `read`）。
 - [`promote()`](../../../../packages/experimental/memory/src/index.ts) 按 80% 词包含度分组首条事实，不同路径使之失效；且只有三个 Session 一致、所有成员都是 `lesson` 时才生成陷阱。确实形成的组变成了按文件区分的 `project/edit-<digest>` 事实候选，值是带路径的原始报错；这些记录大多已在候选剪除与淘汰后不复存在，其余在等待一个没人会给的确认。
-- dream 工作表（[worklist.ts](../../../../packages/experimental/memory-dream/src/worklist.ts)）跳过 `failure` 情节，并按小写后的完整字符串计数重复事实，因此不同路径永远达不到 `minRepeatedFactEvidence`。
+- dream 工作表（[worklist.ts](../../../../packages/experimental/memory-dream/README.zh.md#understand-the-implementation)）跳过 `failure` 情节，并按小写后的完整字符串计数重复事实，因此不同路径永远达不到 `minRepeatedFactEvidence`。
 - 只有生效的 `pitfall` 记录进入快照；而开启模型情节捕获时，失败调用根本不被捕获。
 
 **轮次末尾的捕获只会复述用户。** [`CAPTURE_SYSTEM`](../../../../packages/experimental/tool-memory/src/capture.ts) 要求每条候选引用一条用户消息，禁止以工具活动为证据，解析器会丢弃引文找不到的候选。按构造，候选只能重复用户刚说过的话，agent 从环境中学到的任何东西都无法捕获。提示里没有长期性检验，所以任务需求和缺陷报告（"最新消息加载完成前禁止发送"、"demo 的工作区选择器坏了"）被存成工作区约束与事实。存储中有 135 条候选、14 条生效记录，而轮次尾卡片在轮次刚结束就请用户确认每条高分候选，也就是确认他们自己刚说的话。
 
-**Dreaming 只重排已经存下的内容。** [`collect.ts`](../../../../packages/experimental/memory-dream/src/collect.ts) 读取总结情节，[`render.ts`](../../../../packages/experimental/memory-dream/src/render.ts) 渲染记录，因此一次运行从不看到 Session 的事件，无法发现纠正、反复出现的失败或有效的做法。在组合包的 `applyMode: candidates` 下，每个合并、提案与提升都变成又一条候选，于是每次运行都在拉长它本应缩短的积压；`maxChunksPerRun: 1` 加上按新情节而非新 Session 计的门槛，使运行频繁而狭窄。
+**Dreaming 只重排已经存下的内容。** [`collect.ts`](../../../../packages/experimental/memory-dream/README.zh.md#understand-the-implementation) 读取总结情节，[`render.ts`](../../../../packages/experimental/memory-dream/README.zh.md#understand-the-implementation) 渲染记录，因此一次运行从不看到 Session 的事件，无法发现纠正、反复出现的失败或有效的做法。在组合包的 `applyMode: candidates` 下，每个合并、提案与提升都变成又一条候选，于是每次运行都在拉长它本应缩短的积压；`maxChunksPerRun: 1` 加上按新情节而非新 Session 计的门槛，使运行频繁而狭窄。
 
 **观察卡片大多是噪声。** 13,890 条情节中有 11,717 条是成功 shell 调用的 `command` 卡片，多数唯一的事实是 `exit 0`。它们占用每项目情节上限与历史排序，却没有陈述任何关于项目的事。
 

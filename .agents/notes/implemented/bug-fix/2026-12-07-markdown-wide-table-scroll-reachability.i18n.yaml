@@ -1,0 +1,22 @@
+# Bilingual-pair consistency record for 2026-12-07-markdown-wide-table-scroll-reachability.md (docs/i18n/README.md): per heading
+# section, a hash of its English and Chinese blocks outside code blocks and generated regions.
+# After editing either side, bring the other along and re-record with:
+#   pnpm run verify-translation-pairing --write .agents/notes/implemented/bug-fix/2026-12-07-markdown-wide-table-scroll-reachability.md
+/agent-note-a-wide-markdown-table-keeps-its-horizontal-scroll-at-rest-so-a-clipped-table-stays-readable:
+  en: 0c62183a626fbe6a
+  zh: 341156319ba75303
+/agent-note-a-wide-markdown-table-keeps-its-horizontal-scroll-at-rest-so-a-clipped-table-stays-readable/problem:
+  en: 90046c6d9a26d74d
+  zh: 42243bb3b902a358
+/agent-note-a-wide-markdown-table-keeps-its-horizontal-scroll-at-rest-so-a-clipped-table-stays-readable/decision:
+  en: dd524b1a338b67c4
+  zh: 3b274ad6d1e7b275
+/agent-note-a-wide-markdown-table-keeps-its-horizontal-scroll-at-rest-so-a-clipped-table-stays-readable/alternatives-considered:
+  en: c0e899018babff82
+  zh: 827470feed9dc202
+/agent-note-a-wide-markdown-table-keeps-its-horizontal-scroll-at-rest-so-a-clipped-table-stays-readable/consequences:
+  en: 64c1a5bfdd535afe
+  zh: 8b22ca52ffc5df8b
+/agent-note-a-wide-markdown-table-keeps-its-horizontal-scroll-at-rest-so-a-clipped-table-stays-readable/related:
+  en: 7a16cc0f4d5df4ca
+  zh: de95c72e4e9c75a5

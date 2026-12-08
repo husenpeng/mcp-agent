@@ -1,0 +1,22 @@
+# Bilingual-pair consistency record for 2026-12-07-group-chat-deletion.md (docs/i18n/README.md): per heading
+# section, a hash of its English and Chinese blocks outside code blocks and generated regions.
+# After editing either side, bring the other along and re-record with:
+#   pnpm run verify-translation-pairing --write .agents/notes/implemented/feature/2026-12-07-group-chat-deletion.md
+/agent-note-a-group-chat-deletes-its-own-records-and-nothing-of-its-members:
+  en: df3ef31fac6ccbce
+  zh: a44b26a4dd8a9b17
+/agent-note-a-group-chat-deletes-its-own-records-and-nothing-of-its-members/problem:
+  en: f58f1c99d44f7c32
+  zh: 872c811aa2e58ea1
+/agent-note-a-group-chat-deletes-its-own-records-and-nothing-of-its-members/decision:
+  en: 35271b003ad91217
+  zh: e267f77632684ef8
+/agent-note-a-group-chat-deletes-its-own-records-and-nothing-of-its-members/alternatives-considered:
+  en: eea59eeca571c2b4
+  zh: c0448b0f8f07a177
+/agent-note-a-group-chat-deletes-its-own-records-and-nothing-of-its-members/consequences:
+  en: 3b89331bbed73bc8
+  zh: 878e3a2883e276d7
+/agent-note-a-group-chat-deletes-its-own-records-and-nothing-of-its-members/verification:
+  en: 03c063e8cf81595a
+  zh: bf2f763102af3e23

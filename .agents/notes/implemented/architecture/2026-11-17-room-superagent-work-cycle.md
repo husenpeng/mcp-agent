@@ -23,7 +23,7 @@ The Room provider keeps `ctx.rooms`, the room log, admission, budgets, and A2A e
 - `RoomSpec.capability` narrows each member's Rbot revision: tool allow lists intersect, deny lists union, skills intersect, MCP servers the room did not name are denied by tool name, and a permission preset must match the robot's own or the member turn fails. The room never widens the robot.
 - `RoomSpec.review` is optional: `selfReview`, `acceptance`, and `maxRounds` default to on, on, and three, so stored revisions written before the field keep working. A provider call reads the room's current configuration for new tickets; an assignment keeps the configuration it started under.
 
-The crew workflow moved out of the Rbot bundle into `@tomato/experimental-robot-crew-bundle`, which ships switched off, so a profile that selects the Rbot layer mounts the room without a second group-chat tab or a crew tool.
+The crew workflow moved out of the Rbot bundle into `@tomato/robot-crew-bundle`, which ships switched off, so a profile that selects the Rbot layer mounts the room without a second group-chat tab or a crew tool.
 
 ## Alternatives considered
 

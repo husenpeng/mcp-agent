@@ -1,0 +1,19 @@
+# Bilingual-pair consistency record for 2026-12-03-memory-progressive-disclosure.md (docs/i18n/README.md): per heading
+# section, a hash of its English and Chinese blocks outside code blocks and generated regions.
+# After editing either side, bring the other along and re-record with:
+#   pnpm run verify-translation-pairing --write .agents/notes/implemented/feature/2026-12-03-memory-progressive-disclosure.md
+/agent-note-memory-directory-with-progressive-disclosure-and-persisted-activity:
+  en: 08a2f071a94e50bf
+  zh: 7727f985c35c6a53
+/agent-note-memory-directory-with-progressive-disclosure-and-persisted-activity/problem:
+  en: 51e3a43a4b0d9aca
+  zh: 9cce46595dfcb102
+/agent-note-memory-directory-with-progressive-disclosure-and-persisted-activity/decision:
+  en: ea49ecf752226e12
+  zh: 33906fd46be3047c
+/agent-note-memory-directory-with-progressive-disclosure-and-persisted-activity/alternatives-considered:
+  en: 31fd4eb795aa0913
+  zh: 9d47df53c246ebf7
+/agent-note-memory-directory-with-progressive-disclosure-and-persisted-activity/consequences:
+  en: 97622db78afea249
+  zh: 06327cb0f58f393e

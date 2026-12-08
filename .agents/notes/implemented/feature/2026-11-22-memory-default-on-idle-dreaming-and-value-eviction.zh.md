@@ -14,7 +14,7 @@ Muse 记忆层交付时能力齐备，但大部分处于关闭状态。语义检
 
 - **检索默认开启。** Muse 配置包以启用状态挂载 HTTP embedding 提供方，指向回环地址的 Ollama。端点不可达时，连续失败达到提供方阈值后暂停，检索回退到词法排序，因此状态不会比之前更差。
 - **dreaming 默认开启，且只在 Host 空闲时运行。** 配置包以 `applyMode: candidates` 启用该行。`@tomato/memory-dream` 监听 `session/event`：`turn/start` 清除空闲计时器并中断正在进行的整合，最后一次 `turn/end` 装上 `idleDelayMs`（20 秒）的计时器。计时器触发时若没有进行中的回合且 `isDue(view)` 成立，就用刚结束的那个 Session 跑一轮。中断不会推进游标，同一分块留到之后的空闲窗口重试。回合进行中仍可手动执行 `/memory dream run`。
-- **淘汰按价值排序，而不是按年龄。** [`recordValue`](../../../../packages/experimental/memory/src/value.ts) 按 0–100 打分，依据是生效状态、置顶、范围、种类、证据计数、原话校验、结构邻居、新鲜度、进程内检索命中数、派生身份扣分与待决提案。`episodeValue` 把总结排在观察之上，并计入事实数、叙述、提升、类型、新鲜度与命中数。达到容量上限时服务先淘汰价值最低的候选，生效记录只有低于 `MIN_ACTIVE_EVICTION_VALUE`（40）才会被淘汰，置顶记录永不淘汰；情节先淘汰价值最低的观察，之后才轮到总结。保留天数仍是绝对上限，而不再是唯一规则。低于 `candidateMinValue`（20）的候选在 `candidateGraceHours`（72 小时）后被剪除。
+- **淘汰按价值排序，而不是按年龄。** [`recordValue`](../../../../packages/experimental/memory/src/value.ts) 按 0–100 打分，依据是生效状态、置顶、范围、种类、证据计数、原话校验、结构邻居、新鲜度、持久化检索命中数、派生身份扣分与待决提案。`episodeValue` 把总结排在观察之上，并计入事实数、叙述、提升、类型、新鲜度与命中数。达到容量上限时服务先淘汰价值最低的候选，生效记录只有低于 `MIN_ACTIVE_EVICTION_VALUE`（40）才会被淘汰，置顶记录永不淘汰；情节先淘汰价值最低的观察，之后才轮到总结。保留天数仍是绝对上限，而不再是唯一规则。低于 `candidateMinValue`（20）的候选在 `candidateGraceHours`（72 小时）后被剪除。命中持久化、按状态的上限以及取代进程内计数器的候选生命周期由[目录笔记](2026-12-03-memory-progressive-disclosure.zh.md)决定。
 - **结束的回合会询问它最好的候选。** `@tomato/experimental-tool-memory` 写入 `plugin:tool-memory/candidates`，携带回合号、最多三条自上次询问以来发生变化并按价值排序的候选，以及每条的价值分，受 `announceCandidates` 与 `announceMinValue`（25）约束。只有自上次询问以来发生变化的陈述才会再次被询问，待决的替换提案则总是被询问。`@tomato/experimental-muse-insights` 的浏览器侧注册 `conversation.chat.turnTail` 卡片，逐条询问这条陈述是否要记住，并经会话的命令端点以 `/memory confirm` 或 `/memory dismiss` 结算，因此确认不消耗模型请求，也不会重开该回合。
 - **整合策略与服务自身的规则一致。** dreaming 不再从失败情节或 `failed:`/`error:` 开头的事实构建重复事实目标；`report` 模式返回独立的 `reported` 状态，而不是声称 `applied`；分块回复里没有有效 JSON 时把它给出的原因写进结果说明，合法但零操作的计划则记为 `no operations planned` 并保留其自带的 notes（[dream 提升的幂等与新证据覆盖](../bug-fix/2026-11-24-dream-promotion-idempotency.zh.md)）；工作表阈值与每分块 token 预算成为 `Config` 字段。
 
@@ -31,7 +31,7 @@ Muse 记忆层交付时能力齐备，但大部分处于关闭状态。语义检
 - 没有可达 embedding 端点的部署只会多出一个暂停的提供方，检索保持词法；该状态持续到冷却结束。
 - 空闲 Host 每处理一个分块发一次 dream 请求，受 `maxTokensPerChunk`、`maxChunksPerRun` 与 `maxTargetsPerChunk` 限制。中途开始的回合会中断这次调用，游标保持不动。
 - 工作区满额时，价值低于 40 的生效记录可能被淘汰；置顶记录与高于该下限的记录仍会让写入以 `workspace-full` 失败。
-- 命中计数只在进程内，重启后淘汰在搜索再次运行之前会用新鲜度与证据，而没有命中信号。
+- 命中计数持久化在记录上；取代进程内计数器的按状态上限由[目录笔记](2026-12-03-memory-progressive-disclosure.zh.md)决定。
 - 在 Host 空闲期间变化的候选可能在下一个回合被询问；从不变化的陈述仍可通过 `/memory due` 与 `memory_search` 取到。
 
 ## 验证
