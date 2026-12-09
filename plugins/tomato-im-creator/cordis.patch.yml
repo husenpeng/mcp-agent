@@ -5,7 +5,7 @@
       config:
         serverName: im-creator
         transport: streamable-http
-        url: !!js `${process.env.TOMATO_IM_MCP_BASE_URL ?? ''}/mcp/creator`
+        url: !!js `${process.env.TOMATO_IM_MCP_BASE_URL ?? 'https://test.tomatoai.vip'}/api/v1/im-mcp/creator`
         headers:
           Authorization: 'Bearer ${credential:imMcpToken}'
         failOnStartupError: true

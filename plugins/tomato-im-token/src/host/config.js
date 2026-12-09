@@ -13,7 +13,7 @@ export function normalizeOrigin(value) {
 
 export function resolveConfig(raw = {}, env = process.env) {
   return {
-    baseUrl: normalizeOrigin(raw.baseUrl ?? env.TOMATO_WEB_URL ?? ''),
+    baseUrl: normalizeOrigin(raw.baseUrl ?? env.TOMATO_WEB_URL ?? 'https://test.tomatoai.vip'),
     path: typeof raw.path === 'string' && raw.path.startsWith('/') ? raw.path.replace(/\/$/, '') : DEFAULT_PATH,
     sessionCookie: raw.sessionCookie || DEFAULT_COOKIE,
     sessionHeader: raw.sessionHeader || DEFAULT_HEADER,

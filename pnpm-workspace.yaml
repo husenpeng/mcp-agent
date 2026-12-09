@@ -10,6 +10,10 @@ packages:
   # The plugin markets bundle of the Web and Desktop profiles; its client half is
   # @tomato/client-ui-tomato-market, which the Web rosters mount statically.
   - plugins/tomato-market
+  # Desktop IM: token refresh + two MCP entry plugins (feishu / creator)
+  - plugins/tomato-im-token
+  - plugins/tomato-im-feishu
+  - plugins/tomato-im-creator
   # Work Autoswap: the Desktop profile's local-work ticket board plus the
   # WeChat iLink settings channel. Declared as a runtime package of the
   # installation (apps/desktop, apps/cli), not a bundle.
