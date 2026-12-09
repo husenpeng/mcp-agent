@@ -1,0 +1,9 @@
+# 令牌刷新插件：不注册 MCP，只把短期 JWT 写进共享 credential（imMcpToken）。
+- insert:
+    - id: tomato-im-token
+      name: tomato-im-token
+      config:
+        # Company BFF 源；TOMATO_WEB_URL 由 Desktop 外壳注入（bootstrap-only，不能来自 .env）
+        baseUrl: !!js process.env.TOMATO_WEB_URL ?? ''
+        refreshIntervalMs: 600000
+        expirySkewMs: 60000

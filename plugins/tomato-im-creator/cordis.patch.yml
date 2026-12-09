@@ -1,0 +1,11 @@
+# 找达人 MCP：同一枚 credential，与飞书插件共用一个 token。
+- insert:
+    - id: tomato-im-creator
+      name: '@tomato/mcp-client'
+      config:
+        serverName: im-creator
+        transport: streamable-http
+        url: !!js `${process.env.TOMATO_IM_MCP_BASE_URL ?? ''}/mcp/creator`
+        headers:
+          Authorization: 'Bearer ${credential:imMcpToken}'
+        failOnStartupError: true

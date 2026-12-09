@@ -1,0 +1,12 @@
+{
+  "name": "tomato-im-feishu",
+  "version": "0.1.0",
+  "description": "飞书能力桌面插件：把 im_service 的 /mcp/feishu（用户级 JWT）接入 Harness。",
+  "keywords": ["tomato-plugin", "im", "feishu", "mcp"],
+  "license": "MIT",
+  "type": "module",
+  "main": "index.js",
+  "exports": { ".": "./index.js", "./package.json": "./package.json" },
+  "files": ["index.js", "cordis.patch.yml", "README.md"],
+  "tomato": { "bundle": { "patch": "./cordis.patch.yml" } }
+}

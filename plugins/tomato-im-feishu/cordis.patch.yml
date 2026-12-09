@@ -1,0 +1,11 @@
+# 飞书 MCP：一个 mcp-client 行，token 与 creator 插件共用同一 credential。
+- insert:
+    - id: tomato-im-feishu
+      name: '@tomato/mcp-client'
+      config:
+        serverName: im-feishu
+        transport: streamable-http
+        url: !!js `${process.env.TOMATO_IM_MCP_BASE_URL ?? ''}/mcp/feishu`
+        headers:
+          Authorization: 'Bearer ${credential:imMcpToken}'
+        failOnStartupError: true
