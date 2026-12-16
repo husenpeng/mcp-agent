@@ -77,6 +77,7 @@ const ioSchema = z.object({
 }).strict()
 
 const memorySchema = z.object({
+  enabled: z.boolean().optional(),
   read: z.array(nonBlank),
   write: z.array(nonBlank),
   retentionDays: z.number().int().positive().optional(),

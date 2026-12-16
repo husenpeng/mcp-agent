@@ -62,7 +62,7 @@ function knowledgeSpec(skills: readonly string[]): RobotTemplateSpec {
       input: { schema: 'robot.request', version: 1 },
       output: { schema: 'knowledge-work.deliverable', format: 'markdown', delivery: 'chat' },
     },
-    memory: { read: [], write: [], recall: 'none' },
+    memory: { enabled: true, read: [], write: [], recall: 'hybrid' },
     a2a: { intents: [], peers: [] },
   }
 }

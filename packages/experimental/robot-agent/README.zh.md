@@ -9,7 +9,7 @@ kind: "package-reference"
 
 ## 概述
 
-把一台机器人组装进每个挂载其隐藏 `robot:<id>` preset 的 Agent。该子行加入 `robot:mission`、`robot:clarify-requirements` 与 `robot:capability-ladder` 三个 section，挂载能力基线——文件 `read`/`write`/`edit`、本平台 shell、网络策略允许时的 web 工具、带 `skill` 加载器的 app、项目与用户技能目录，以及部署挂载 question 服务时的 `ask_user_question`——并收窄周边工具目录。同一份组合同时到达运行 Agent 与客户端恢复机器人会话时创建的 Agent。插件本身不新增存储或传输。
+把一台机器人组装进每个挂载其隐藏 `robot:<id>` preset 的 Agent。该子行加入 `robot:mission`、`robot:clarify-requirements` 与 `robot:capability-ladder` 三个 section，挂载能力基线——文件 `read`/`write`/`edit` 与 `glob`/`grep` 发现工具、本平台 shell、网络策略允许时的 web 工具、带 `skill` 加载器的 app、项目与用户技能目录，部署挂载 question 服务时的 `ask_user_question`，以及部署的往期会话检索工具——并收窄周边工具目录。同一份组合同时到达运行 Agent 与客户端恢复机器人会话时创建的 Agent。插件本身不新增存储或传输。
 
 ## 目录
 
@@ -39,7 +39,7 @@ runtime 使用机器人绑定的 spec 与当前部署构造该行配置：missio
 | `deny` | Agent 不得使用的工具名；基线名称无效 |
 | `network` | `none` 不挂载 web 工具；`allowlist` 与 `any` 挂载。默认 `any` |
 
-该行通过 `@tomato/tool-fs`、`@tomato/tool-bash`（Windows 上为 `@tomato/tool-pwsh`）、`@tomato/tool-web`、`@tomato/tool-skill` 与 `@tomato/tool-ask-user` 挂载基线能力，各包保留自己的默认配置；因此在把 agent 工具按 preset 组合的部署里，每台机器人依然拥有相同的文件、shell、web 与技能能力。没有挂载 `fs`、`shell`、`web` 或 `skills` provider 的部署无法激活这些行，preset registry 会把该机器人组合报告为不可用，而不是悄悄丢失基线能力后继续运行。spec 的 `capability.skills` 是优先级而不是过滤：runtime 在 mission 文本中列出这些技能，技能目录列出 app 提供、项目内与用户目录中的全部技能，能力阶梯才能找到替代方案。宿主目录负责这部分本地发现：机器人 bundle 会重新启用宿主的 `skill-filesystem` 行，因此机器人会话、安装校验与编辑器技能选项共用同一份目录。
+该行通过 `@tomato/tool-fs`、`@tomato/tool-fs-search`（该包要求显式的分页选择，因此这里固定为发行 bundle 使用的 `sampleOverCapGlobResults: false`）、`@tomato/tool-bash`（Windows 上为 `@tomato/tool-pwsh`）、`@tomato/tool-web`、`@tomato/tool-skill`、`@tomato/tool-ask-user`、`@tomato/tool-session-query`（部署提供 `sessionQuery` 时挂载）、`@tomato/tool-goal` 与 `@tomato/command-goal`（部署提供 `goals` 时挂载）、`@tomato/tool-todo`（部署提供 `sessionProjections` 时以 `allowParallelInProgress: true` 挂载），以及 `@tomato/tool-subagent`（`spawn` 与 `fork`）和 `@tomato/tool-subagent-control`（部署提供 `subagents` 时挂载）挂载基线能力，各包保留自己的默认配置；因此在把 agent 工具按 preset 组合的部署里，每台机器人依然拥有相同的文件、shell、web 与技能能力。没有挂载 `fs`、`shell`、`web` 或 `skills` provider 的部署无法激活这些行，preset registry 会把该机器人组合报告为不可用，而不是悄悄丢失基线能力后继续运行。spec 的 `capability.skills` 是优先级而不是过滤：runtime 在 mission 文本中列出这些技能，技能目录列出 app 提供、项目内与用户目录中的全部技能，能力阶梯才能找到替代方案。宿主目录负责这部分本地发现：机器人 bundle 会重新启用宿主的 `skill-filesystem` 行，因此机器人会话、安装校验与编辑器技能选项共用同一份目录。
 
 `robot:clarify-requirements` section 把需求访谈写进组合本身：每个任务在动手之前，先与用户逐个问题地确认对象、交付物、边界与验收；这段文本点名随包的 `grilling` 技能，因此技能目录列出它的机器人会加载完整方法。访谈文本是代码而不是配置，所以在任何部署里都会到达每台机器人，包括技能目录不提供随包技能的部署。`ask_user_question` 会把每个问题变成 Chat 界面渲染的表单卡片；没有应答方的 Session 会以 `NO_PROVIDER` 拒绝该调用，此时 section 要求改用纯文本提问。
 

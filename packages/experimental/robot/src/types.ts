@@ -184,6 +184,12 @@ export interface IoSpec {
 
 /** Which memory namespaces a robot reads and writes. */
 export interface MemorySpec {
+  /**
+   * Whether the robot keeps memory at all. Absent means enabled, so a
+   * specification published before the switch existed keeps its memory; only
+   * an explicit `false` turns recall, snapshots, and dreaming off.
+   */
+  readonly enabled?: boolean
   /** Namespaces read through recall. */
   readonly read: readonly string[]
   /** Namespaces this robot may write. */

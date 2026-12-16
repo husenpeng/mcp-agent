@@ -20,7 +20,7 @@ import type { RobotSpec } from './types.ts'
  * 100k-token/600s/100-tool-call budget, one concurrent run, every tool
  * available (an empty allow list restricts nothing), workspace sandbox and the
  * `workspace-write` permission preset shipped by @tomato/base, unrestricted
- * network, no memory recall, and no agent-to-agent intents. Callers override only the basic
+ * network, memory on with hybrid recall, and no agent-to-agent intents. Callers override only the basic
  * fields and leave the rest untouched.
  * @param basic - name and purpose a caller collected; omitted fields keep the neutral placeholder.
  * @returns a new mutable specification value.
@@ -62,7 +62,7 @@ export function emptyRobotSpec(basic: {
       output: { schema: 'robot.result', format: 'markdown', delivery: 'chat' },
       acceptance: [],
     },
-    memory: { read: [], write: [], recall: 'none' },
+    memory: { enabled: true, read: [], write: [], recall: 'hybrid' },
     a2a: { intents: [], peers: [] },
   }
 }

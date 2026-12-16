@@ -174,19 +174,18 @@
     - id: attachment-local
       name: '@tomato/attachment-local'
 
-    # Full-text session search is opt-in. `openAt: never` keeps
-    # ctx.sessionQuery mounted — exact reads, titles, and lineage traces
-    # (session export, subagent-fork Workspace inheritance) stay available —
-    # while search calls fail with SESSION_QUERY_SEARCH_DISABLED and SQLite is
-    # never opened; the Web sidebar search matches titles and workspace names
-    # only. Deployments enabling content search override `openAt` to
-    # `first-search` or `startup` in a later patch layer (profile
-    # cordis.patch.yml or a --patch overlay), typically with a durable `path`.
+    # Full-text session search is on by default: robot presets mount the
+    # session-history tools so a robot can read what its earlier conversations
+    # established, and that read needs a searchable index. `first-search`
+    # keeps startup quiet by deferring the node:sqlite open to the first
+    # search; a deployment that wants to opt out sets `openAt: never` in a
+    # later patch layer. Exact reads, titles, and lineage traces (session
+    # export, subagent-fork Workspace inheritance) never depend on the index.
     - id: session-query-sqlite
       name: '@tomato/session-query-sqlite'
       config:
         path: ':memory:'
-        openAt: never
+        openAt: first-search
 
     # Shared projection registry: subagent catalog identity (mode/label) folds
     # through its registered units, so the `list_agents` surface below fails
@@ -421,6 +420,12 @@
         provider: fork
         toolName: subagent_fork
 
+    # A packaged application starts the program worker from a real file beside its
+    # runtime: the worker runs under the file policy, whose protected installation
+    # root makes the sealed archive unreadable to it. The provider reads that path
+    # from TOMATO_PTC_BOOTSTRAP itself, so a profile patch that replaces this
+    # entry's config cannot drop it. Unpackaged launches keep the package's own
+    # bootstrap.
     - id: ptc-runtime
       name: '@tomato/ptc-runtime-node'
 

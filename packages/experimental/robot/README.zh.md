@@ -29,7 +29,7 @@ kind: "package-reference"
 
 - 消费者注入 `robots`，调用 `publish`、`revision`、`specs`、`instantiate`、`rebind`、`install`、`remove`、`robot`、`robots`、`start`、`cancel`、`advance`、`finish`、`attachSession`、`run` 和 `runs`。
 - 规格在 `capability` 中声明可解析依赖：技能、插件（按部署加载的模块名）和 MCP 服务器。`install` 记录某次部署已在精确 revision 上校验通过；`remove` 只删除机器人实例。
-- 无论部署如何安排，每台机器人都组合同一份能力基线：`read`、`write`、`edit`、本平台 shell（`bash`，Windows 上为 `pwsh`）、带 `skill` 加载器的 app、项目与用户技能目录、部署挂载 question 服务时的 `ask_user_question`，以及 `capability.network` 不为 `none` 时的 `web_search` 与 `web_fetch`。runtime 在机器人 preset 自身中挂载这些工具，`capability.tools.allow`/`deny` 只过滤周边目录；`withoutBaselineTools` 是所有组合都执行的过滤。
+- 无论部署如何安排，每台机器人都组合同一份能力基线：`read`、`write`、`edit`、本平台 shell（`bash`，Windows 上为 `pwsh`）、带 `skill` 加载器的 app、项目与用户技能目录、部署挂载对应宿主服务时的 `ask_user_question`、`todo_write`、`get_goal`/`create_goal`/`update_goal` 与 `subagent`/`subagent_fork`/`send_message`/`list_agents`/`wait_agent`/`list_subagent_models`，以及 `capability.network` 不为 `none` 时的 `web_search` 与 `web_fetch`。runtime 在机器人 preset 自身中挂载这些工具，`capability.tools.allow`/`deny` 只过滤周边目录；`withoutBaselineTools` 是所有组合都执行的过滤。
 - `capability.skills` 是优先级：mission 文本先列出这些技能，技能目录仍列出 app 提供、项目内与用户目录中的全部技能，机器人才能回退到其他能力。
 - 规格可在 `goal.model` 中以 provider 与模型 id 指定每个 run 使用的模型；省略时沿用执行该规格的部署默认模型。解析并校验该路由由执行 provider 负责，因为只有它知道当前部署提供哪些 provider 与模型。
 - `goal.maxOutputTokens` 限制一次 run 中每次模型请求的输出 token 数。一条助手回复就是一次请求，因此一轮里发起多次请求时，这个上限分别作用于每一次而不是它们的总和；省略时沿用适配器配置的上限或提供方自带的默认值。填超过提供方实际接受的值会让请求失败，因此部署真实容量就是上限。

@@ -27,6 +27,9 @@
       "path": "../../fs/tool-fs"
     },
     {
+      "path": "../../fs/tool-fs-search"
+    },
+    {
       "path": "../../shell/tool-bash"
     },
     {
@@ -39,10 +42,28 @@
       "path": "../../skill/tool-skill"
     },
     {
+      "path": "../tool-session-query"
+    },
+    {
       "path": "../../web/tool-web"
     },
     {
       "path": "../../interaction/tool-ask-user"
+    },
+    {
+      "path": "../../goal/command-goal"
+    },
+    {
+      "path": "../../goal/tool-goal"
+    },
+    {
+      "path": "../../subagent/tool-subagent"
+    },
+    {
+      "path": "../../subagent/tool-subagent-control"
+    },
+    {
+      "path": "../../todo/tool-todo"
     },
     {
       "path": "../robot"

@@ -37,12 +37,19 @@
     "@tomato/tools": "workspace:*"
   },
   "dependencies": {
+    "@tomato/command-goal": "workspace:*",
     "@tomato/schemastery": "workspace:~",
     "@tomato/tool-ask-user": "workspace:*",
     "@tomato/tool-bash": "workspace:*",
     "@tomato/tool-fs": "workspace:*",
+    "@tomato/tool-fs-search": "workspace:*",
+    "@tomato/tool-goal": "workspace:*",
     "@tomato/tool-pwsh": "workspace:*",
+    "@tomato/tool-session-query": "workspace:*",
     "@tomato/tool-skill": "workspace:*",
+    "@tomato/tool-subagent": "workspace:*",
+    "@tomato/tool-subagent-control": "workspace:*",
+    "@tomato/tool-todo": "workspace:*",
     "@tomato/tool-web": "workspace:*"
   },
   "devDependencies": {

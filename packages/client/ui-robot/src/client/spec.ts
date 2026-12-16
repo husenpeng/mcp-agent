@@ -91,7 +91,7 @@ export function emptyRobotSpec(basic: {
       output: { schema: 'robot.result', format: 'markdown', delivery: 'chat' },
       acceptance: [],
     },
-    memory: { read: [], write: [], recall: 'none' },
+    memory: { enabled: true, read: [], write: [], recall: 'hybrid' },
     a2a: { intents: [], peers: [] },
   }
 }

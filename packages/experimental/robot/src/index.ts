@@ -14,7 +14,7 @@ import type {
 export type * from './types.ts'
 export { RobotSpecValidationError } from './types.ts'
 export { emptyRobotSpec } from './spec.ts'
-export { withoutBaselineTools } from './baseline.ts'
+export { MEMORY_READ_TOOLS, MEMORY_WRITE_TOOLS, withoutBaselineTools } from './baseline.ts'
 export type { RobotRunRecord, RobotConversationRecord } from './session.ts'
 export { isTerminalRunState } from './state.ts'
 export { templateSpec, templateText } from './template-spec.ts'

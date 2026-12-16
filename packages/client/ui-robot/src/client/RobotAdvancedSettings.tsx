@@ -393,6 +393,15 @@ export function RobotAdvancedSettings({
             <h3 className={editorCss.cardTitle}>{t('adv.memoryTitle')}</h3>
             <p className={editorCss.cardHint}>{t('adv.memoryHint')}</p>
           </header>
+          <ChoiceRow
+            label={t('adv.memoryEnabled')}
+            value={spec.memory.enabled === false ? 'off' : 'on'}
+            options={[
+              { value: 'on', label: t('field.memoryOn') },
+              { value: 'off', label: t('field.memoryOff') },
+            ]}
+            onChange={(value) => { update((draft) => { draft.memory.enabled = value === 'on' }) }}
+          />
           <div className={css.scopeRow}>
             <span className={css.itemTitle}>{t('adv.scope')}</span>
             <div className={css.scopeSeg} aria-label={t('adv.scope')} aria-disabled="true">

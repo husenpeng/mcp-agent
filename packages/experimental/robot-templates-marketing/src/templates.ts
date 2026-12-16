@@ -56,7 +56,7 @@ function marketingSpec(skill: string): RobotTemplateSpec {
       input: { schema: 'robot.request', version: 1 },
       output: { schema: 'marketing.report', format: 'file', delivery: 'artifact' },
     },
-    memory: { read: [], write: [], recall: 'none' },
+    memory: { enabled: true, read: [], write: [], recall: 'hybrid' },
     a2a: { intents: [], peers: [] },
   }
 }

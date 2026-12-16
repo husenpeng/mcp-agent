@@ -14,7 +14,7 @@ import type { PresetDefinition } from '@tomato/agent-preset-registry'
 import type { Config as RobotAgentConfig } from '@tomato/robot-agent'
 import type { Context } from '@tomato/cordis'
 import { brandString } from '@tomato/branded'
-import { robotMissionText, withoutBaselineTools } from '@tomato/experimental-robot'
+import { MEMORY_READ_TOOLS, MEMORY_WRITE_TOOLS, robotMissionText, withoutBaselineTools } from '@tomato/experimental-robot'
 import type { RobotId, RobotSpec } from '@tomato/experimental-robot'
 import type { PluginInventorySnapshot } from '@tomato/host-plugin-inventory'
 import type { LlmModelInfo } from '@tomato/llm'
@@ -48,6 +48,25 @@ export const ROBOT_COMPACTION_GROUP: PresetDefinition['plugins'][number] = {
     // deployment tunable.
     { id: 'tool-result-pruner', name: '@tomato/compaction-tool-result-pruner' },
   ],
+}
+
+/**
+ * Workspace instruction row every robot preset mounts beside its capability
+ * baseline. A robot conversation otherwise never sees the workspace
+ * `AGENTS.md`: the instruction plugin injects the `workingDirectory` service,
+ * which the robot runtime itself does not require, so no earlier row pulled it in.
+ */
+/**
+ * Byte budget for the workspace instruction chain a robot conversation loads.
+ * The resident layer (AGENTS.md) is about 11.5 KB, so 32 KB leaves room to grow
+ * while still bounding what one robot turn may spend on instructions.
+ */
+const ROBOT_INSTRUCTION_MAX_BYTES = 32 * 1024
+
+export const ROBOT_INSTRUCTION_ROW: PresetDefinition['plugins'][number] = {
+  id: 'agent-instructions',
+  name: '@tomato/agent-instructions',
+  config: { maxBytes: ROBOT_INSTRUCTION_MAX_BYTES },
 }
 
 /** Prefix that namespaces every tool an MCP server registers. */
@@ -152,19 +171,19 @@ interface RobotCapabilities {
   readonly deny: readonly string[]
 }
 
-/** Tool names the existing memory plugin registers. */
-const MEMORY_READ_TOOLS = ['memory_search', 'memory_get', 'memory_related'] as const
-const MEMORY_WRITE_TOOLS = ['memory_write', 'memory_forget'] as const
+// The memory tool names come from the robot baseline so a specification filter
+// can recognize them without a second list drifting from the first.
 
 /**
- * Whether a specification enables its robot memory. All three grants must be
- * present: a write-only robot would otherwise read its own writes back through
- * the injected snapshot even though it declared no recall.
+ * Whether a robot keeps memory. Memory is on by default so robot Sessions get
+ * the same recall, request snapshot, capture, and dreaming as workspace
+ * Sessions; only an explicit `memory.enabled: false` turns it off, which also
+ * removes the memory tools and disables the robot's namespace.
  * @param spec - specification of the robot.
  * @returns whether memory tools and its namespace stay active.
  */
 export function memoryEnabled(spec: RobotSpec): boolean {
-  return spec.memory.read.length > 0 && spec.memory.write.length > 0 && spec.memory.recall !== 'none'
+  return spec.memory.enabled !== false
 }
 
 /**
@@ -211,19 +230,28 @@ async function resolveCapabilities(ctx: Context, spec: RobotSpec, cwd: string): 
 
   const definitions = ctx.get('tools')?.definitions() ?? []
   const registered = new Set(definitions.map(tool => tool.name))
-  const memoryDeny = memoryEnabled(spec) ? [] : [...MEMORY_READ_TOOLS, ...MEMORY_WRITE_TOOLS]
+  const memory = memoryEnabled(spec)
+  const memoryDeny = memory ? [] : [...MEMORY_READ_TOOLS, ...MEMORY_WRITE_TOOLS]
     .filter(name => registered.has(name))
-  // The preset mounts the robot baseline itself, so a baseline name in a filter
-  // would name a tool this scope cannot restrict. The baseline therefore stays
-  // outside the filter: a specification that lists one of its capabilities keeps
-  // the capability and filters only the surrounding catalog.
-  const deny = withoutBaselineTools([...new Set([...spec.capability.tools.deny, ...memoryDeny])])
+  // A specification's allow list narrows the deployment catalog; memory is a
+  // robot-wide capability rather than a filterable one, so the memory tools stay
+  // beside whatever the list keeps whenever memory is on.
+  const memoryAllow = memory ? [...MEMORY_READ_TOOLS, ...MEMORY_WRITE_TOOLS]
+    .filter(name => registered.has(name)) : []
+  // The preset supplies the robot baseline itself and inherits the deployment's
+  // memory tools, so a baseline name in a filter would name a tool this scope
+  // cannot restrict. The baseline therefore stays outside the filter: a
+  // specification that lists one of its capabilities keeps the capability and
+  // filters only the surrounding catalog. The memory switch is not a filter, so
+  // its denial list is applied after that drop.
+  const deny = [...withoutBaselineTools(spec.capability.tools.deny), ...memoryDeny]
   const mcpTools = definitions.filter(tool => tool.name.startsWith(MCP_TOOL_PREFIX))
   // A filter that named only baseline capabilities leaves the surrounding
   // catalog unfiltered, because an empty allow list means "no filter".
   const declared = withoutBaselineTools(spec.capability.tools.allow)
   if (mcpTools.length === 0) {
-    return { ...declared.length > 0 ? { allow: declared } : {}, deny }
+    const allow = [...declared, ...memoryAllow]
+    return { ...allow.length > 0 ? { allow } : {}, deny }
   }
 
   // A robot sees MCP tools only from servers it names; the selection is an
@@ -235,7 +263,7 @@ async function resolveCapabilities(ctx: Context, spec: RobotSpec, cwd: string): 
     .map(tool => tool.name)
   const native = definitions.filter(tool => !tool.name.startsWith(MCP_TOOL_PREFIX)).map(tool => tool.name)
   return {
-    allow: [...declared.length > 0 ? declared : native, ...kept],
+    allow: [...new Set([...declared.length > 0 ? declared : native, ...kept, ...memoryAllow])],
     deny,
   }
 }
@@ -417,7 +445,13 @@ export class RobotComposition {
       deny: [...capabilities.deny],
       network: spec.capability.network,
     }
-    const fingerprint = JSON.stringify(config)
+    // The plugin rows are part of the preset identity. A runtime that already
+    // holds an earlier registration must re-register when a row is added;
+    // otherwise the new row never mounts for an already-running robot.
+    const fingerprint = JSON.stringify({
+      config,
+      rows: [ROBOT_AGENT_ROW, ROBOT_COMPACTION_GROUP, ROBOT_INSTRUCTION_ROW],
+    })
     const presetId = robotPresetId(robot)
     const existing = this.registrations.get(robot)
     if (existing !== undefined && existing.fingerprint === fingerprint) {
@@ -429,7 +463,7 @@ export class RobotComposition {
       id: presetId,
       name: `Rbot ${spec.name}`,
       hidden: true,
-      plugins: [{ name: ROBOT_AGENT_ROW, config }, ROBOT_COMPACTION_GROUP],
+      plugins: [{ name: ROBOT_AGENT_ROW, config }, ROBOT_COMPACTION_GROUP, ROBOT_INSTRUCTION_ROW],
     })
     const resolved = await presets.resolve(presetId)
     if (resolved.broken !== undefined) {

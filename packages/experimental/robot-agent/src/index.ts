@@ -19,11 +19,18 @@ import type { Context } from '@tomato/cordis'
 import type { NetworkPolicy } from '@tomato/experimental-robot'
 import z from '@tomato/schemastery'
 import type {} from '@tomato/system-prompt'
+import * as CommandGoal from '@tomato/command-goal'
 import * as ToolAskUser from '@tomato/tool-ask-user'
 import * as ToolBash from '@tomato/tool-bash'
 import * as ToolFs from '@tomato/tool-fs'
+import * as ToolFsSearch from '@tomato/tool-fs-search'
+import * as ToolGoal from '@tomato/tool-goal'
 import * as ToolPwsh from '@tomato/tool-pwsh'
+import * as ToolSessionQuery from '@tomato/tool-session-query'
 import * as ToolSkill from '@tomato/tool-skill'
+import * as ToolSubagent from '@tomato/tool-subagent'
+import * as ToolSubagentControl from '@tomato/tool-subagent-control'
+import * as ToolTodo from '@tomato/tool-todo'
 import * as ToolWeb from '@tomato/tool-web'
 import type {} from '@tomato/tools'
 
@@ -113,13 +120,52 @@ function capabilityLadderText(network: NetworkPolicy): string {
  */
 function applyBaselineCapabilities(ctx: Context, network: NetworkPolicy): void {
   ctx.plugin(ToolFs, {})
+  // `glob` and `grep` ride the subprocess seam. A deployment without one keeps the
+  // file tools and drops discovery instead of leaving a preset row that never starts.
+  // This composition follows the shipped bundles' paging policy.
+  ctx.inject(['subprocess'], (searchCtx) => {
+    searchCtx.plugin(ToolFsSearch, { sampleOverCapGlobResults: false })
+  })
+
   /* v8 ignore next -- a native Windows host runs the pwsh row; every POSIX host runs bash. */
   ctx.plugin(process.platform === 'win32' ? ToolPwsh : ToolBash, {})
   if (network !== 'none') ctx.plugin(ToolWeb, {})
   ctx.plugin(ToolSkill, {})
+  // Prior-session search rides the deployment's session index, so a robot can
+  // read what an earlier conversation in its workspace established. A deployment
+  // without that index keeps the other baseline tools.
+  ctx.inject(['sessionQuery', 'agents'], (historyCtx) => { historyCtx.plugin(ToolSessionQuery, {}) })
   // The question tool needs a human to answer it, so a deployment that mounts
   // no question service keeps the plain-text interview instead of an unusable row.
   ctx.inject(['userQuestions'], (questionsCtx) => { questionsCtx.plugin(ToolAskUser, {}) })
+  // Persisted same-session goals and the human /goal command ride the host
+  // goal domain; deployments without that service keep the other baseline tools.
+  ctx.inject(['goals', 'agents'], (goalCtx) => {
+    goalCtx.plugin(ToolGoal, {})
+  })
+  ctx.inject(['goals', 'commands'], (goalCmdCtx) => {
+    goalCmdCtx.plugin(CommandGoal)
+  })
+  // Parallel task tracking rides the session projection service, matching the
+  // standard preset's concurrent-work discipline for subagent fan-out.
+  ctx.inject(['sessionProjections'], (todoCtx) => {
+    todoCtx.plugin(ToolTodo, { allowParallelInProgress: true })
+  })
+  // Subagent delegation and control ride the host subagent registry. Each child
+  // inherits this robot's hidden preset unless a provider overrides it.
+  ctx.inject(['subagents', 'agents', 'sessionProjections'], (subagentCtx) => {
+    subagentCtx.plugin(ToolSubagentControl, { interrupt: false })
+    subagentCtx.plugin(ToolSubagent, {
+      provider: 'spawn',
+      toolName: 'subagent',
+      modelSelection: true,
+      modelDiscovery: true,
+    })
+    subagentCtx.plugin(ToolSubagent, {
+      provider: 'fork',
+      toolName: 'subagent_fork',
+    })
+  })
 }
 
 /**
