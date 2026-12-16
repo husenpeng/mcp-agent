@@ -151,12 +151,13 @@ spec 词汇是封闭集合，与 `node.update` 共用：
 - **取消。** 超过截止时间（`FIGMA_BRIDGE_OP_TIMEOUT_MS`，默认 60000）的 op 立即以 `TIMEOUT` 失败，relay 针对其 id 发送 `cancel`。插件在下一个节点处停止构建、移除该 op 创建的每个节点，并答复 `CANCELLED`。在该答复到达前队列不会前进；在取消宽限期（`FIGMA_BRIDGE_CANCEL_GRACE_MS`，默认 5000）内仍沉默的插件会失去连接。
 - **原子性。** 一个 op 是一个单位。插件按顺序记录自己创建的每个节点，失败或取消时逆序移除。页面是例外：插件 API 不提供页面删除，因此 `page.create` 后续步骤失败的组合会留下一个空页面，并在 `warnings` 中报告。
 - **串行。** 插件 main 沙箱是单线程的，按到达顺序一次只跑一个 op。relay 把每个 op 排在前一个之后，并且只在插件答复后才前进，因此慢 op 永远不会与它的后继者重叠。v1 不含 `batch` 式 op，因为声明式树已经覆盖了常见的多节点场景。
+- **查询答复早于 Figma 的超时。** Figma 会把未解析的 `getNodeByIdAsync` 挂起十秒，然后以网络连接错误拒绝；插件沙箱自身没有网络，所以那段文字从不描述真实原因。插件每次查询在 `LOOKUP_TIMEOUT_MS`（2000）后即作答，重试一次，并把单个 op 的查询时间限制在 `LOOKUP_OP_BUDGET_MS`（20000）。批量调用把解析不到的 id 列入 `missing`、原因写入 `warnings`，其余 id 仍然生效；一个都解析不到的调用以 `NODE_UNRESOLVED` 失败。
 - **插件槽位。** 同一时刻只绑定一个插件连接；第二个活着的插件以状态码 4409 被拒绝。relay 每 `FIGMA_BRIDGE_HEARTBEAT_MS`（默认 10000）ping 一次已绑定的套接字，并释放连续三个间隔沉默的套接字，因此没发关闭帧就消失的插件会在下一个 op 发出前被报告，其槽位也让给重新连上来的插件。每条新的 UI 连接都会通知插件主线程取消上一条连接发来的 op。
 - **能力门控。** `file.bind` 从实时编辑器报告 `capabilities`：该 plan 是否有变量、编辑器类型、编辑器是否可写（Dev Mode 只读）与页面上限。只读编辑器中的写 op 以 `CAPABILITY_MISSING` 被 relay 拒绝。不静默跳过任何东西。
 - **几何、颜色与文本。** 几何是 px 数字。颜色是十六进制字符串或 `var:` 引用，在插件内转换为 Figma 的 0–1 RGBA；`style:` 引用按名称绑定填充样式。文本只在 `figma.loadFontAsync` 成功后创建；样式或字体不可用时，op 以 `FONT_UNAVAILABLE` 失败，并带上请求它的路径；失败的加载会先重试一次。
 - **试运行。** `dryRun: true` 解析 spec——父节点是否存在、样式、字体、变量与组件引用，以及布局与效果块的形状——返回计划中的路径，但不创建任何节点。
 
-错误码是封闭集合：`UNAUTHENTICATED`、`NOT_BOUND`、`NODE_NOT_FOUND`、`CAPABILITY_MISSING`、`FONT_UNAVAILABLE`、`VARIABLE_CONFLICT`、`PLAN_LIMIT`、`TIMEOUT`、`CANCELLED`、`PLUGIN_DISCONNECTED`。
+错误码是封闭集合：`UNAUTHENTICATED`、`NOT_BOUND`、`NODE_NOT_FOUND`、`NODE_UNRESOLVED`、`CAPABILITY_MISSING`、`FONT_UNAVAILABLE`、`VARIABLE_CONFLICT`、`PLAN_LIMIT`、`TIMEOUT`、`CANCELLED`、`PLUGIN_DISCONNECTED`。
 
 ### 安全
 

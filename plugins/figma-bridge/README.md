@@ -57,9 +57,9 @@ Keep the MCP row's `toolCallTimeoutMs` above `FIGMA_BRIDGE_OP_TIMEOUT_MS` plus `
 | `figma_design_system` | `include`, `query` → `design.system` | variable collections with variables and per-mode values, text, paint, and effect styles, components and component sets; each list is capped at 400 entries with a `truncated` flag |
 | `figma_page_create` | `page.create` | `pageId` |
 | `figma_node_create` | `parentId`, `spec`, `dryRun` → `node.create` | `rootId`, `rootIds`, `created[{path,nodeId}]`, `warnings` |
-| `figma_node_update` | `nodeId` or `nodeIds`, `props` → `node.update` | `updated`, `warnings` |
-| `figma_node_delete` | `nodeIds` → `node.delete` | `deleted`, `missing` |
-| `figma_nodes_read` | `nodeIds`, `depth` → `node.read` | `roots[]` with id, name, type, box, text, fill, layout, and children |
+| `figma_node_update` | `nodeId` or `nodeIds`, `props` → `node.update` | `updated`, `missing`, `warnings` |
+| `figma_node_delete` | `nodeIds` → `node.delete` | `deleted`, `missing`, `warnings` |
+| `figma_nodes_read` | `nodeIds`, `depth` → `node.read` | `roots[]` with id, name, type, box, text, fill, layout, and children; `missing` |
 | `figma_export` | `nodeIds`, `scale` → `node.export` | PNG image blocks beside an `exports[]` summary |
 | `figma_variable_upsert` | `variable.upsert` | `tmpIdToId`, `created`, `updated` |
 
@@ -69,7 +69,7 @@ A design run reads `figma_design_system` first, so fills name real variables, st
 
 `file.bind` reports the document seen by the connected plugin, not a cloud URL binding. `fileKeySource: "unavailable"` accompanies `fileKey: null` when the API does not expose the key; `diagnostics` explains that local operations still use page/node ids. Figma restricts [`fileKey`](https://raw.githubusercontent.com/figma/plugin-typings/master/plugin-api.d.ts) to authorized private plugins and Figma-owned resources. Saving a document to the cloud does not grant this development plugin that permission. Supply the file URL separately to other tools that require a cloud file key.
 
-`capabilities.dynamicPageApi: true` confirms that the running main script uses the [dynamic-page style APIs](https://developers.figma.com/docs/plugins/updates/page/7/) and loads pages before component traversal. If the marker is absent, rerun the plugin in Figma to load the script from disk; the plugin version remains `0.2.0`.
+`capabilities.dynamicPageApi: true` confirms that the running main script uses the [dynamic-page style APIs](https://developers.figma.com/docs/plugins/updates/page/7/) and loads pages before component traversal. If the marker is absent, rerun the plugin in Figma to load the script from disk; the plugin version remains `0.3.0`.
 
 ## Limits
 
@@ -80,6 +80,8 @@ A design run reads `figma_design_system` first, so fills name real variables, st
 - **Local components only.** `INSTANCE` and `figma_design_system` load each page before synchronous component traversal without switching the selected page. Names must match exactly and uniquely; component sets require a variant id. A key must identify a component already in this file; external published libraries are not imported.
 - **Fonts must exist.** Text creation fails with `FONT_UNAVAILABLE` when a style or font is not licensed to the account; the plugin retries one failed load before reporting it.
 - **Plan gating.** Variables are absent on plans without them; `variable.upsert` and the variables section of `figma_design_system` then report `CAPABILITY_MISSING`.
+- **A stalled node lookup is answered, not forwarded.** Figma leaves an unresolved `getNodeByIdAsync` pending for ten seconds and then reports it as an internet-connection error. The plugin answers after `LOOKUP_TIMEOUT_MS` (2 s) per attempt, retries once, and holds the whole op to a 20 s lookup budget; an id it cannot resolve is reported in `missing` with a `NODE_UNRESOLVED` reason in `warnings`, and the other ids in that call still apply. Instance child ids (`I<instance>;<source>`) are the usual stale case, so take them from a fresh `figma_nodes_read`.
+- **Page loads keep Figma's deadline.** The bridge bounds `getNodeByIdAsync` lookups; `page.loadAsync()` still waits on Figma, so a stalled page load can still surface Figma's own ten-second connection wording.
 - **A reset cancels in-flight ops.** When the plugin does not acknowledge a cancel, the relay drops the connection; the plugin removes the cancelled op's nodes when its UI reconnects. If Figma never reopens the plugin UI, a build that was already running can finish on the canvas.
 
 ## Verify without Figma
@@ -89,6 +91,6 @@ node --test plugins/figma-bridge/tests/plugin-main.mjs
 node plugins/figma-bridge/tests/smoke.mjs
 ```
 
-The main-thread regressions execute `figma-plugin/main.js` through UI request/reply messages against a simulated Figma host that rejects synchronous style setters and requires page loading. They directly assert model-visible binding diagnostics and plans, applied styles, component enumeration and instance creation, rejection diagnostics, and rollback. They do not validate rendering or contact a live Figma document.
+The main-thread regressions execute `figma-plugin/main.js` through UI request/reply messages against a simulated Figma host that rejects synchronous style setters and requires page loading. They directly assert model-visible binding diagnostics and plans, applied styles, component enumeration and instance creation, rejection diagnostics, rollback, and the stale-id and stalled-lookup paths. They do not validate rendering or contact a live Figma document.
 
 The smoke spawns the relay on an ephemeral port, connects a fake plugin, and drives the MCP tools over stdio: bad-token and second-plugin refusal, tool listing, `file.bind`, `page.create`, `node.create` replay, sibling arrays, multi-node `node.update`, the design-system, read, and export pass-throughs, a timeout whose cancel is acknowledged, a late success replayed by its idempotency key, a cancel that is not acknowledged, and a plugin socket released by the heartbeat. `tests/live-check.mjs` runs the same tools against the open Figma file; `FIGMA_LIVE_WRITE=1` writes, reads back, exports, and removes one probe frame.

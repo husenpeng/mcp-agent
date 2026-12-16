@@ -11,7 +11,7 @@
 figma.showUI(__html__, { width: 320, height: 420, themeColors: true })
 
 const PROTOCOL_VERSION = 1
-const PLUGIN_VERSION = '0.2.0'
+const PLUGIN_VERSION = '0.3.0'
 const HEX = /^#([0-9a-f]{6}|[0-9a-f]{8})$/i
 /** Upper bound on one design-system section or node read, so a large file cannot overflow one reply. */
 const LIST_CAP = 2000
@@ -19,6 +19,24 @@ const READ_NODE_CAP = 1500
 const TEXT_PREVIEW = 120
 /** One retry absorbs the font load failure Figma reports right after a plugin restart. */
 const FONT_RETRY_DELAY_MS = 400
+/**
+ * Milliseconds one op may spend inside Figma node lookups. A stalled lookup costs
+ * `LOOKUP_TIMEOUT_MS` per attempt, so this cap stops a batch of stale ids from running the op
+ * out of its relay deadline.
+ */
+const LOOKUP_OP_BUDGET_MS = 20_000
+/**
+ * Deadline for one `figma.getNodeByIdAsync`. Figma leaves an unresolved lookup pending and
+ * answers only after ten seconds, with a message about the internet connection; the bridge
+ * answers first instead of forwarding a reason that is not the cause.
+ */
+const LOOKUP_TIMEOUT_MS = 2_000
+/** Lookup attempts per id; an instance subtree that stalled for Figma often resolves on the next. */
+const LOOKUP_ATTEMPTS = 2
+/** Backoff between those attempts. */
+const LOOKUP_BACKOFF_MS = 300
+/** Marker for a lookup that outlived its deadline, distinct from a lookup that found no node. */
+const LOOKUP_STALLED = Symbol('lookup stalled')
 
 /**
  * Build a typed failure the UI forwards to the relay.
@@ -81,19 +99,88 @@ function round(value) {
 }
 
 /**
- * Resolve a node id on the loaded document.
+ * Run one node lookup with a deadline and a caught late rejection.
  * @param {string} id - node id.
- * @returns {Promise<BaseNode>} the node.
+ * @param {number} timeoutMs - deadline for this attempt.
+ * @returns {Promise<BaseNode | null | typeof LOOKUP_STALLED>} the node, null when Figma reports
+ * no such node, or the stall marker when the lookup outlived its deadline.
  */
-async function nodeById(id) {
-  if (typeof id !== 'string' || !id) throw bridgeError('NODE_NOT_FOUND', `No node ${JSON.stringify(id)}`)
-  const node = figma.getNodeByIdAsync ? await figma.getNodeByIdAsync(id) : figma.getNodeById(id)
-  if (!node) throw bridgeError('NODE_NOT_FOUND', `No node ${id}`)
-  if (node.type === 'PAGE') await node.loadAsync()
-  return node
+async function lookupNode(id, timeoutMs) {
+  const lookup = figma.getNodeByIdAsync ? figma.getNodeByIdAsync(id) : Promise.resolve(figma.getNodeById(id))
+  lookup.catch(() => {})
+  let timer
+  const deadline = new Promise((resolve) => { timer = setTimeout(() => resolve(LOOKUP_STALLED), timeoutMs) })
+  try {
+    return await Promise.race([lookup, deadline])
+  } finally {
+    clearTimeout(timer)
+  }
 }
 
-/** Per-op caches and the cancel flag the relay's `cancel` control message sets. */
+/**
+ * Whether a rejected lookup carries Figma's report for a stalled one. The plugin sandbox has no
+ * network of its own, so this text never describes the actual fault.
+ * @param {string} message - rejection text.
+ * @returns {boolean} true for Figma's connection wording.
+ */
+function isStalledLookup(message) {
+  return /connection to figma/i.test(message)
+}
+
+/**
+ * Resolve one node id inside the op's lookup budget, retrying a stalled lookup.
+ *
+ * Figma answers an unresolved async lookup only after ten seconds, and reports that stall as an
+ * internet-connection error, so a caller cannot tell a stale id from a real network fault.
+ * The bridge answers first, retries within its budget, and names the id it could not resolve.
+ *
+ * @param {string} id - node id.
+ * @param {object} ctx - op context carrying the remaining lookup budget.
+ * @returns {Promise<BaseNode>} the node.
+ * @throws {Error} `NODE_NOT_FOUND` when Figma reports no such node; `NODE_UNRESOLVED` when the
+ * lookups stalled or the budget ran out.
+ */
+async function nodeById(id, ctx) {
+  if (typeof id !== 'string' || !id) throw bridgeError('NODE_NOT_FOUND', `No node ${JSON.stringify(id)}`)
+  let figmaMessage = ''
+  for (let attempt = 1; attempt <= LOOKUP_ATTEMPTS; attempt += 1) {
+    const timeoutMs = Math.min(LOOKUP_TIMEOUT_MS, ctx.lookupBudgetMs)
+    if (timeoutMs <= 0) break
+    const started = Date.now()
+    try {
+      const node = await lookupNode(id, timeoutMs)
+      if (node !== LOOKUP_STALLED) {
+        if (!node) throw bridgeError('NODE_NOT_FOUND', `No node ${id}`)
+        if (node.type === 'PAGE') await node.loadAsync()
+        return node
+      }
+      figmaMessage = `Figma did not answer the lookup within ${timeoutMs} ms`
+    } catch (error) {
+      if (error.code === 'NODE_NOT_FOUND') throw error
+      figmaMessage = typeof error?.message === 'string' ? error.message : String(error)
+      if (!isStalledLookup(figmaMessage)) throw error
+    } finally {
+      ctx.lookupBudgetMs -= Date.now() - started
+    }
+    if (attempt < LOOKUP_ATTEMPTS) await new Promise((resolve) => setTimeout(resolve, LOOKUP_BACKOFF_MS))
+  }
+  throw bridgeError(
+    'NODE_UNRESOLVED',
+    `Node ${id} did not resolve in ${LOOKUP_ATTEMPTS} Figma lookups (${figmaMessage || 'the op spent its lookup budget'}). An instance child id such as "I<instance>;<source>" stops resolving when the instance is detached or its source changes, and Figma reports a stalled lookup as a connection error. Read the tree again (figma_nodes_read for canvas nodes, figma_design_system for components) and pass the ids it returns.`,
+    { nodeId: id, attempts: LOOKUP_ATTEMPTS, lookupTimeoutMs: LOOKUP_TIMEOUT_MS, lookupBudgetMs: ctx.lookupBudgetMs, figmaMessage },
+  )
+}
+
+/**
+ * Whether a lookup failure makes one id unusable in this file, rather than the op broken.
+ * @param {Error} error - lookup failure carrying a protocol code.
+ * @returns {boolean} true for a missing or unresolved id.
+ */
+function isStaleNode(error) {
+  return error.code === 'NODE_NOT_FOUND' || error.code === 'NODE_UNRESOLVED'
+}
+
+/** Per-op caches, the cancel flag the relay's `cancel` control message sets, and node-lookup budget. */
 function createContext() {
   return {
     aborted: false,
@@ -103,6 +190,7 @@ function createContext() {
     effectStyles: undefined,
     variables: undefined,
     collections: undefined,
+    lookupBudgetMs: LOOKUP_OP_BUDGET_MS,
   }
 }
 
@@ -375,6 +463,17 @@ async function applyTextContent(node, spec, ctx, path) {
 function applyTextProps(node, spec, path) {
   validateTextAlign(spec.textAlign, path)
   if (spec.textAlign !== undefined) node.textAlignHorizontal = spec.textAlign
+  if (typeof spec.textAlignVertical === 'string') {
+    const v = spec.textAlignVertical.toUpperCase()
+    if (['TOP', 'CENTER', 'BOTTOM'].includes(v)) node.textAlignVertical = v
+  }
+  if (typeof spec.textTruncation === 'string') {
+    const t = spec.textTruncation.toUpperCase()
+    if (['DISABLED', 'ENDING'].includes(t) && 'textTruncation' in node) node.textTruncation = t
+  }
+  if (typeof spec.maxLines === 'number' && spec.maxLines >= 1 && 'maxLines' in node) {
+    node.maxLines = Math.floor(spec.maxLines)
+  }
   if (spec.lineHeight !== undefined) {
     node.lineHeight = typeof spec.lineHeight === 'number'
       ? { unit: 'PIXELS', value: spec.lineHeight }
@@ -807,7 +906,7 @@ async function applyProperties(node, spec, warnings, ctx, path) {
     }
   }
   if (typeof spec.moveTo === 'string') {
-    const target = await nodeById(spec.moveTo)
+    const target = await nodeById(spec.moveTo, ctx)
     if (!('appendChild' in target)) throw bridgeError('CAPABILITY_MISSING', `moveTo target ${spec.moveTo} is not a container`, { path })
     target.appendChild(node)
   }
@@ -824,12 +923,29 @@ async function applyProperties(node, spec, warnings, ctx, path) {
     if (!('effectStyleId' in node)) throw bridgeError('CAPABILITY_MISSING', `${node.type} nodes cannot take an effect style`, { path })
     await node.setEffectStyleIdAsync(style.id)
   }
+  if (spec.variableModes && typeof spec.variableModes === 'object' && 'setExplicitVariableModeForCollection' in node) {
+    const collections = await variableCollections(ctx)
+    for (const [colRef, modeRef] of Object.entries(spec.variableModes)) {
+      const col = collections.find((c) => c.name === colRef || c.id === colRef)
+      if (!col) throw bridgeError('VARIABLE_CONFLICT', `Unknown variable collection ${colRef}`, { path })
+      const mode = col.modes.find((m) => m.name === modeRef || m.modeId === modeRef)
+      if (!mode) throw bridgeError('VARIABLE_CONFLICT', `Unknown mode ${modeRef} in ${col.name}`, { path })
+      node.setExplicitVariableModeForCollection(col, mode.modeId)
+    }
+  }
   if (spec.effects !== undefined) node.effects = normalizeEffects(spec.effects)
+  if (spec.constraints && 'constraints' in node) {
+    node.constraints = {
+      horizontal: String(spec.constraints.horizontal ?? node.constraints.horizontal).toUpperCase(),
+      vertical: String(spec.constraints.vertical ?? node.constraints.vertical).toUpperCase(),
+    }
+  }
   if (node.type === 'TEXT') {
     if (spec.text !== undefined || spec.style !== undefined || spec.font !== undefined || fontSizeOf(spec) !== undefined) {
       await applyTextContent(node, spec, ctx, path)
     }
     applyTextProps(node, spec, path)
+    if (spec.box) applyBox(node, spec.box, warnings)
   }
 }
 
@@ -858,7 +974,12 @@ async function localComponents(ctx) {
 async function resolveComponent(spec, ctx) {
   if (typeof spec.componentId === 'string' && spec.componentId) {
     const reference = spec.componentId
-    let node = await figma.getNodeByIdAsync(reference)
+    let node = null
+    try {
+      node = await nodeById(reference, ctx)
+    } catch (error) {
+      if (error.code !== 'NODE_NOT_FOUND') throw error
+    }
     if (!node) {
       node = (await localComponents(ctx)).find((candidate) => candidate.key === reference)
     }
@@ -895,14 +1016,15 @@ function requireComponent(node, reference) {
  * instance into plain frames/vectors, and `asComponent` promotes the copy to a local
  * main component so it can own variable-bound paints.
  * @param {object} spec - node spec with sourceId.
+ * @param {object} ctx - op context.
  * @param {string} path - result path, for error detail.
  * @returns {Promise<SceneNode>} the duplicate.
  */
-async function cloneFromSpec(spec, path) {
+async function cloneFromSpec(spec, ctx, path) {
   if (typeof spec.sourceId !== 'string' || !spec.sourceId) {
     throw bridgeError('INTERNAL', 'CLONE needs sourceId: the id of the node to duplicate', { path })
   }
-  const source = await nodeById(spec.sourceId)
+  const source = await nodeById(spec.sourceId, ctx)
   if (!('clone' in source)) throw bridgeError('CAPABILITY_MISSING', `${source.type} nodes cannot be cloned`, { path })
   let node = source.clone()
   if (spec.detach === true && node.type === 'INSTANCE') node = node.detachInstance()
@@ -974,7 +1096,7 @@ async function instantiate(spec, ctx, path) {
     case 'COMPONENT': return figma.createComponent()
     case 'INSTANCE': return (await resolveComponent(spec, ctx)).createInstance()
     case 'TEXT': return figma.createText()
-    case 'CLONE': return cloneFromSpec(spec, path)
+    case 'CLONE': return cloneFromSpec(spec, ctx, path)
     case 'SVG': {
       if (typeof spec.svg !== 'string' || !spec.svg.trim()) throw bridgeError('INTERNAL', 'SVG needs svg markup string', { path })
       let node = figma.createNodeFromSvg(spec.svg)
@@ -1309,10 +1431,17 @@ async function readNodes(args, ctx) {
     }
     return entry
   }
+  const missing = []
   for (const id of args.nodeIds ?? []) {
-    roots.push(await walk(await nodeById(id), 0))
+    throwIfAborted(ctx)
+    try {
+      roots.push(await walk(await nodeById(id, ctx), 0))
+    } catch (error) {
+      if (!isStaleNode(error)) throw error
+      missing.push(id)
+    }
   }
-  return { roots, truncated: budget <= 0 }
+  return { roots, truncated: budget <= 0, missing }
 }
 
 /**
@@ -1327,7 +1456,7 @@ async function exportNodes(args, ctx) {
   const images = []
   for (const id of args.nodeIds ?? []) {
     throwIfAborted(ctx)
-    const node = await nodeById(id)
+    const node = await nodeById(id, ctx)
     if (!('exportAsync' in node)) throw bridgeError('CAPABILITY_MISSING', `${node.type} nodes cannot be exported`, { nodeId: id })
     const bytes = await node.exportAsync({ format: 'PNG', constraint: { type: 'SCALE', value: scale }, contentsOnly: true })
     images.push({ mimeType: 'image/png', data: figma.base64Encode(bytes) })
@@ -1358,7 +1487,7 @@ function createPage(args) {
  * @returns {Promise<object>} created node ids, or `{plan, warnings, validation: 'references-only'}`.
  */
 async function createNodes(args, envelope, ctx) {
-  const parent = await nodeById(args.parentId)
+  const parent = await nodeById(args.parentId, ctx)
   if (parent.type === 'DOCUMENT' || typeof parent.appendChild !== 'function') {
     throw bridgeError('CAPABILITY_MISSING', `${parent.type} is not a node container; use a page or frame id`, { parentId: args.parentId })
   }
@@ -1389,12 +1518,17 @@ async function createNodes(args, envelope, ctx) {
       warnings,
     }
   } catch (error) {
+    let rollbackBudgetMs = LOOKUP_OP_BUDGET_MS
     for (const entry of created.reverse()) {
+      const started = Date.now()
       try {
-        const node = figma.getNodeByIdAsync ? await figma.getNodeByIdAsync(entry.nodeId) : figma.getNodeById(entry.nodeId)
-        if (node && 'remove' in node) node.remove()
+        // Rollback must not wait out a stalled lookup: a node this op created is already loaded.
+        const node = await lookupNode(entry.nodeId, Math.min(LOOKUP_TIMEOUT_MS, rollbackBudgetMs))
+        if (node && node !== LOOKUP_STALLED && 'remove' in node) node.remove()
       } catch {
         warnings.push(`Could not remove ${entry.nodeId} during rollback`)
+      } finally {
+        rollbackBudgetMs -= Date.now() - started
       }
     }
     if (created.length > 0) warnings.push(`Rolled back ${created.length} node(s)`)
@@ -1406,7 +1540,8 @@ async function createNodes(args, envelope, ctx) {
  * `node.update`: patch one node or apply the same patch to many.
  * @param {object} args - `{nodeIds, props}`.
  * @param {object} ctx - op context.
- * @returns {Promise<object>} `{updated, warnings}`.
+ * @returns {Promise<object>} `{updated, missing, warnings}`; `missing` lists the ids Figma
+ * could not resolve, which the patch did not touch.
  */
 async function updateNodes(args, ctx) {
   requireWritable('node.update')
@@ -1414,32 +1549,56 @@ async function updateNodes(args, ctx) {
   if (ids.length === 0) throw bridgeError('INTERNAL', 'nodeIds is required')
   const warnings = []
   const updated = []
+  const missing = []
+  let staleError
   for (const id of ids) {
     throwIfAborted(ctx)
-    const node = await nodeById(id)
+    let node
+    try {
+      node = await nodeById(id, ctx)
+    } catch (error) {
+      // A stale instance child must not discard the nodes this call already patched.
+      if (!isStaleNode(error)) throw error
+      staleError ??= error
+      missing.push(id)
+      warnings.push(`${id}: ${error.message}`)
+      continue
+    }
     if (typeof args.props?.name === 'string') node.name = args.props.name
     if (node.type === 'TEXT') await ensureNodeFont(node, ctx)
     await applyProperties(node, args.props ?? {}, warnings, ctx, `/${id}`)
     updated.push(id)
   }
-  return { updated, warnings }
+  // A call that patched nothing is a failure, not a partial success with an empty list.
+  if (updated.length === 0 && staleError !== undefined) {
+    staleError.detail = { ...staleError.detail, missing }
+    throw staleError
+  }
+  return { updated, missing, warnings }
 }
 
 /**
  * `node.delete`: remove nodes by id. Pages and the document cannot be deleted.
  * @param {object} args - `{nodeIds}`.
- * @returns {Promise<object>} `{deleted, missing}`.
+ * @param {object} ctx - op context.
+ * @returns {Promise<object>} `{deleted, missing, warnings}`.
  */
-async function deleteNodes(args) {
+async function deleteNodes(args, ctx) {
   requireWritable('node.delete')
   const ids = Array.isArray(args?.nodeIds) ? args.nodeIds : []
   if (ids.length === 0) throw bridgeError('INTERNAL', 'nodeIds is required')
   const deleted = []
   const missing = []
+  const warnings = []
   for (const id of ids) {
-    const node = figma.getNodeByIdAsync ? await figma.getNodeByIdAsync(id) : figma.getNodeById(id)
-    if (!node) {
+    throwIfAborted(ctx)
+    let node
+    try {
+      node = await nodeById(id, ctx)
+    } catch (error) {
+      if (!isStaleNode(error)) throw error
       missing.push(id)
+      warnings.push(`${id}: ${error.message}`)
       continue
     }
     if (node.type === 'PAGE' || node.type === 'DOCUMENT') {
@@ -1448,7 +1607,7 @@ async function deleteNodes(args) {
     if ('remove' in node) node.remove()
     deleted.push(id)
   }
-  return { deleted, missing }
+  return { deleted, missing, warnings }
 }
 
 /**
@@ -1567,7 +1726,7 @@ const HANDLERS = {
   'page.create': (args) => createPage(args),
   'node.create': (args, envelope, ctx) => createNodes(args, envelope, ctx),
   'node.update': (args, envelope, ctx) => updateNodes(args, ctx),
-  'node.delete': (args) => deleteNodes(args),
+  'node.delete': (args, envelope, ctx) => deleteNodes(args, ctx),
   'node.read': (args, envelope, ctx) => readNodes(args, ctx),
   'node.export': (args, envelope, ctx) => exportNodes(args, ctx),
   'variable.upsert': (args, envelope, ctx) => upsertVariables(args, envelope, ctx),
@@ -1642,5 +1801,14 @@ figma.ui.onmessage = (message) => {
   if (message.type !== 'op') return
   const envelope = message.envelope
   if (!envelope || typeof envelope.id !== 'string') return
+  if (envelope.op === 'probe') {
+    // Health probe: answer from the main thread before the op chain, so a queued build cannot
+    // hide a wedged thread and a wedged thread cannot hide behind the UI's socket ping.
+    figma.ui.postMessage({
+      type: 'reply',
+      envelope: { v: PROTOCOL_VERSION, id: envelope.id, ok: true, result: { pong: Date.now() }, warnings: [] },
+    })
+    return
+  }
   chain = chain.then(() => run(envelope))
 }

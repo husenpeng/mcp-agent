@@ -11,6 +11,12 @@
  * before the next op. A reply that still reports success after the deadline is kept under the
  * op's idempotency key, so a retry reads that result instead of writing the tree twice.
  *
+ * The socket heartbeat runs in the plugin UI's thread, so it cannot see a wedged plugin main
+ * thread. Every op therefore passes a probe op first: a binding that cannot answer within
+ * `FIGMA_BRIDGE_PROBE_TIMEOUT_MS` is released (the UI reconnects on its own), the call waits a
+ * bounded window for that reconnect, and the caller receives `PLUGIN_UNRESPONSIVE` or
+ * `PLUGIN_DISCONNECTED` instead of Figma's opaque connection error.
+ *
  * Environment:
  *   FIGMA_BRIDGE_PORT              listener port (default 3846)
  *   FIGMA_BRIDGE_TOKEN_FILE        run-token file (default ~/.tomato/storages/figma-bridge/token)
@@ -19,12 +25,18 @@
  *                                  connection is reset (default 5000)
  *   FIGMA_BRIDGE_HEARTBEAT_MS      ping interval for the bound plugin socket; a socket that stays
  *                                  silent for three intervals is released (default 10000)
+ *   FIGMA_BRIDGE_HELLO_DEADLINE_MS deadline for the first hello after the socket opens (default 2000)
+ *   FIGMA_BRIDGE_PROBE_TIMEOUT_MS  deadline for one main-thread probe op (default 2000)
+ *   FIGMA_BRIDGE_PROBE_FRESH_MS    plugin-frame age that skips a probe (default 1000)
+ *   FIGMA_BRIDGE_RECONNECT_WAIT_MS wait for a plugin to reconnect before reporting a disconnect
+ *                                  (default 5000)
  *
  * @module figma-bridge/relay
  */
 
 import fs from 'node:fs'
 import os from 'node:os'
+import { spawnSync } from 'node:child_process'
 import path from 'node:path'
 import readline from 'node:readline'
 import { randomBytes, timingSafeEqual } from 'node:crypto'
@@ -60,10 +72,31 @@ const CANCEL_GRACE_MS = positiveIntEnv('FIGMA_BRIDGE_CANCEL_GRACE_MS', 5_000)
 const HEARTBEAT_MS = positiveIntEnv('FIGMA_BRIDGE_HEARTBEAT_MS', 10_000)
 const HEARTBEAT_DEADLINE_MS = HEARTBEAT_MS * 3
 const IDEMPOTENCY_TTL_MS = 10 * 60 * 1000
-const HELLO_DEADLINE_MS = 2_000
+/** Deadline for the plugin to answer the first hello after the socket opens. */
+const HELLO_DEADLINE_MS = positiveIntEnv('FIGMA_BRIDGE_HELLO_DEADLINE_MS', 2_000)
+/**
+ * Deadline for one main-thread health probe. The plugin UI answers socket pings from its own
+ * thread, so a wedged plugin main thread still looks connected; the probe op runs in the plugin
+ * thread and is the only proof that the next figma.* call can execute.
+ */
+const PROBE_TIMEOUT_MS = positiveIntEnv('FIGMA_BRIDGE_PROBE_TIMEOUT_MS', 2_000)
+/** How long a call waits for a plugin to (re)connect before it reports a disconnect. */
+const RECONNECT_WAIT_MS = positiveIntEnv('FIGMA_BRIDGE_RECONNECT_WAIT_MS', 5_000)
+/** A plugin message younger than this counts as proof that the main thread is alive. */
+const PROBE_FRESH_MS = positiveIntEnv('FIGMA_BRIDGE_PROBE_FRESH_MS', 1_000)
+/** A disconnect older than this is treated as a setup problem, not a reconnect to wait for. */
+const RECONNECT_WINDOW_MS = 60_000
 
 /** @type {{conn: object, info: object} | null} */
 let plugin = null
+/** Epoch milliseconds when the bound plugin completed its handshake; 0 while none is bound. */
+let pluginBoundAt = 0
+/** Epoch milliseconds of the last frame the bound plugin sent, including probe replies. */
+let pluginActivityAt = 0
+/** In-flight health probe, shared so concurrent callers send one probe instead of one each. */
+let probeInFlight = null
+/** Epoch milliseconds of the last plugin handshake or disconnect; 0 when none ever connected. */
+let lastPluginSeenAt = 0
 /**
  * Ops sent to the plugin and not yet answered. `cancelling` marks an op whose caller already
  * received `TIMEOUT`; its late reply is kept for the idempotency replay instead.
@@ -187,6 +220,107 @@ function turn(op, args, id, caller, key, dryRun) {
 }
 
 /**
+ * Wait for one short interval.
+ * @param {number} ms - milliseconds to wait.
+ * @returns {Promise<void>} resolves after the delay.
+ */
+function delay(ms) {
+  return new Promise((resolve) => setTimeout(resolve, ms))
+}
+
+/**
+ * Ask the bound plugin main thread to answer one probe op.
+ * A recent plugin frame or an op already in flight counts as alive, so only an idle binding pays
+ * the round trip.
+ * @returns {Promise<boolean>} true when the plugin answered within the probe deadline.
+ */
+function probePlugin() {
+  if (plugin === null) return Promise.resolve(false)
+  if (pending.size > 0) return Promise.resolve(true)
+  if (Date.now() - pluginActivityAt <= PROBE_FRESH_MS) return Promise.resolve(true)
+  if (probeInFlight !== null) return probeInFlight.promise
+  const conn = plugin.conn
+  const id = makeId()
+  const waiter = Promise.withResolvers()
+  const timer = setTimeout(() => {
+    if (probeInFlight === null || probeInFlight.id !== id) return
+    probeInFlight = null
+    process.stderr.write(`figma-bridge: plugin main thread silent for ${PROBE_TIMEOUT_MS} ms (probe ${id})\n`)
+    waiter.resolve(false)
+  }, PROBE_TIMEOUT_MS)
+  probeInFlight = {
+    id,
+    promise: waiter.promise,
+    /** @param {boolean} ok - whether the plugin answered. */
+    settle(ok) {
+      clearTimeout(timer)
+      probeInFlight = null
+      waiter.resolve(ok)
+    },
+  }
+  try {
+    conn.send({ v: PROTOCOL_VERSION, id, op: 'probe', args: {} })
+  } catch {
+    // A socket that died between the checks rejects the probe instead of hanging the caller.
+    clearTimeout(timer)
+    probeInFlight = null
+    waiter.resolve(false)
+  }
+  return waiter.promise
+}
+
+/**
+ * Resolve the plugin to dispatch against, healing a stale binding first.
+ * A binding whose main thread stopped answering is released so the plugin UI reconnects, and the
+ * call waits for that reconnect instead of surfacing an opaque Figma timeout to the caller.
+ * @returns {Promise<object>} the live plugin slot.
+ * @throws {BridgeError} PLUGIN_UNRESPONSIVE when a bound plugin stops answering;
+ * PLUGIN_DISCONNECTED when no plugin connects within the reconnect window.
+ */
+async function ensurePlugin() {
+  if (plugin !== null && await probePlugin()) return plugin
+  const wasBound = plugin !== null
+  if (wasBound) {
+    const conn = plugin.conn
+    release('main-thread probe timed out')
+    conn.terminate?.()
+  }
+  // A plugin that never connected in this process is a setup problem, not a reconnect: report
+  // it at once instead of stalling the caller for the whole reconnect window.
+  if (!wasBound && (lastPluginSeenAt === 0 || Date.now() - lastPluginSeenAt > RECONNECT_WINDOW_MS)) {
+    throw new BridgeError(
+      'PLUGIN_DISCONNECTED',
+      'No Figma plugin is connected; run the Tomato Figma Bridge plugin in the open Figma file, then retry.',
+      { port: PORT, lastPluginSeenAt },
+    )
+  }
+  const deadline = Date.now() + RECONNECT_WAIT_MS
+  let backoff = 100
+  while (Date.now() < deadline) {
+    await delay(Math.min(backoff, Math.max(1, deadline - Date.now())))
+    backoff = Math.min(backoff * 2, 1_000)
+    if (plugin !== null && await probePlugin()) return plugin
+  }
+  const detail = {
+    port: PORT,
+    releasedStaleBinding: wasBound,
+    probeTimeoutMs: PROBE_TIMEOUT_MS,
+    reconnectWaitMs: RECONNECT_WAIT_MS,
+  }
+  if (wasBound) {
+    throw new BridgeError(
+      'PLUGIN_UNRESPONSIVE',
+      `The Figma plugin stopped answering its main-thread probe within ${PROBE_TIMEOUT_MS} ms. The stale binding was released and the call waited ${RECONNECT_WAIT_MS} ms for a reconnect. Reload the Tomato Figma Bridge plugin in the open Figma file, then retry.`,
+      detail,
+    )
+  }
+  throw new BridgeError(
+    'PLUGIN_DISCONNECTED',
+    `No Figma plugin is connected; the call waited ${RECONNECT_WAIT_MS} ms for one. Run the Tomato Figma Bridge plugin in the open Figma file, then retry.`,
+    detail,
+  )
+}
+/**
  * Queue one op against the plugin and await its reply.
  * @param {string} op - envelope op name, such as `node.create`.
  * @param {object} [args] - op arguments.
@@ -195,19 +329,20 @@ function turn(op, args, id, caller, key, dryRun) {
  * @param {boolean} [options.dryRun] - resolve without creating nodes.
  * @returns {Promise<object>} the plugin's result.
  */
-function request(op, args = {}, options = {}) {
+async function request(op, args = {}, options = {}) {
   const key = options.idempotencyKey
   if (key) {
     const hit = idempotency.get(key)
-    if (hit && Date.now() - hit.at < IDEMPOTENCY_TTL_MS) return Promise.resolve(hit.result)
+    if (hit && Date.now() - hit.at < IDEMPOTENCY_TTL_MS) return hit.result
     const running = inflight.get(key)
     if (running) return running
   }
-  if (!plugin) {
-    return Promise.reject(new BridgeError(
-      'PLUGIN_DISCONNECTED',
-      'No Figma plugin is connected; run the Tomato Figma Bridge plugin in the open Figma file, or wait for it to reconnect',
-    ))
+  await ensurePlugin()
+  if (key) {
+    // A concurrent caller with the same key may have registered while this one probed the
+    // plugin; return its promise instead of dispatching the op twice.
+    const concurrent = inflight.get(key)
+    if (concurrent) return concurrent
   }
   const caller = Promise.withResolvers()
   const running = queue.then(() => turn(op, args, makeId(), caller, key, options.dryRun === true))
@@ -233,6 +368,10 @@ function release(reason) {
   if (!plugin) return undefined
   const conn = plugin.conn
   plugin = null
+  pluginBoundAt = 0
+  pluginActivityAt = 0
+  lastPluginSeenAt = Date.now()
+  probeInFlight?.settle(false)
   process.stderr.write(`figma-bridge: plugin disconnected (${reason})\n`)
   for (const [id, entry] of pending) {
     entry.reject(new BridgeError('PLUGIN_DISCONNECTED', `The Figma plugin disconnected (${reason})`))
@@ -276,6 +415,9 @@ function attachPlugin(conn) {
       }
       authed = true
       clearTimeout(deadline)
+      pluginBoundAt = Date.now()
+      pluginActivityAt = pluginBoundAt
+      lastPluginSeenAt = pluginBoundAt
       const info = {
         pluginVersion: message.args?.pluginVersion ?? null,
         protocol: PROTOCOL_VERSION,
@@ -287,6 +429,15 @@ function attachPlugin(conn) {
     }
 
     if (typeof message?.id !== 'string') return
+    pluginActivityAt = Date.now()
+    const probe = probeInFlight
+    if (probe !== null && probe.id === message.id) {
+      // A plugin build that predates the probe answers 'Unknown op probe'; that reply still
+      // proves the main thread is alive, so a mid-rollout plugin is not treated as wedged.
+      const probeError = typeof message.error?.message === 'string' ? message.error.message : ''
+      probe.settle(message.ok === true || probeError.includes('Unknown op'))
+      return
+    }
     const entry = pending.get(message.id)
     if (!entry) return
     if (message.ok) {
@@ -398,7 +549,7 @@ function toolDefinitions() {
     },
     {
       name: 'figma_node_update',
-      description: `Patch properties on existing nodes with the same keys as figma_node_create (name, box, layout, fill, stroke, strokeWidth, radius, opacity, effects, effectStyle, text, size, font, style, textAlign, lineHeight, letterSpacing, textCase). Pass \`nodeId\` for one node or \`nodeIds\` to apply the same patch to many.`,
+      description: `Patch properties on existing nodes with the same keys as figma_node_create (name, box, layout, fill, stroke, strokeWidth, radius, opacity, effects, effectStyle, text, size, font, style, textAlign, lineHeight, letterSpacing, textCase). Pass \`nodeId\` for one node or \`nodeIds\` to apply the same patch to many. Ids Figma cannot resolve are listed in \`missing\` with the reason in \`warnings\`, and the other ids are still patched; a call that resolves none of its ids fails with \`NODE_UNRESOLVED\`. An instance child id (\`I<instance>;<source>\`) stops resolving once the instance is detached or its source changes, so take ids from a fresh figma_nodes_read instead of reusing them.`,
       inputSchema: {
         type: 'object',
         properties: {
@@ -412,7 +563,7 @@ function toolDefinitions() {
     },
     {
       name: 'figma_node_delete',
-      description: 'Delete nodes by id. Page and document nodes cannot be deleted through the plugin API. Missing ids are reported, not treated as errors.',
+      description: 'Delete nodes by id. Page and document nodes cannot be deleted through the plugin API. Ids Figma cannot resolve are reported in `missing` with the reason in `warnings`, not treated as errors.',
       inputSchema: {
         type: 'object',
         properties: {
@@ -430,7 +581,7 @@ function toolDefinitions() {
     },
     {
       name: 'figma_nodes_read',
-      description: 'Read a compact tree of existing nodes for audits: id, name, type, box, text content and font size, resolved fill colors, and children up to `depth`. Use it to verify what a create or update actually wrote (sizes, overflow, missing children) instead of guessing.',
+      description: 'Read a compact tree of existing nodes for audits: id, name, type, box, text content and font size, resolved fill colors, and children up to `depth`. Use it to verify what a create or update actually wrote (sizes, overflow, missing children) instead of guessing. Ids Figma cannot resolve are listed in `missing`.',
       inputSchema: {
         type: 'object',
         properties: {
@@ -514,6 +665,65 @@ function toolDefinitions() {
  * @param {object} args - tool arguments.
  * @returns {Promise<ToolOutcome>} op result with any image blocks.
  */
+/**
+ * Locate the workspace preflight checker.
+ * @returns {string|null} absolute script path, or null when this checkout has none.
+ */
+function resolvePreflightScript() {
+  const override = process.env.FIGMA_BRIDGE_PREFLIGHT
+  if (override !== undefined && override !== '') {
+    if (!fs.existsSync(override)) throw new Error(`FIGMA_BRIDGE_PREFLIGHT points at a missing file: ${override}`)
+    return override
+  }
+  let dir = process.cwd()
+  for (let depth = 0; depth < 6; depth += 1) {
+    const candidate = path.join(dir, 'scripts', 'figma-preflight.py')
+    if (fs.existsSync(candidate)) return candidate
+    const parent = path.dirname(dir)
+    if (parent === dir) break
+    dir = parent
+  }
+  // The MCP row spawns this relay from an app directory rather than the design
+  // workspace, so fall back to the workspace that carries the checker. A missing
+  // checker must be visible in the relay log, not silently skipped.
+  const workspaces = path.join(os.homedir(), 'TomatoWorkspaces')
+  if (fs.existsSync(workspaces)) {
+    for (const entry of fs.readdirSync(workspaces, { withFileTypes: true })) {
+      if (!entry.isDirectory()) continue
+      const candidate = path.join(workspaces, entry.name, 'scripts', 'figma-preflight.py')
+      if (fs.existsSync(candidate)) return candidate
+    }
+  }
+  return null
+}
+
+const PREFLIGHT_SCRIPT = resolvePreflightScript()
+
+/**
+ * Run the workspace preflight over one write payload and format a rejection.
+ * @param {object|object[]} payload - node spec, or props for a patch.
+ * @param {boolean} partial - true for props-only patches, which omit `type`.
+ * @returns {string|null} rejection text with per-rule fixes, or null when allowed.
+ */
+function preflightCheck(payload, partial) {
+  if (PREFLIGHT_SCRIPT === null) return null
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'figma-preflight-'))
+  const specPath = path.join(dir, 'spec.json')
+  const outPath = path.join(dir, 'verdict.json')
+  fs.writeFileSync(specPath, JSON.stringify(payload))
+  const argv = [PREFLIGHT_SCRIPT, specPath, '--json', outPath]
+  if (partial) argv.push('--partial')
+  const run = spawnSync('python3', argv, { encoding: 'utf8', timeout: 20_000 })
+  const verdict = fs.existsSync(outPath) ? JSON.parse(fs.readFileSync(outPath, 'utf8')) : null
+  fs.rmSync(dir, { recursive: true, force: true })
+  if (verdict === null) {
+    return run.status === 0 ? null : `PREFLIGHT 无法运行（exit ${run.status}）：${(run.stderr ?? '').slice(0, 300)}`
+  }
+  if (verdict.verdict === 'pass') return null
+  const lines = verdict.errors.slice(0, 6).map(item => `${item.path}: ${item.msg}${item.fix ? ` → 修法: ${item.fix}` : ''}`)
+  return `PREFLIGHT 拒绝（${verdict.errors.length} 条，先改再发）：${lines.join('；')}`
+}
+
 async function callTool(name, args) {
   switch (name) {
     case 'figma_file_bind':
@@ -533,6 +743,8 @@ async function callTool(name, args) {
       }
       const trees = Array.isArray(spec) ? spec : [spec]
       if (trees.length === 0) throw new BridgeError('INTERNAL', 'spec must hold at least one node')
+      const blocked = preflightCheck(spec, false)
+      if (blocked !== null) throw new BridgeError('PREFLIGHT', blocked)
       const result = await request('node.create', { parentId: args.parentId, spec }, {
         dryRun: args.dryRun === true,
         idempotencyKey: args.idempotencyKey,
@@ -542,6 +754,8 @@ async function callTool(name, args) {
     case 'figma_node_update': {
       const nodeIds = args.nodeIds ?? (args.nodeId === undefined ? [] : [args.nodeId])
       if (nodeIds.length === 0) throw new BridgeError('INTERNAL', 'nodeId or nodeIds is required')
+      const blocked = preflightCheck(args.props ?? {}, true)
+      if (blocked !== null) throw new BridgeError('PREFLIGHT', blocked)
       const result = await request('node.update', { nodeIds, props: args.props ?? {} }, {
         idempotencyKey: args.idempotencyKey,
       })
@@ -598,7 +812,7 @@ async function handleRpc(message) {
       result: {
         protocolVersion: typeof params?.protocolVersion === 'string' ? params.protocolVersion : '2025-06-18',
         capabilities: { tools: {} },
-        serverInfo: { name: 'figma-bridge', version: '0.2.0' },
+        serverInfo: { name: 'figma-bridge', version: '0.3.0' },
       },
     })
     return
@@ -651,7 +865,7 @@ async function main() {
   process.stderr.write(`figma-bridge: listening on ws://localhost:${ws.port}\n`)
   process.stderr.write(`figma-bridge: run token ${token}\n`)
   process.stderr.write(`figma-bridge: token file ${TOKEN_FILE}\n`)
-  process.stderr.write(`figma-bridge: op timeout ${OP_TIMEOUT_MS} ms, cancel grace ${CANCEL_GRACE_MS} ms, heartbeat ${HEARTBEAT_MS} ms\n`)
+  process.stderr.write(`figma-bridge: op timeout ${OP_TIMEOUT_MS} ms, cancel grace ${CANCEL_GRACE_MS} ms, heartbeat ${HEARTBEAT_MS} ms, probe ${PROBE_TIMEOUT_MS} ms, reconnect wait ${RECONNECT_WAIT_MS} ms\n`)
   const heartbeatTimer = setInterval(heartbeat, HEARTBEAT_MS)
   heartbeatTimer.unref()
 
