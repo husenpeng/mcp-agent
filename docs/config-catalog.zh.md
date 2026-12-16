@@ -638,6 +638,27 @@ export interface Config {
 ```
 <!-- END GENERATED config-catalog:@tomato/client-shortcuts -->
 
+<!-- BEGIN GENERATED config-catalog:@tomato/client-ui-evolve-issues -->
+<a id="tomatoclient-ui-evolve-issues"></a>
+
+## `@tomato/client-ui-evolve-issues`
+
+- `inject`: `typert`
+- `source`: [`packages/experimental/client-ui-evolve-issues/src/index.ts:25`](../packages/experimental/client-ui-evolve-issues/src/index.ts)
+
+```ts config-catalog
+/** Deployment config for the issue worklist. */
+interface Config {
+  /**
+   * Repository every fix Session opens in. Empty keeps the workspace the
+   * failure was observed in, which is right only when that workspace owns the
+   * failing code; a desktop app's own defects belong to its source repository.
+   */
+  fixWorkspace: string
+}
+```
+<!-- END GENERATED config-catalog:@tomato/client-ui-evolve-issues -->
+
 <!-- BEGIN GENERATED config-catalog:@tomato/client-ui-plugin-manager -->
 <a id="tomatoclient-ui-plugin-manager"></a>
 
@@ -918,6 +939,63 @@ export interface Config {
 ```
 <!-- END GENERATED config-catalog:@tomato/credentials-local -->
 
+<!-- BEGIN GENERATED config-catalog:@tomato/cua-live -->
+<a id="tomatocua-live"></a>
+
+## `@tomato/cua-live`
+
+- `refs`: `Volatile` (`@tomato/cordis`)
+- `source`: [`packages/experimental/cua-live/src/index.ts:45`](../packages/experimental/cua-live/src/index.ts)
+
+```ts config-catalog
+/** Volatile configuration for CUA Live, editable from the Computer Use detail page. */
+export interface Config {
+  /** Master switch for CUA Live inside `@tomato/cua-bundle`. */
+  enabled?: boolean | Volatile<boolean>
+  /** Primary visual-control realtime provider id (e.g. `gemini-live` or `openai-realtime`). */
+  primaryProvider?: string | Volatile<string | undefined>
+  /** Primary visual-control model id. */
+  primaryModel?: string | Volatile<string | undefined>
+  /** Ordered secondary fallback routes (supports realtime providers and vision HTTP routes on `ctx.llm`). */
+  fallbackRoutes?: readonly CuaLiveModelRoute[] | Volatile<readonly CuaLiveModelRoute[]>
+  /** Optional secondary reviewer provider id for Stage 2 semantic safety checks. */
+  reviewerProvider?: string | Volatile<string | undefined>
+  /** Optional secondary reviewer model id for Stage 2 semantic safety checks. */
+  reviewerModel?: string | Volatile<string | undefined>
+  /** Maximum model turns for one degraded HTTP fallback driver run. */
+  fallbackMaxTurns?: number | Volatile<number>
+  /** Wall-clock deadline for one degraded HTTP fallback driver run in milliseconds. */
+  fallbackMaxDurationMs?: number | Volatile<number>
+  /** Per-turn model output budget for the HTTP fallback driver. */
+  fallbackMaxOutputTokens?: number | Volatile<number>
+  /** Privacy blocklist (bundle IDs or app names) excluded from `SCContentFilter`. */
+  privacyBlocklist?: readonly string[] | Volatile<readonly string[]>
+  /** Whether to capture and stream microphone audio by default when Live starts. */
+  enableAudio?: boolean | Volatile<boolean>
+  /** Default foreground cursor speed multiplier (0.2–10.0). */
+  cursorSpeed?: number | Volatile<number>
+  /** Maximum session duration in milliseconds before graceful close. */
+  maxSessionDurationMs?: number | Volatile<number>
+  /** Maximum combined token budget for one live run before stopping. */
+  maxTotalTokens?: number | Volatile<number>
+  /** Consecutive no-op actions (unchanged frame digest) before triggering fallback vision grounding. */
+  noopGroundingThreshold?: number | Volatile<number>
+  /** Cooldown in milliseconds before retrying a failed route. */
+  routeCooldownMs?: number | Volatile<number>
+  /** Timeout in milliseconds for Stage 2 reviewer and fallback grounding calls. */
+  auxiliaryTimeoutMs?: number | Volatile<number>
+}
+
+/** One provider/model pair selected in the Computer Use detail page. */
+export interface CuaLiveModelRoute {
+  /** Registered provider route id used for model requests. */
+  readonly provider: string
+  /** Exact model id inside the provider route. */
+  readonly model: string
+}
+```
+<!-- END GENERATED config-catalog:@tomato/cua-live -->
+
 <!-- BEGIN GENERATED config-catalog:@tomato/cua-windows -->
 <a id="tomatocua-windows"></a>
 
@@ -945,7 +1023,7 @@ export interface Config extends CuaConfig {
 
 - `inject`: `llm` · `sessionQuery` · `storageDomain` · `commands` · `systemPrompt`
 - `refs`: `Volatile` (`@tomato/cordis`)
-- `source`: [`packages/experimental/evolve-curator/src/index.ts:176`](../packages/experimental/evolve-curator/src/index.ts)
+- `source`: [`packages/experimental/evolve-curator/src/index.ts:178`](../packages/experimental/evolve-curator/src/index.ts)
 
 ```ts config-catalog
 /** The Loader-published form of {@link ConfigInput}, each field optionally a live reference. */
@@ -984,6 +1062,8 @@ export interface Config {
   issueMaxTokens?: number | Volatile<number | undefined>
   /** Most issue lines injected into the system prompt. */
   issueSummaryLines?: number | Volatile<number | undefined>
+  /** Workspace a failure this plugin raises is attributed to. */
+  ownerWorkspace?: string | Volatile<string | undefined>
 }
 ```
 <!-- END GENERATED config-catalog:@tomato/evolve-curator -->
@@ -1885,6 +1965,7 @@ export interface Config {
 - `source`: [`packages/experimental/tool-memory/src/index.ts:211`](../packages/experimental/tool-memory/src/index.ts)
 
 ```ts config-catalog
+/** Snapshot, write-justification, and query-expansion policy; each field is live-editable. */
 export interface Config {
   /** Total UTF-8 bytes of one rendered memory snapshot; omitted, `maxDirectoryChars + maxRelevantBytes + 1024`. */
   maxSnapshotBytes?: number | Volatile<number | undefined>
@@ -2129,6 +2210,28 @@ export interface Config {
 }
 ```
 <!-- END GENERATED config-catalog:@tomato/fs-local -->
+
+<!-- BEGIN GENERATED config-catalog:@tomato/fs-observation-policy -->
+<a id="tomatofs-observation-policy"></a>
+
+## `@tomato/fs-observation-policy`
+
+- `source`: [`packages/fs/fs-observation-policy/src/index.ts:22`](../packages/fs/fs-observation-policy/src/index.ts)
+
+```ts config-catalog
+/** Plugin config (all optional — `Config` supplies the defaults). */
+export interface Config {
+  /**
+   * Refuse a literal `edit` of a target this owner never observed. Defaults to
+   * false: a literal edit is anchored to the text it replaces, so the provider
+   * matches it against current content under its own lock, while a whole-file
+   * `write` can replace content the owner never saw. Enable it to require the
+   * read-before-edit contract.
+   */
+  editRequiresObservation?: boolean
+}
+```
+<!-- END GENERATED config-catalog:@tomato/fs-observation-policy -->
 
 <!-- BEGIN GENERATED config-catalog:@tomato/fs-sandbox -->
 <a id="tomatofs-sandbox"></a>
@@ -3257,7 +3360,7 @@ export interface McpManagedServerEntry {
 
 - `inject`: `memory` · `llm` · `sessionQuery` · `storageDomain`
 - `refs`: `Volatile` (`@tomato/cordis`)
-- `source`: [`packages/experimental/memory-dream/src/index.ts:106`](../packages/experimental/memory-dream/src/index.ts)
+- `source`: [`packages/experimental/memory-dream/src/index.ts:107`](../packages/experimental/memory-dream/src/index.ts)
 
 ```ts config-catalog
 /** Settings the Memory Dream bundle passes to this plugin. */
@@ -3288,10 +3391,12 @@ export interface Config {
   maxSteps?: number | Volatile<number | undefined>
   /** Maximum output tokens per model step. */
   maxTokensPerStep?: number | Volatile<number | undefined>
-  /** Total prompt + output token budget across all steps in one run. */
+  /** Budget of uncached prompt tokens plus output tokens across all steps in one run; cached prefix reads are not charged. */
   maxTotalTokens?: number | Volatile<number | undefined>
-  /** Total token budget for one run over an agent namespace (one robot's memory). */
+  /** The same uncached-input-plus-output budget for one run over an agent namespace (one robot's memory). */
   robotMaxTotalTokens?: number | Volatile<number | undefined>
+  /** Most bounded units one consolidation trigger processes before yielding to the next session. */
+  maxUnitsPerRun?: number | Volatile<number | undefined>
   /** Wall-clock deadline for one complete consolidation run in milliseconds. */
   timeoutMs?: number | Volatile<number | undefined>
   /** Target upper bound for pinned workspace records in the startup memory snapshot. */
@@ -3760,6 +3865,66 @@ export type Config = LocalConfig
 ```
 <!-- END GENERATED config-catalog:@tomato/pwsh-sandbox -->
 
+<!-- BEGIN GENERATED config-catalog:@tomato/realtime-llm-gemini -->
+<a id="tomatorealtime-llm-gemini"></a>
+
+## `@tomato/realtime-llm-gemini`
+
+- `inject`: `realtimeLlm`
+- `refs`: [`RealtimeWebSocketFactory`](../packages/experimental/realtime-llm/src/index.ts)
+- `source`: [`packages/experimental/realtime-llm-gemini/src/index.ts:29`](../packages/experimental/realtime-llm-gemini/src/index.ts)
+
+```ts config-catalog
+/** Configuration for the Gemini Multimodal Live provider. */
+export interface Config {
+  /** Provider id registered under `ctx.realtimeLlm`. */
+  providerId?: string
+  /** Optional explicit API key; when omitted, reads `apiKeyEnv` from `process.env`. */
+  apiKey?: string
+  /** Environment variable holding the Gemini API key. */
+  apiKeyEnv?: string
+  /** Override WebSocket endpoint (e.g. a relay gateway). */
+  endpoint?: string
+  /** Model ids advertised by this provider. */
+  models?: string[]
+  /** Single-connection duration budget in milliseconds before handoff reconnect. */
+  maxSessionDurationMs?: number
+  /** Test/runtime hook replacing the global WebSocket constructor. */
+  createWebSocket?: RealtimeWebSocketFactory
+}
+```
+<!-- END GENERATED config-catalog:@tomato/realtime-llm-gemini -->
+
+<!-- BEGIN GENERATED config-catalog:@tomato/realtime-llm-openai -->
+<a id="tomatorealtime-llm-openai"></a>
+
+## `@tomato/realtime-llm-openai`
+
+- `inject`: `realtimeLlm`
+- `refs`: [`RealtimeWebSocketFactory`](../packages/experimental/realtime-llm/src/index.ts)
+- `source`: [`packages/experimental/realtime-llm-openai/src/index.ts:29`](../packages/experimental/realtime-llm-openai/src/index.ts)
+
+```ts config-catalog
+/** Configuration for the OpenAI Realtime API provider. */
+export interface Config {
+  /** Provider id registered under `ctx.realtimeLlm`. */
+  providerId?: string
+  /** Optional explicit API key; when omitted, reads `apiKeyEnv` from `process.env`. */
+  apiKey?: string
+  /** Environment variable holding the OpenAI API key. */
+  apiKeyEnv?: string
+  /** Override WebSocket endpoint (e.g. a compatible relay gateway). */
+  endpoint?: string
+  /** Model ids advertised by this provider. */
+  models?: string[]
+  /** Single-connection duration budget in milliseconds before handoff reconnect. */
+  maxSessionDurationMs?: number
+  /** Test/runtime hook replacing the global WebSocket constructor. */
+  createWebSocket?: RealtimeWebSocketFactory
+}
+```
+<!-- END GENERATED config-catalog:@tomato/realtime-llm-openai -->
+
 <!-- BEGIN GENERATED config-catalog:@tomato/repeat-tool-reminder -->
 <a id="tomatorepeat-tool-reminder"></a>
 
@@ -3803,7 +3968,7 @@ export interface Config {
 
 - `inject`: `systemPrompt` · `tools`
 - `refs`: [`NetworkPolicy`](../packages/experimental/robot/src/index.ts)
-- `source`: [`packages/experimental/robot-agent/src/index.ts:37`](../packages/experimental/robot-agent/src/index.ts)
+- `source`: [`packages/experimental/robot-agent/src/index.ts:44`](../packages/experimental/robot-agent/src/index.ts)
 
 ```ts config-catalog
 /** One robot's resolved composition. */
@@ -5256,6 +5421,12 @@ export interface Config {
   write?: boolean
   /** Register `edit` and its guidance. Defaults to true. */
   edit?: boolean
+  /**
+   * Re-read the target once and retry an `edit` that a policy refused with
+   * `FS_NOT_OBSERVED`. Defaults to true: the retry records the missing
+   * observation, and the literal anchor still decides whether the edit applies.
+   */
+  recoverUnobservedEdit?: boolean
   /** Register `apply_patch` and its guidance beside `edit`. Defaults to false; shipped compositions set it on their `tool-fs` rows. */
   applyPatch?: boolean
   /** Default and maximum number of lines returned by one `read` call. */
@@ -6141,7 +6312,6 @@ export interface Config {
 | `@tomato/client-ui-directory-picker-browse` | — | [`packages/client/ui-directory-picker-browse/src/index.ts`](../packages/client/ui-directory-picker-browse/src/index.ts) |
 | `@tomato/client-ui-directory-picker-native` | — | [`packages/client/ui-directory-picker-native/src/index.ts`](../packages/client/ui-directory-picker-native/src/index.ts) |
 | `@tomato/client-ui-entry-customization` | — | [`packages/client/ui-entry-customization/src/index.ts`](../packages/client/ui-entry-customization/src/index.ts) |
-| `@tomato/client-ui-evolve-issues` | `typert` | [`packages/experimental/client-ui-evolve-issues/src/index.ts`](../packages/experimental/client-ui-evolve-issues/src/index.ts) |
 | `@tomato/client-ui-file-actions` | — | [`packages/client/ui-file-actions/src/index.ts`](../packages/client/ui-file-actions/src/index.ts) |
 | `@tomato/client-ui-file-drag` | — | [`packages/client/ui-file-drag/src/index.ts`](../packages/client/ui-file-drag/src/index.ts) |
 | `@tomato/client-ui-goal` | — | [`packages/client/ui-goal/src/index.ts`](../packages/client/ui-goal/src/index.ts) |
@@ -6222,7 +6392,6 @@ export interface Config {
 | `@tomato/experimental-tool-robot` | `agents` · `robots` · `tools` | [`packages/experimental/tool-robot/src/index.ts`](../packages/experimental/tool-robot/src/index.ts) |
 | `@tomato/experimental-tool-robot-crew` | `agents` · `crews` · `robots` · `tools` | [`packages/experimental/experimental-tool-robot-crew/src/index.ts`](../packages/experimental/experimental-tool-robot-crew/src/index.ts) |
 | `@tomato/experimental-tool-worktree` | `tools` · `worktrees` | [`packages/experimental/tool-worktree/src/index.ts`](../packages/experimental/tool-worktree/src/index.ts) |
-| `@tomato/fs-observation-policy` | — | [`packages/fs/fs-observation-policy/src/index.ts`](../packages/fs/fs-observation-policy/src/index.ts) |
 | `@tomato/fs-ssh` | `ssh` · `sandboxPolicy` | [`packages/ssh/fs-ssh/src/index.ts`](../packages/ssh/fs-ssh/src/index.ts) |
 | `@tomato/goal-round-driver` | `agents` · `goals` · `sessions` | [`packages/goal/goal-round-driver/src/index.ts`](../packages/goal/goal-round-driver/src/index.ts) |
 | `@tomato/host-directory-picker-auto` | `webServer` · `connection` · `loader` | [`packages/host/directory-picker-auto/src/index.ts`](../packages/host/directory-picker-auto/src/index.ts) |
@@ -6234,6 +6403,7 @@ export interface Config {
 | `@tomato/message-quotes` | — | [`packages/session/message-quotes/src/index.ts`](../packages/session/message-quotes/src/index.ts) |
 | `@tomato/otel` | — | [`packages/telemetry/otel/src/index.ts`](../packages/telemetry/otel/src/index.ts) |
 | `@tomato/plugin-recommendations` | `pluginManager` · `agents` · `skills` · `actionCards` | [`packages/experimental/plugin-recommendations/src/index.ts`](../packages/experimental/plugin-recommendations/src/index.ts) |
+| `@tomato/realtime-llm` | — | [`packages/experimental/realtime-llm/src/index.ts`](../packages/experimental/realtime-llm/src/index.ts) |
 | `@tomato/sandbox-ssh` | `ssh` | [`packages/ssh/sandbox-ssh/src/index.ts`](../packages/ssh/sandbox-ssh/src/index.ts) |
 | `@tomato/session` | — | [`packages/core/session/src/index.ts`](../packages/core/session/src/index.ts) |
 | `@tomato/session-checkpoint-policy` | `llm` · `sessionPersistence` · `sessions` · `tools` | [`packages/session/session-checkpoint-policy/src/index.ts`](../packages/session/session-checkpoint-policy/src/index.ts) |
