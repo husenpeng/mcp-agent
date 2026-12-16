@@ -119,7 +119,7 @@ When `indexPath` is set, the service opens one local SQLite file, mirrors every 
 
 ### Failures
 
-`remember()` rejects with `MemoryError` code `invalid-identifier`, `invalid-scope`, `empty-value`, `value-too-large`, `workspace-full`, or `profile-full`; the two capacity codes mean no stored record of that scope was evictable. Activation rejects when the stored domain fails its schema or a stored key differs from its record id. A Session without a header directory, or whose directory no longer exists, sees only profile records.
+`remember()` rejects with `MemoryError` code `invalid-identifier`, `invalid-scope`, `empty-value`, `value-too-large`, `workspace-full`, or `profile-full`; the two capacity codes mean no stored record of that scope was evictable, and `value-too-large` names the configured ceiling and the rejected value's UTF-8 byte count. Activation rejects when the stored domain fails its schema or a stored key differs from its record id. A Session without a header directory, or whose directory no longer exists, sees only profile records.
 
 -----
 

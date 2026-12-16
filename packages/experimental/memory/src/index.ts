@@ -1587,8 +1587,13 @@ export class MemoryService extends Service {
     }
     const value = normalizeStatement(request.value)
     if (value === '') throw new MemoryError('a memory value must not be empty', 'empty-value')
-    if (Buffer.byteLength(value, 'utf8') > this.limits.maxValueBytes) {
-      throw new MemoryError(`a memory value is limited to ${this.limits.maxValueBytes} UTF-8 bytes`, 'value-too-large')
+    const valueBytes = Buffer.byteLength(value, 'utf8')
+    if (valueBytes > this.limits.maxValueBytes) {
+      throw new MemoryError(
+        `a memory value is limited to ${this.limits.maxValueBytes} UTF-8 bytes; this one is ${valueBytes} bytes. `
+        + 'Shorten it, or split the statement into several memories with distinct keys.',
+        'value-too-large',
+      )
     }
     const scope = await this.scopeWithIdentity(request.scope)
     const now = Date.now()

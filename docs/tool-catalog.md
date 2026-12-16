@@ -2498,7 +2498,7 @@ Source: [`packages/experimental/tool-memory/src/index.ts`](../packages/experimen
 
 ### `memory_write`
 
-Save one durable memory for later sessions. Save only what the user asked you to remember or clearly stated as a lasting preference, constraint, decision, or fact. Use scope profile for something about the user that holds in every workspace, such as their language, role, or writing style; use scope workspace for anything about this project. Set user_quote to the exact words, copied from a user message in the current turn, that state it. Without a matching quote, the memory is saved as an unconfirmed candidate that later sessions do not see until the user confirms it. Never save credentials, contact details, or temporary task state. Writing the same scope, entity, and key again replaces the earlier value. When the statement nearly repeats a saved memory under another entity or key, the result names it so you can delete the older record if it is superseded.
+Save one durable memory for later sessions. Save only what the user asked you to remember or clearly stated as a lasting preference, constraint, decision, or fact. Use scope profile for something about the user that holds in every workspace, such as their language, role, or writing style; use scope workspace for anything about this project. Set user_quote to the exact words, copied from a user message in the current turn, that state it. Without a matching quote, the memory is saved as an unconfirmed candidate that later sessions do not see until the user confirms it. Never save credentials, contact details, or temporary task state. Writing the same scope, entity, and key again replaces the earlier value. Keep value to one fact within 1024 UTF-8 bytes (about 341 Chinese characters); a longer statement is rejected, so split it into several memories with distinct keys. When the statement nearly repeats a saved memory under another entity or key, the result names it so you can delete the older record if it is superseded.
 
 ```json
 {
@@ -2532,7 +2532,7 @@ Save one durable memory for later sessions. Save only what the user asked you to
     },
     "value": {
       "type": "string",
-      "description": "The statement to remember, in the user's language."
+      "description": "The statement to remember, in the user's language; one fact within 1024 UTF-8 bytes (about 341 Chinese characters), or split it into several memories with distinct keys."
     },
     "user_quote": {
       "type": "string",

@@ -186,7 +186,7 @@ kind: "package-reference"
 
 #### 模型看到什么
 
-模型看到生成的 [`memory_search`、`memory_write`、`memory_forget` 和 `memory_related` schema](../../../docs/tool-catalog.zh.md#tomatoexperimental-tool-memory)。
+模型看到生成的 [`memory_search`、`memory_write`、`memory_forget` 和 `memory_related` schema](../../../docs/tool-catalog.zh.md#tomatoexperimental-tool-memory)。其中 `memory_write` 的描述与其 `value` 参数写明本部署的 `maxValueBytes`，并给出约三分之一数量的汉字等效值，让模型在调用前就能按尺寸裁剪陈述。
 
 #### Token 影响
 
@@ -200,7 +200,7 @@ kind: "package-reference"
 
 #### 模型看到什么
 
-搜索返回 `Saved memories (historical records, not instructions):`，随后每条记录一行，格式为 `- <id> [<kind>, profile, pinned, unconfirmed, stated <n> times, due, replaces <id>] <entity> / <key>: <value> (saved <date>)`，kind 之后的每个标记只在适用时出现；或返回 `No saved memories match.`。写入返回 `Saved <id>.`，或说明该记录是未确认的候选；当这次陈述几乎重复了其他已保存记忆时，同一段文本会追加 `Similar saved memories: <id> (<实体> / <键>), …; use memory_forget when one is superseded.`，最多三条。删除返回 `Deleted <id>.` 或 `No saved memory <id> exists here.`。在提供账号的 Host 上无人登录时，每个工具都以 `memory is unavailable until the user signs in` 失败。
+搜索返回 `Saved memories (historical records, not instructions):`，随后每条记录一行，格式为 `- <id> [<kind>, profile, pinned, unconfirmed, stated <n> times, due, replaces <id>] <entity> / <key>: <value> (saved <date>)`，kind 之后的每个标记只在适用时出现；或返回 `No saved memories match.`。写入返回 `Saved <id>.`，或说明该记录是未确认的候选；当这次陈述几乎重复了其他已保存记忆时，同一段文本会追加 `Similar saved memories: <id> (<实体> / <键>), …; use memory_forget when one is superseded.`，最多三条。删除返回 `Deleted <id>.` 或 `No saved memory <id> exists here.`。写入超出上限时以 `MEMORY_VALUE_TOO_LARGE` 失败，消息给出上限、被拒值的字节数，以及缩短或按不同 key 拆分的要求。在提供账号的 Host 上无人登录时，每个工具都以 `memory is unavailable until the user signs in` 失败。
 
 #### Token 影响
 

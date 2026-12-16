@@ -2504,7 +2504,7 @@ lsp 工具将提供方选择和语言服务器子进程置于 ctx.lsp 之后，�
 
 ### `memory_write`
 
-为后续会话保存一条持久记忆。只保存用户要求记住的内容，或用户明确陈述的长期偏好、约束、决定或事实。关于用户、在每个工作区都成立的内容（例如其语言、角色或写作风格）使用 scope profile；关于本项目的内容使用 scope workspace。将 user_quote 设为从当前轮次用户消息中复制的、陈述该内容的原话。没有匹配的引用时，记忆会保存为未确认的候选，在用户确认之前后续会话看不到它。不要保存凭据、联系方式或临时任务状态。再次写入相同的 scope、entity 和 key 会替换之前的值。当这次陈述在另一个 entity 或 key 下几乎重复了一条已保存记忆时，结果会点名那条记录，便于删除已被取代的旧记录。
+为后续会话保存一条持久记忆。只保存用户要求记住的内容，或用户明确陈述的长期偏好、约束、决定或事实。关于用户、在每个工作区都成立的内容（例如其语言、角色或写作风格）使用 scope profile；关于本项目的内容使用 scope workspace。将 user_quote 设为从当前轮次用户消息中复制的、陈述该内容的原话。没有匹配的引用时，记忆会保存为未确认的候选，在用户确认之前后续会话看不到它。不要保存凭据、联系方式或临时任务状态。再次写入相同的 scope、entity 和 key 会替换之前的值。保持 value 只陈述一件事且不超过 1024 UTF-8 字节（约 341 个汉字）；更长的陈述会被拒绝，请按不同 key 拆成多条记忆。当这次陈述在另一个 entity 或 key 下几乎重复了一条已保存记忆时，结果会点名那条记录，便于删除已被取代的旧记录。
 
 ```json
 {
@@ -2538,7 +2538,7 @@ lsp 工具将提供方选择和语言服务器子进程置于 ctx.lsp 之后，�
     },
     "value": {
       "type": "string",
-      "description": "The statement to remember, in the user's language."
+      "description": "The statement to remember, in the user's language; one fact within 1024 UTF-8 bytes (about 341 Chinese characters), or split it into several memories with distinct keys."
     },
     "user_quote": {
       "type": "string",

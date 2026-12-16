@@ -119,7 +119,7 @@ kind: "package-reference"
 
 ### 失败
 
-`remember()` 以 `MemoryError` 拒绝，代码为 `invalid-identifier`、`invalid-scope`、`empty-value`、`value-too-large`、`workspace-full` 或 `profile-full`；两个容量代码表示该范围内没有可淘汰的记录。当存储域不符合其 schema，或某个存储键与记录 id 不一致时，激活会被拒绝。没有头部目录、或其目录已不存在的会话只能看到画像记录。
+`remember()` 以 `MemoryError` 拒绝，代码为 `invalid-identifier`、`invalid-scope`、`empty-value`、`value-too-large`、`workspace-full` 或 `profile-full`；两个容量代码表示该范围内没有可淘汰的记录，`value-too-large` 则给出配置的上限与被拒值的 UTF-8 字节数。当存储域不符合其 schema，或某个存储键与记录 id 不一致时，激活会被拒绝。没有头部目录、或其目录已不存在的会话只能看到画像记录。
 
 -----
 

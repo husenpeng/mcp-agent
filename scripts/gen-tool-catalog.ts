@@ -77,6 +77,7 @@ import * as ToolWorkTeam from '@tomato/tool-work-team'
 import type Robots from '@tomato/experimental-robot'
 import type { Rooms } from '@tomato/experimental-robot-room'
 import type MemoryService from '@tomato/experimental-memory'
+import { resolveMemoryLimits } from '@tomato/experimental-memory'
 import CommandRuntime from '@tomato/commands'
 import * as ToolJobs from '@tomato/tool-jobs'
 import BrowserUseRegistry from '@tomato/browser-use'
@@ -631,8 +632,10 @@ const TOOL_PACKAGES: ToolPackage[] = [
       await ctx.plugin(AgentRegistry)
       await ctx.plugin(CommandRuntime)
       await ctx.plugin(LlmRuntime)
-      // Schema harvest never executes a tool, so the Host service is a declaration-only stub.
-      ctx.provide('memory', {} as MemoryService)
+      // Schema harvest never executes a tool, so the Host service is a
+      // declaration-only stub; `limits` is read while `memory_write` states the
+      // value ceiling this deployment enforces.
+      ctx.provide('memory', { limits: resolveMemoryLimits({}) } as MemoryService)
       await ctx.plugin(ToolMemory)
     },
     note:
