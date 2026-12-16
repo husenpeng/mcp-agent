@@ -85,6 +85,40 @@ function bounded(value: string, maxLength: number): string {
   return text.length <= maxLength ? text : `${text.slice(0, maxLength - 1)}…`
 }
 
+/** Prose budget of one Session excerpt, before any diagram it carries. */
+const EXCERPT_PROSE = 300
+
+/** Longest diagram source an excerpt carries, so one huge diagram cannot flood the sidebar. */
+const EXCERPT_DIAGRAM = 800
+
+/** One complete Mermaid fence, with the blank line an author left above it. */
+const DIAGRAM_FENCE = /```(?:mermaid|mmd)[^\n]*\n[\s\S]*?```/gu
+
+/** A Mermaid fence the answer never closed, so its diagram cannot be drawn either. */
+const DIAGRAM_TAIL = /```(?:mermaid|mmd)[^\n]*\n[\s\S]*$/u
+
+/**
+ * Build one Session's recap excerpt: the opening of its last answer plus the
+ * most recent complete Mermaid fence, which the Client draws as a diagram.
+ * Cutting the answer at a character count would slice the fence in half, and a
+ * half diagram cannot parse.
+ * @param text - the Session's last assistant text.
+ * @returns the excerpt, with the fence last so the diagram reads below the prose.
+ */
+export function sessionExcerpt(text: string): string {
+  const trimmed = text.trim()
+  // Diagram source never stays in the prose: a fence the excerpt drops (too
+  // long, or never closed) would otherwise show as a truncated code block.
+  const prose = bounded(
+    trimmed.replace(DIAGRAM_FENCE, '').replace(DIAGRAM_TAIL, '').replace(/\n{3,}/gu, '\n\n'),
+    EXCERPT_PROSE,
+  )
+  const diagrams = (trimmed.match(DIAGRAM_FENCE) ?? []).filter(fence => fence.length <= EXCERPT_DIAGRAM)
+  const diagram = diagrams.at(-1)
+  if (diagram === undefined) return prose
+  return prose === '' ? diagram : `${prose}\n\n${diagram}`
+}
+
 /** Deduplicate recap tasks case-insensitively, preserving the first wording. */
 function uniqueTasks(tasks: readonly string[]): string[] {
   const seen = new Set<string>()
@@ -107,7 +141,7 @@ function highlights(day: CollectedDay): RecapSessionHighlight[] {
     return {
       sessionId: session.sessionId,
       title: bounded(session.title.trim() || session.messages[0]?.text.slice(0, 120) || session.sessionId, 500),
-      summary: bounded(lastAssistant, 300),
+      summary: sessionExcerpt(lastAssistant),
       messageCount: session.messages.length,
     }
   })

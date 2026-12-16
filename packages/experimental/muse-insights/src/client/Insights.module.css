@@ -245,6 +245,47 @@
   white-space: pre-wrap;
 }
 
+/* A Session highlight keeps the secondary weight it had as plain text; its
+   Markdown root would otherwise use the compact variant's tertiary color. */
+.sessionSummary :global([data-markdown-variant='compact']) {
+  color: var(--dsw-alias-label-secondary);
+}
+
+/* Compact Markdown keeps its block spacing tight; a summary sits 2px under its
+   Session title, so its first and last children carry no extra margin. */
+.sessionSummary :global([data-markdown-variant='compact']) > :first-child {
+  margin-top: 0;
+}
+
+.sessionSummary :global([data-markdown-variant='compact']) > :last-child {
+  margin-bottom: 0;
+}
+
+/* A Mermaid diagram from a Session summary draws into a light card: it keeps
+   mermaid's own palette, so it stays readable in either theme, and a wide
+   drawing scrolls inside the card instead of widening the sidebar. */
+.diagram {
+  margin: 6px 0;
+  padding: 8px;
+  overflow-x: auto;
+  overscroll-behavior-x: contain;
+  border: 0.5px solid var(--dsw-alias-border-l2);
+  border-radius: var(--dsw-radius-sm);
+  background: var(--dsw-alias-bg-base);
+  text-align: center;
+}
+
+.diagramBody {
+  display: inline-block;
+  min-width: 0;
+  max-width: 100%;
+}
+
+.diagramBody svg {
+  max-width: 100%;
+  height: auto;
+}
+
 .note {
   margin: 12px 0 0;
   padding: 8px 10px;
@@ -519,7 +560,6 @@
   color: var(--dsw-alias-label-secondary);
   font-size: 13px;
   line-height: 20px;
-  white-space: pre-wrap;
 }
 
 .taskHead {

@@ -8,7 +8,7 @@
  * notice always report the same Host generation. A recap work item is one
  * compact row; picking it opens that item's own page beside this one.
  */
-import { useState } from 'react'
+import { useCallback, useMemo, useState } from 'react'
 import type { ReactNode } from 'react'
 import {
   Button,
@@ -16,11 +16,15 @@ import {
   IconChevronRightOutlineRegular,
   IconLoadingOutlineRegular,
   IconRefreshOutlineRegular,
+  FenceCodeBlock,
   IconSparkleRegular,
+  MarkdownDelegateProvider,
+  MarkdownText,
   SegmentedControl,
   StateDot,
   Tag,
 } from '@tomato/client-ui-primitives'
+import type { MarkdownDelegateFenceInfo, MarkdownLabels } from '@tomato/client-ui-primitives'
 import type { HostObservable, InjectFace, PropsLocale, PropsRuntime } from '@tomato/client-ui-slots'
 import type {} from '@tomato/client-ui-sidebar-right/client'
 import type { DailyRecap, UnfinishedTask } from '../types.ts'
@@ -29,6 +33,7 @@ import { WORK_ITEM_TAB_KIND } from './definition.ts'
 import { EmptyState, InsightFailure, InsightLoading } from './InsightStates.tsx'
 import { formatDay, formatTime, workItemSessions } from './format.ts'
 import type { InsightsState, InsightsView } from './source.ts'
+import { MermaidDiagram } from './MermaidDiagram.tsx'
 import { recapStatus } from './status.ts'
 import css from './Insights.module.css'
 
@@ -45,6 +50,18 @@ export type InsightsTabProps = PropsRuntime<'sidebar.right.pane.tab'>
   & PropsLocale<'museInsights'>
   & InjectFace<InsightsTabInjected>
 
+/**
+ * Build the Markdown chrome copy for one locale revision.
+ * @param t - the plugin's locale seat.
+ * @returns labels for embedded code fences and footnotes.
+ */
+function markdownLabels(t: InsightsTabProps['t']): MarkdownLabels {
+  return {
+    code: { copyLabel: t('markdown.copy'), copiedLabel: t('markdown.copied') },
+    footnotes: t('markdown.footnotes'),
+  }
+}
+
 /** The daily recap view. */
 function RecapPanel({ recap, day, t, onOpenWorkItem }: {
   readonly recap: DailyRecap
@@ -53,6 +70,15 @@ function RecapPanel({ recap, day, t, onOpenWorkItem }: {
   readonly onOpenWorkItem: (day: string, problem: string) => void
 }): ReactNode {
   const locale = t('date.locale')
+  const markdown = useMemo(() => markdownLabels(t), [t])
+  // A summary may quote a diagram; every other fence keeps the code block.
+  const renderFence = useCallback((fence: MarkdownDelegateFenceInfo): ReactNode => {
+    const labels = markdown.code
+    if (fence.lang === 'mermaid' || fence.lang === 'mmd') {
+      return <MermaidDiagram code={fence.code} lang={fence.lang} labels={labels} />
+    }
+    return <FenceCodeBlock lang={fence.lang} code={fence.code} streaming={fence.streaming} labels={labels} />
+  }, [markdown])
   const meta = recap.sessions.length === 1
     ? t('recap.meta.one', { messages: recap.messageCount })
     : t('recap.meta.other', { sessions: recap.sessions.length, messages: recap.messageCount })
@@ -120,7 +146,13 @@ function RecapPanel({ recap, day, t, onOpenWorkItem }: {
             {recap.sessions.map(session => (
               <li key={session.sessionId}>
                 <span className={css.sessionTitle}>{session.title}</span>
-                {session.summary !== '' && <p className={css.sessionSummary}>{session.summary}</p>}
+                {session.summary !== '' && (
+                  <div className={css.sessionSummary}>
+                    <MarkdownDelegateProvider renderCode={renderFence}>
+                      <MarkdownText text={session.summary} labels={markdown} variant="compact" />
+                    </MarkdownDelegateProvider>
+                  </div>
+                )}
               </li>
             ))}
           </ul>

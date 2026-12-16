@@ -59,7 +59,21 @@
     "bundle": "tsdown",
     "watch": "tsdown --watch"
   },
-  "files": ["locale/*.json", "lib/index.js", "lib/client.js", "lib/types/**/*.d.ts", "lib/types/**/*.d.ts.map", "lib/**/*.js.map", "lib/typert.host.js", "lib/typert.host.d.ts", "lib/typert.remote-client.js", "lib/typert.remote-client.d.ts", "lib/typert.remote-client.d.ts.map", "src"],
+  "files": [
+    "locale/*.json",
+    "lib/index.js",
+    "lib/client.js",
+    "lib/client.*.js",
+    "lib/types/**/*.d.ts",
+    "lib/types/**/*.d.ts.map",
+    "lib/**/*.js.map",
+    "lib/typert.host.js",
+    "lib/typert.host.d.ts",
+    "lib/typert.remote-client.js",
+    "lib/typert.remote-client.d.ts",
+    "lib/typert.remote-client.d.ts.map",
+    "src"
+  ],
   "license": "MIT",
   "peerDependencies": {
     "@tomato/cordis": "workspace:~"
@@ -103,6 +117,7 @@
     "@tomato/storage-json": "workspace:*",
     "@tomato/tool-todo": "workspace:*",
     "@tomato/util-values": "workspace:*",
+    "mermaid": "11.17.2",
     "react": "^18.2.0",
     "react-dom": "^18.2.0"
   }
