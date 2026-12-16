@@ -11,6 +11,7 @@ import {
 import { desktopArtifactOutput, desktopTargetBuildPaths } from './desktop-build-paths.mjs'
 import { DESKTOP_PRODUCT_NAME } from './desktop-product.mjs'
 import { packageMacOSArtifacts, type DesktopPrepackagedArtifact } from './package-macos.ts'
+import { assertCuaHelperPayload } from './prepare-cua-helper.ts'
 import { macOSInstallBundleBaseName, packageMacOSInstallBundle } from './package-macos-bundle.ts'
 import { loadDesktopPackageEnvironment, localMacOSPackageEnvironment, validateDesktopPackageEnvironment } from './desktop-package-environment.mjs'
 import { createPackagingRun, recordPackagingEvent } from './packaging-run.mjs'
@@ -515,8 +516,22 @@ export async function packageTarget(
     catch (error) { preparationFailure ??= { error }; throw error }
   }
   const pack = async (): Promise<void> => {
-    if (target.platform === 'darwin' && invocation.unsigned) {
-      await executePreparation(['exec', 'tsx', 'scripts/prepare-cua-helper.ts', '--arch', target.arch], targetEnv)
+    if (target.platform === 'darwin') {
+      if (invocation.unsigned) {
+        await executePreparation(['exec', 'tsx', 'scripts/prepare-cua-helper.ts', '--arch', target.arch], targetEnv)
+      }
+      // A signed build receives its helper from the staged CI artifact instead of
+      // compiling it here. Either way the packed application must carry the helper:
+      // without its receipt the installed provider throws on first launch, cuaAccess
+      // never registers, and the Client reports "无法读取应用图标".
+      try {
+        await assertCuaHelperPayload({
+          packageRoot: join(REPOSITORY_ROOT, 'packages', 'experimental', 'cua-macos'),
+          architecture: target.arch,
+        })
+      } catch (error) {
+        throw new Error(`macOS Computer Use helper is absent for ${target.arch}; stage it before packaging (${(error as Error).message})`)
+      }
     }
     await executePreparation([
       ...(invocation.unsigned

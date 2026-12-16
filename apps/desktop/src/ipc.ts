@@ -47,6 +47,7 @@ export const DESKTOP_IPC = {
   systemMonitorClose: 'tomato-desktop:system-monitor-close',
   systemMonitorResize: 'tomato-desktop:system-monitor-resize',
   systemMonitorChanged: 'tomato-desktop:system-monitor-changed',
+  cuaLiveToggleRequested: 'tomato-desktop:cua-live-toggle-requested',
 } as const
 
 /** Desktop release update state rendered by desktop-owned UI. */
@@ -164,6 +165,9 @@ export interface TomatoDesktopProductApi {
   readonly shortcuts: DesktopShortcutsApi
   readonly remote: DesktopRemoteApi
   readonly systemMonitor: DesktopSystemMonitorApi
+  readonly cuaLive?: {
+    subscribeToggle(listener: () => void): () => void
+  }
   /**
    * Local machine description for the feedback questionnaire.
    * @returns `name=value` fields separated by `; `, with no hostname, user name, or serial number.

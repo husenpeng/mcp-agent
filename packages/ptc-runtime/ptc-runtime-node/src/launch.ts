@@ -19,18 +19,34 @@ export type LaunchConfig = {
   executable: string
 }
 
+/** Environment variable naming the bootstrap a packaged shell ships outside its sealed archive. */
+const BOOTSTRAP_ENVIRONMENT = 'TOMATO_PTC_BOOTSTRAP'
+
 /**
  * Resolve the local carrier default or validate an explicit execution-world invocation.
  * @param config - explicit remote or local worker configuration; omitted selects this carrier.
  * @returns the worker invocation without guessing from the execution world's paths.
  */
 export function resolveLaunch(config?: LaunchConfig): LaunchConfig {
-  const launch: LaunchConfig = config ?? { kind: 'pkg' in process ? 'embedded' : 'node-script', executable: process.execPath }
+  const launch: LaunchConfig = config ?? carrierLaunch()
   if (launch.executable.length === 0) throw new Error('ptc-runtime-node: launch.executable must be non-empty')
   if (launch.kind === 'node-script' && launch.bootstrapPath !== undefined && !isAbsolute(launch.bootstrapPath)) {
     throw new Error('ptc-runtime-node: launch.bootstrapPath must be absolute')
   }
   return launch
+}
+
+/**
+ * Select this carrier's worker invocation when the deployment configures none.
+ * A packaged shell names a real bootstrap beside its runtime because the worker runs under the file policy,
+ * which refuses the sealed archive; reading it here keeps a profile patch that replaces this entry's config
+ * from dropping the only bootstrap the archive cannot supply.
+ * @returns The named packaged bootstrap, otherwise this executable's embedded or script carrier.
+ */
+function carrierLaunch(): LaunchConfig {
+  const bootstrap = process.env[BOOTSTRAP_ENVIRONMENT]
+  if (bootstrap !== undefined && bootstrap !== '') return { kind: 'node-script', executable: process.execPath, bootstrapPath: bootstrap }
+  return { kind: 'pkg' in process ? 'embedded' : 'node-script', executable: process.execPath }
 }
 
 /**

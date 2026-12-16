@@ -80,6 +80,7 @@ import { DesktopTray } from './tray.ts'
 import { DesktopBackgroundNotice } from './background-notice.ts'
 import { openDiagnosticsLog, pruneDiagnosticsLogs } from './diagnostics-log.ts'
 import { developerMenuItems, developerModeEnabled } from './developer-mode.ts'
+import { registerCuaLiveShortcut } from './cua-live-shortcut.ts'
 
 let focusPrimaryWindow = (): void => {}
 let stopForRecovery = async (): Promise<void> => {}
@@ -183,6 +184,8 @@ interface RuntimeResources {
   readonly tomato: string
   /** Release-owned profile overlay shipped beside the runtime; absent for an unpackaged launch. */
   readonly releaseOverlay?: string
+  /** Program-worker bootstrap shipped beside the runtime; absent for an unpackaged launch. */
+  readonly ptcBootstrap?: string
 }
 
 function runtimeResources(): RuntimeResources {
@@ -196,7 +199,12 @@ function runtimeResources(): RuntimeResources {
     ?? (development ? join(app.getAppPath(), '.desktop-build', 'development', 'project') : join(app.getAppPath(), 'tomato'))
   return {
     node, nodeBin, pnpm, tomato,
-    ...(development ? {} : { releaseOverlay: join(process.resourcesPath, 'release-profile.patch.yml') }),
+    ...(development ? {} : {
+      releaseOverlay: join(process.resourcesPath, 'release-profile.patch.yml'),
+      // The program worker runs under the file policy, which refuses the sealed archive,
+      // so its bootstrap ships as a real file beside the runtime instead.
+      ptcBootstrap: join(process.resourcesPath, 'runtime', 'ptc', 'process.mjs'),
+    }),
   }
 }
 
@@ -610,10 +618,35 @@ async function main(): Promise<void> {
           TOMATO_DESKTOP_RELEASE_OVERLAY: resources.releaseOverlay,
           TOMATO_PROTECTED_READ_ROOTS: JSON.stringify([app.getAppPath()]),
         }),
+        ...(resources.ptcBootstrap === undefined ? {} : { TOMATO_PTC_BOOTSTRAP: resources.ptcBootstrap }),
       }, onFailure,
       primaryRuntime,
       resources, (next) => { platformView.setSession(next) },
       (stream, chunk) => { diagnostics.write('host', `${stream}: ${chunk.trimEnd()}`) })
+    /**
+     * Ask the Host's IM token route to mint the shared `imMcpToken` credential.
+     *
+     * The `tomato-im-token` plugin only exchanges the desktop session for a
+     * service JWT when a request reaches `/api/imtoken`; the shell owns that
+     * session and forwards it as `x-tomato-session`. Failure stays non-fatal: a
+     * profile without the plugin answers 404, and the MCP rows wait for the
+     * credential instead of failing their startup.
+     */
+    const primeImServiceToken = (): void => {
+      if (hostUrl === undefined || hostCookie === undefined) return
+      const sessionId = welcomeBackend?.account.sessionId()
+      if (sessionId === undefined) return
+      void fetch(new URL('/api/imtoken', hostUrl), {
+        headers: { cookie: hostCookie, 'x-tomato-session': sessionId },
+      }).then(async (response) => {
+        if (!response.ok && response.status !== 404) {
+          const body = (await response.text()).slice(0, 160)
+          diagnostics.write('warn', `im token refresh: HTTP ${String(response.status)} ${body}`)
+        }
+      }).catch((error: unknown) => {
+        diagnostics.write('warn', `im token refresh failed: ${error instanceof Error ? error.message : String(error)}`)
+      })
+    }
     return {
       start: async () => {
         const ready = await host.start()
@@ -635,9 +668,17 @@ async function main(): Promise<void> {
         stopAccount?.()
         const accountBackend = welcomeBackend.account
         host.publishSession(accountBackend.sessionId())
+        primeImServiceToken()
+        // The account backend may still be restoring its stored session when the
+        // Host turns ready; a few delayed retries cover that window without
+        // polling for the life of the process.
+        for (const delayMs of [2_000, 10_000, 30_000]) {
+          setTimeout(() => { if (!quitting) primeImServiceToken() }, delayMs)
+        }
         stopAccount = accountBackend.watch((state) => {
           if (quitting) return
           host.publishSession(accountBackend.sessionId())
+          primeImServiceToken()
           if (welcomeWindow !== undefined && !welcomeWindow.isDestroyed()) welcomeWindow.webContents.send(WELCOME_IPC.state, state)
           const attempt = state.attempt
           // The Feishu sign-in runs in its own Electron window, which the auth backend
@@ -1278,6 +1319,15 @@ async function main(): Promise<void> {
       messages: () => currentDesktopLocale().messages,
       restartApplication: () => { app.relaunch(); quitWithoutConfirmation() },
     }),
+    ...darwin ? [{
+      label: currentDesktopLocale().messages.toggleCuaLive,
+      accelerator: 'CommandOrControl+Shift+L',
+      click: () => {
+        if (mainWindow !== undefined && !mainWindow.isDestroyed()) {
+          mainWindow.webContents.send(DESKTOP_IPC.cuaLiveToggleRequested)
+        }
+      },
+    } satisfies MenuItemConstructorOptions] : [],
     { type: 'separator' },
     ...hideCommands,
     { role: 'quit', ...(darwin ? { label: currentDesktopLocale().messages.quitApplication }
@@ -1295,6 +1345,14 @@ async function main(): Promise<void> {
     tray?.relabel()
   }
   refreshApplicationMenu()
+  const cuaLiveShortcut = darwin
+    ? registerCuaLiveShortcut(() => {
+      if (mainWindow !== undefined && !mainWindow.isDestroyed()) {
+        mainWindow.webContents.send(DESKTOP_IPC.cuaLiveToggleRequested)
+      }
+    })
+    : undefined
+  app.on('will-quit', () => { cuaLiveShortcut?.dispose() })
   const trayIconPath = development ? join(app.getAppPath(), 'resources', 'tray-windows.ico') : join(process.resourcesPath, 'tray.ico')
   if (process.platform === 'win32') {
     // The tray is the way back to a hidden window; without it, relaunching the application still focuses it.

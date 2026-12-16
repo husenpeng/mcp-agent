@@ -1,6 +1,7 @@
 /** Prepare the macOS Computer Use helper for an unsigned Desktop package. */
 import { spawn } from 'node:child_process'
-import { rename, rm } from 'node:fs/promises'
+import { constants } from 'node:fs'
+import { access, rename, rm } from 'node:fs/promises'
 import { join, resolve } from 'node:path'
 import { parseArgs } from 'node:util'
 import { CUA_APPLICATION, readCuaApplication } from '../../../scripts/cua-helper/payload.ts'
@@ -59,6 +60,28 @@ export async function prepareCuaHelper(options: PrepareCuaHelperOptions): Promis
   await rm(bin, { recursive: true, force: true })
   await rename(staging, bin)
   return join(bin, `darwin-${options.architecture}`, bundle, CUA_APPLICATION)
+}
+
+/**
+ * Require one architecture's packaged helper before a Desktop build consumes it.
+ *
+ * A signed build stages the helper from CI instead of compiling it here, so a
+ * missing stage would otherwise ship an installer whose Computer Use provider
+ * fails on first launch with "helper application is missing from …" — the
+ * service then never registers and the Client cannot read application icons.
+ * @param options - Provider location and Desktop target architecture.
+ * @returns Absolute path of the packaged helper executable.
+ * @throws When the receipt or the executable is absent or not executable.
+ */
+export async function assertCuaHelperPayload(options: {
+  packageRoot: string
+  architecture: CuaHelperArchitecture
+}): Promise<string> {
+  const directory = join(options.packageRoot, 'native', 'bin', `darwin-${options.architecture}`)
+  const { bundle } = readCuaApplication(directory)
+  const executable = join(directory, bundle, CUA_APPLICATION, 'Contents', 'MacOS', 'tomato-cua-native')
+  await access(executable, constants.X_OK)
+  return executable
 }
 
 if (isEntry(import.meta.url)) {

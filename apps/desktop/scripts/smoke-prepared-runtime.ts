@@ -8,6 +8,7 @@ import { runtimeArchivePath } from '../../desktop-host/src/office-engine.ts'
 import { desktopNodeEnvironment } from '../src/node-environment.ts'
 import type { DesktopRuntimeDescriptor } from '../src/runtime-tree.ts'
 import { scrubWindowsSigningEnvironment } from './windows-sign.mjs'
+import { probePtcBootstrap } from './ptc-bootstrap-probe.ts'
 import { smokeDesktopRuntime } from './smoke-runtime.ts'
 import { verifyRuntimeArchive } from './verify-runtime-archive.ts'
 
@@ -17,7 +18,8 @@ import { verifyRuntimeArchive } from './verify-runtime-archive.ts'
  * @param node Target Electron executable.
  * @param resourcesRuntime External runtime directory beside the archive.
  * @param descriptor Runtime descriptor already verified against the selected target, which may differ from the build host.
- * @returns Resolves after archive integrity, payload checks, Host startup, Office conversion and teardown.
+ * @returns Resolves after archive integrity, the program-worker bootstrap probe, payload checks,
+ * Host startup, Office conversion and teardown.
  */
 export async function smokePreparedRuntime(
   root: string, node: string, resourcesRuntime: string, descriptor: DesktopRuntimeDescriptor,
@@ -27,7 +29,12 @@ export async function smokePreparedRuntime(
     NARB_NATIVE_CACHE_DIR: cache, NARB_DISABLE_NATIVE_CACHE: '0' }
   try {
     const archive = runtimeArchivePath(root)
-    if (archive !== undefined) await verifyRuntimeArchive(archive, descriptor)
+    if (archive !== undefined) {
+      await verifyRuntimeArchive(archive, descriptor)
+      // The confined program worker cannot read the archive it would otherwise load from.
+      // The denial belongs to the target's profile language, not the build host's.
+      await probePtcBootstrap({ executable: node, archive, bootstrap: join(resourcesRuntime, 'ptc', 'process.mjs'), platform: descriptor.platform })
+    }
     const { stdout } = await promisify(execFile)(node, [
       '--expose-internals', resolve(import.meta.dirname, '../tests/fixtures/runtime-payload-smoke.mjs'), root, resourcesRuntime,
     ], { timeout: 120_000, windowsHide: true,

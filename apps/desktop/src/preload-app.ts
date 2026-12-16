@@ -54,6 +54,13 @@ function createProductApi(): TomatoDesktopProductApi {
         return () => { ipcRenderer.off(DESKTOP_IPC.systemMonitorChanged, handle) }
       },
     },
+    cuaLive: {
+      subscribeToggle: (listener) => {
+        const handle = (): void => { listener() }
+        ipcRenderer.on(DESKTOP_IPC.cuaLiveToggleRequested, handle)
+        return () => { ipcRenderer.off(DESKTOP_IPC.cuaLiveToggleRequested, handle) }
+      },
+    },
     remote: {
       status: () => ipcRenderer.invoke(DESKTOP_IPC.remoteStatus) as Promise<DesktopRemoteState>,
       start: () => ipcRenderer.invoke(DESKTOP_IPC.remoteStart) as Promise<DesktopRemoteState>,

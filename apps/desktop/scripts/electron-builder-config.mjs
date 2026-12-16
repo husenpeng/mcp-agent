@@ -168,6 +168,9 @@ export function createElectronBuilderConfig(
     asarUnpack: unpack,
     extraResources: [
       { from: buildPaths.runtime, to: 'runtime' },
+      // The program worker starts under the file policy, which refuses the sealed archive it
+      // would otherwise load from, so its self-contained bootstrap ships beside the runtime.
+      { from: join(buildPaths.tomato, 'node_modules', '@tomato', 'ptc-runtime-node', 'lib', 'process.js'), to: 'runtime/ptc/process.mjs' },
       // Release-owned profile overlay: packaged applications keep the GUI orientation and drop the
       // implementation-checkout context, whose runtime ships no documentation or source.
       { from: fileURLToPath(new URL('../resources/release-profile.patch.yml', import.meta.url)), to: 'release-profile.patch.yml' },

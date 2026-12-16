@@ -164,7 +164,7 @@ macOS 上自定义菜单保留 Electron 的标准 Window 菜单及应用隐藏�
 
 ### 运行时与插件激活
 
-密封运行时只携带会执行的内容。[`runtime-file-policy.ts`](scripts/runtime-file-policy.ts) 在封存前省略声明文件、source map、构建缓存、其他平台的包依赖，以及每个 harness 包的 README/CHANGELOG、翻译元数据、`src/` 与 `native/tests/`；[`verify-runtime-archive.ts`](scripts/verify-runtime-archive.ts) 拒绝任何被省略类别进入 ASAR。打包应用把自己的归档路径作为 `TOMATO_PROTECTED_READ_ROOTS` 传入，因此 `@tomato/fs-sandbox` 在所有模式下拒绝对其观察，macOS Seatbelt 或 Linux `bwrap` 对 shell 命令遮蔽它；[`release-profile.patch.yml`](resources/release-profile.patch.yml) 在 profile 层之后应用，使 `harness-dev-context` 保留 Web GUI 定位而不指名实现 checkout。未打包启动不带这些内容。
+密封运行时只携带会执行的内容。[`runtime-file-policy.ts`](scripts/runtime-file-policy.ts) 在封存前省略声明文件、source map、构建缓存、其他平台的包依赖，以及每个 harness 包的 README/CHANGELOG、翻译元数据、`src/` 与 `native/tests/`；[`verify-runtime-archive.ts`](scripts/verify-runtime-archive.ts) 拒绝任何被省略类别进入 ASAR。打包应用把自己的归档路径作为 `TOMATO_PROTECTED_READ_ROOTS` 传入，因此 `@tomato/fs-sandbox` 在所有模式下拒绝对其观察，macOS Seatbelt 或 Linux `bwrap` 对 shell 命令遮蔽它；[`release-profile.patch.yml`](resources/release-profile.patch.yml) 在 profile 层之后应用，使 `harness-dev-context` 保留 Web GUI 定位而不指名实现 checkout。受限调用启动的程序 worker 因此从归档之外的 `runtime/ptc/process.mjs` 加载自包含引导，而不是从归档里解析；[`ptc-bootstrap-probe.ts`](scripts/ptc-bootstrap-probe.ts) 在打包 smoke 中以同一拒读规则启动该文件，使回退到归档内引导的构建直接失败。未打包启动不带这些内容。
 
 签名资源中的 `resources/app.asar/tomato/desktop-runtime.json` 绑定 shell 版本、Electron 的 Node 版本、平台、架构、共享包版本和最终文件清单。启动读取元数据，并检查共享包记录。发布 schema、shell 版本、目标兼容性和文件完整性在打包时验证。只有出现打包校验与实际 Host 诊断无法充分解释的具体安装故障，才重新引入启动时的发布信息比较。首次启动不会把核心包复制到 profile 存储或通过 pnpm 安装核心包。
 

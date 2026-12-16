@@ -60,7 +60,7 @@ Configure the provider row after its required services are available:
 | `maxPendingCalls` | `128` | Maximum simultaneous host binding calls |
 | `stopGraceMs` | `3,000` | Time to wait for cooperative stop acknowledgment before terminating the process |
 | `graceMs` | `3,000` | Managed termination and output-drain grace |
-| `launch` | Local carrier | Explicit `{ kind: "node-script", executable, bootstrapPath? }` or `{ kind: "embedded", executable }` in the subprocess world |
+| `launch` | Local carrier | Explicit `{ kind: "node-script", executable, bootstrapPath? }` or `{ kind: "embedded", executable }` in the subprocess world; when omitted, `TOMATO_PTC_BOOTSTRAP` names the real file a packaged shell ships outside its sealed archive |
 
 The [configuration catalog](../../../docs/config-catalog.md#tomatoptc-runtime-node) defines accepted config fields. `resolve(request)` defaults cwd to the sandbox policy workspace root and supplies the numeric or null deadline choice and execution policy; `run(spec)` accepts those resolved inputs and does not fill missing values.
 
