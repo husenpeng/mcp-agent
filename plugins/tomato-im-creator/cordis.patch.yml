@@ -2,10 +2,14 @@
 - insert:
     - id: tomato-im-creator
       name: '@tomato/mcp-client'
+      inject: ['credentials']
       config:
         serverName: im-creator
         transport: streamable-http
-        url: !!js `${process.env.TOMATO_IM_MCP_BASE_URL ?? 'https://test.tomatoai.vip'}/api/v1/im-mcp/creator`
+        url: !!js (process.env.IM_MCP_BASE_URL ?? ((process.env.IM_BFF_BASE_URL ?? process.env.TOMATO_IM_MCP_BASE_URL ?? 'https://test.tomatoai.vip') + '/api/v1/im-mcp')) + '/creator/'
         headers:
           Authorization: 'Bearer ${credential:imMcpToken}'
-        failOnStartupError: true
+        expandTemplates: true
+        # 令牌由 tomato-im-token 在桌面会话可用后写入；首次连接前没有 token 是正常状态，
+        # 行应停在等待凭据而不是启动即失败（凭据更新会自动重连）。
+        failOnStartupError: false

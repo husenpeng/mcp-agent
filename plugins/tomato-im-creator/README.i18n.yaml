@@ -1,0 +1,10 @@
+# Bilingual-pair consistency record for README.md (docs/i18n/README.md): per heading
+# section, a hash of its English and Chinese blocks outside code blocks and generated regions.
+# After editing either side, bring the other along and re-record with:
+#   pnpm run verify-translation-pairing --write plugins/tomato-im-creator/README.md
+/tomato-im-creator:
+  en: e8f88ac42325f686
+  zh: 8c98da163c5fffd5
+/tomato-im-creator/local-development:
+  en: 0d53b0756c2c77a8
+  zh: f86c9156ebb6a291

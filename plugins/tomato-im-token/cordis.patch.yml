@@ -4,6 +4,7 @@
       name: tomato-im-token
       config:
         # Company BFF 源；TOMATO_WEB_URL 由 Desktop 外壳注入（bootstrap-only，不能来自 .env）
-        baseUrl: !!js process.env.TOMATO_WEB_URL ?? ''
+        # IM_BFF_BASE_URL 指向本地 BFF（联调）；未设置时沿用桌面壳注入的 TOMATO_WEB_URL
+        baseUrl: !!js process.env.IM_BFF_BASE_URL ?? process.env.TOMATO_WEB_URL ?? ''
         refreshIntervalMs: 600000
         expirySkewMs: 60000

@@ -1,0 +1,17 @@
+<svg width="36" height="36" viewBox="0 0 36 36" fill="none" xmlns="http://www.w3.org/2000/svg">
+  <defs>
+    <linearGradient id="creator-lens" x1="7" y1="7" x2="24" y2="25" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#3E7BFA"/>
+      <stop offset="1" stop-color="#2FC8D6"/>
+    </linearGradient>
+    <clipPath id="creator-inside">
+      <circle cx="15.8" cy="15.4" r="6.3"/>
+    </clipPath>
+  </defs>
+  <circle cx="15.8" cy="15.4" r="7.6" stroke="url(#creator-lens)" stroke-width="2.8"/>
+  <g clip-path="url(#creator-inside)">
+    <circle cx="15.8" cy="13.2" r="2.7" fill="url(#creator-lens)"/>
+    <path d="M11.2 21.6C11.8 18.9 13.6 17.3 15.8 17.3C18 17.3 19.8 18.9 20.4 21.6Z" fill="url(#creator-lens)"/>
+  </g>
+  <path d="M21.5 21.2L26.3 26" stroke="url(#creator-lens)" stroke-width="3.2" stroke-linecap="round"/>
+</svg>

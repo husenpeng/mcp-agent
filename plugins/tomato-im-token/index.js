@@ -18,8 +18,8 @@ export function apply(ctx, rawConfig = {}) {
     const { token, expiresAt } = await fetchToken(config, state.sessionId)
     state.token = token
     state.expiresAt = expiresAt * 1000
-    // 写入共享 credential；名称必须与两个 MCP 行里的 ${credential:imMcpToken} 一致
-    await ctx.credentials.modifyRecord('imMcpToken', { token, expiresAt })
+    // 写入共享 credential reference；名称必须与两个 MCP 行里的 ${credential:imMcpToken} 一致
+    await ctx.credentials.set('imMcpToken', token)
     return token
   }
 

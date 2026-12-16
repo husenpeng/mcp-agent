@@ -1,13 +1,14 @@
 {
   "name": "tomato-im-token",
   "version": "0.1.0",
-  "description": "宿主侧令牌刷新：用桌面会话向 company BFF 换 im_service 用户级短期 JWT，写入共享 credential 供 im-feishu / im-creator 两个 MCP 使用。",
+  "icon": "./icon.svg",
+  "description": "让飞书和达人功能共用你的登录状态，并自动续期。",
   "keywords": ["tomato-plugin", "im", "mcp", "token"],
   "license": "MIT",
   "type": "module",
   "main": "index.js",
   "exports": { ".": "./index.js", "./package.json": "./package.json" },
-  "files": ["index.js", "cordis.patch.yml", "src/", "README.md"],
+  "files": ["icon.svg", "index.js", "cordis.patch.yml", "src/", "README.md"],
   "tomato": { "bundle": { "patch": "./cordis.patch.yml" } },
   "peerDependencies": { "@tomato/cordis": "*", "@tomato/tools": "*" }
 }

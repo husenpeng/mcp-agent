@@ -1,7 +1,17 @@
 # tomato-im-creator
 
-把 im_service 的 `/mcp/creator` 接入 Harness，暴露 `kol_history_query` 与 `creator_upstream_call`（只读）。
-鉴权 `Authorization: Bearer ${credential:imMcpToken}`，与 `tomato-im-feishu` 共用同一枚短期 JWT。
+English | [中文](README.zh.md)
 
-默认映射到测试环境 BFF `https://test.tomatoai.vip/api/v1/im-mcp/creator`；
-可用 `TOMATO_IM_MCP_BASE_URL` 覆盖（只写 origin，不含路径）（im_service 的 MCP 基址）。
+Find creators from the conversation.
+
+- Query creators by criteria and see their past collaborations
+- Read creator data from the marketing back office
+- Every query is read-only and changes no data
+
+Results follow your own account permissions; the sign-in is shared with the Feishu features.
+
+## Local development
+
+- `IM_BFF_BASE_URL`: the front-end BFF origin (locally `http://127.0.0.1:3000`). When `IM_MCP_BASE_URL` is unset, the MCP row builds `…/api/v1/im-mcp/<mount>` from it; the token row exchanges it for a JWT.
+- `IM_MCP_BASE_URL`: the MCP root of im_service (locally `http://127.0.0.1:8013/mcp`). When set, the MCP client connects to im_service directly (`…/mcp/<mount>/`) and bypasses the BFF login middleware; the BFF only exchanges the token.
+- With none of the three variables set, the remote `https://test.tomatoai.vip` is used.
