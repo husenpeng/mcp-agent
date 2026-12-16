@@ -2,6 +2,7 @@
   "name": "@local/tomato-tester-preset",
   "version": "1.0.0",
   "private": true,
+  "icon": "./icon.svg",
   "description": "Tester agent preset: a child agent that runs the checks deciding whether a change is done and reports what it observed.",
   "type": "module",
   "tomato": {

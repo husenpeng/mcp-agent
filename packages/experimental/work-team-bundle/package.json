@@ -2,6 +2,7 @@
   "name": "@tomato/work-team-bundle",
   "description": "Optional Work Team layer: persistent supervisor-led agent group chats with Superagent execution and conversational configuration",
   "version": "0.2.2-rc.6",
+  "icon": "./icon.svg",
   "publishConfig": {
     "access": "public"
   },
@@ -24,6 +25,7 @@
     "./package.json": "./package.json"
   },
   "files": [
+    "icon.svg",
     "locale/*.json",
     "lib/index.js",
     "cordis.patch.yml",

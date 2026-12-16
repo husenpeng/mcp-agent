@@ -1,6 +1,7 @@
 {
   "name": "tomato-campaign",
   "version": "0.2.2",
+  "icon": "./icon.svg",
   "description": "达人营销活动工作台：把 client-monorepo 的 campaign / outreach 业务接进 Tomato Harness（同源 BFF 代理 + 工具 + skill + 前端面板）。",
   "keywords": [
     "tomato-plugin",
@@ -18,6 +19,7 @@
     "./package.json": "./package.json"
   },
   "files": [
+    "icon.svg",
     "index.js",
     "client.js",
     "cordis.patch.yml",
