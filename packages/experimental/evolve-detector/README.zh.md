@@ -43,7 +43,7 @@ kind: "package-reference"
 
 ### 读取 issue
 
-一条 issue 是一个失败身份加上它的复发情况：工具失败，或中断异常（`error`、`max-tokens`、`orphaned`，以及 `hook` 取消）。身份保留来源、工具、结构化错误码与归一化细节——数字、引号内名字、路径、字体族名、Figma 样式 setter 都变成占位符——因此一个覆盖多种原因的码（`INTERNAL`、`CAPABILITY_MISSING`）仍会分出不同的行。工具失败在同一 Session 第二次出现、或在窗口内跨两个 Session 出现时开行；中断异常首次出现即开行。之后状态沿 `tracking → open` 变化。另外两个状态是人通过 `/evolve` 给出的判定：标记 `fixed` 之后再次出现转为 `regression`；标记 `ignored` 之后仍累计出现次数与引用，但不再重新打开。无论此前是什么状态，超过 `issueWindowHours` 的行都会作为 `tracking` 重新开始。`renderIssues` 打印某个 workspace 的 open 与 regression 行；`renderFixPrompt` 把一条行渲染成修复会话的首条用户消息，client 无需自行拼装 issue 即可发起该会话。两者围绕数据的文案是中文；工具名、错误码与归一化细节保持原样。
+一条 issue 是一个失败身份加上它的复发情况：工具失败、中断异常（`error`、`max-tokens`、`orphaned`，以及 `hook` 取消），或插件自身一次失败的运行（`runtime`）。身份保留来源、工具、结构化错误码与归一化细节——数字、引号内名字、路径、字体族名、Figma 样式 setter 都变成占位符——因此一个覆盖多种原因的码（`INTERNAL`、`CAPABILITY_MISSING`）仍会分出不同的行。工具失败在同一 Session 第二次出现、或在窗口内跨两个 Session 出现时开行；中断异常首次出现即开行。之后状态沿 `tracking → open` 变化。另外两个状态是人通过 `/evolve` 给出的判定：标记 `fixed` 之后再次出现转为 `regression`；标记 `ignored` 之后仍累计出现次数与引用，但不再重新打开。无论此前是什么状态，超过 `issueWindowHours` 的行都会作为 `tracking` 重新开始。`renderIssues` 打印某个 workspace 的 open 与 regression 行；`renderFixPrompt` 把一条行渲染成修复会话的首条用户消息，client 无需自行拼装 issue 即可发起该会话；调用方传入归属仓库时，它会写出该仓库，用于修复归属不在观测到失败的那个工作区的失败。两者围绕数据的文案是中文；工具名、错误码与归一化细节保持原样。
 
 ### 读取行
 

@@ -11,8 +11,8 @@
  * @module @tomato/evolve-detector/issues
  */
 
-/** Where an issue signature came from. */
-export type IssueSource = 'tool' | 'turn'
+/** Where an issue signature came from: a failed tool, an interrupted turn, or a plugin's own run. */
+export type IssueSource = 'tool' | 'turn' | 'runtime'
 
 /**
  * Lifecycle of one issue row. `tracking` is the state before the recurrence
@@ -183,9 +183,34 @@ export function normalizeIssueDetail(message: string, maxChars = DEFAULT_BOUNDS.
  * @returns the global signature.
  */
 export function issueSignatureOf(event: IssueEvent): string {
-  const scope = event.source === 'tool' ? event.tool.trim() : 'turn'
+  // A tool failure is scoped by the tool name; the other sources are scoped by
+  // their own kind, so a runtime failure never merges into a turn anomaly.
+  const scope = event.source === 'tool' ? event.tool.trim() : event.source
   const code = event.code.trim() === '' ? 'text' : event.code.trim()
   return `${event.source}:${scope}:${code}:${normalizeIssueDetail(event.message)}`
+}
+
+/**
+ * Code-level origin of one issue row, for lines a tool or a model reads.
+ * @param row - stored issue row.
+ * @returns the tool name for a tool failure, or the source kind.
+ */
+function issueScope(row: IssueRow): string {
+  return row.source === 'tool' ? row.tool : row.source
+}
+
+/**
+ * Human-facing origin of one issue row, for the fix prompt a person reads.
+ * @param row - stored issue row.
+ * @returns the tool name for a tool failure, or the kind's Chinese label.
+ */
+export function issueSourceLabel(row: IssueRow): string {
+  switch (row.source) {
+    case 'tool': return row.tool
+    case 'turn': return '轮次中断'
+    case 'runtime':
+      return '插件运行期'
+  }
 }
 
 /**
@@ -274,7 +299,7 @@ export function issueVisible(state: IssueState): boolean {
  * @returns the rendered line.
  */
 export function renderIssueLine(row: IssueRow): string {
-  const scope = row.source === 'tool' ? row.tool : 'turn'
+  const scope = issueScope(row)
   const code = row.code === '' ? '' : ` · ${row.code}`
   const state = row.state === 'regression' ? ' · 复发' : ''
   return `${scope}${code} · ${row.detail} · ${String(row.count)} 次 / ${String(row.sessions.length)} 个会话${state}`
@@ -293,7 +318,7 @@ export function renderIssueNarrativeInput(rows: readonly IssueRow[], limit: numb
     .slice(0, limit)
   if (visible.length === 0) return ''
   const blocks = visible.map((row) => {
-    const scope = row.source === 'tool' ? row.tool : 'turn'
+    const scope = issueScope(row)
     return [
       `signature: ${row.signature}`,
       `source: ${row.source} · tool: ${scope} · code: ${row.code === '' ? '-' : row.code}`,
@@ -329,14 +354,16 @@ export function renderIssuePromptLines(rows: readonly IssueRow[], limit: number)
  * curator recorded it, then what the fix Session should do. The text is
  * Chinese because a person reads it in the composer before the Session starts.
  * @param row - the issue row to fix.
+ * @param owner - repository that owns the fix, when the caller attributes it
+ * away from the workspace the failure was observed in.
  * @returns the prompt text.
  */
-export function renderFixPrompt(row: IssueRow): string {
+export function renderFixPrompt(row: IssueRow, owner?: string): string {
   const lines = [
     '这是一条由系统自动整理的待修复 issue，请在它所属的工作区内定位根因并修复。',
     '',
     `签名：${row.signature}`,
-    `来源工具：${row.source === 'tool' ? row.tool : '轮次中断'}`,
+    `来源工具：${issueSourceLabel(row)}`,
     `错误码：${row.code === '' ? '-' : row.code}`,
     `归一化详情：${row.detail}`,
     `最近一次错误消息：${row.lastMessage}`,
@@ -346,7 +373,7 @@ export function renderFixPrompt(row: IssueRow): string {
   if (row.title !== undefined) lines.push(`标题：${row.title}`)
   if (row.suspectedCause !== undefined) lines.push(`疑似原因：${row.suspectedCause}`)
   if (row.suggestedFix !== undefined) lines.push(`建议修复：${row.suggestedFix}`)
-  const workspace = row.workspaces.at(-1) ?? '未知'
+  const workspace = owner ?? row.workspaces.at(-1) ?? '未知'
   lines.push(
     '',
     `请在该 issue 所属的工作区（${workspace}）定位根因并修复；修复后简述改动内容与验证方式。若以上信息不足以定位问题，请先说明还缺少哪些信息。`,

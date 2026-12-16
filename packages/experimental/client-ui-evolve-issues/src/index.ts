@@ -9,6 +9,7 @@ import type { IssueRow } from '@tomato/evolve-detector'
 import type { KvTable } from '@tomato/storage-domain'
 import type {} from '@tomato/storage-domain'
 import { Remote, TypertRemoteService } from '@tomato/typert-protocol'
+import z from '@tomato/schemastery'
 import type {
   IssueActionCode, IssueFixResult, IssueIgnoreResult, IssueListResult, IssueRequest, IssueViewItem,
 } from './types.ts'
@@ -20,16 +21,39 @@ export type {
 /** Most rows one list call returns, newest occurrence first. */
 export const MAX_LISTED_ISSUES = 50
 
+/** Deployment config for the issue worklist. */
+interface Config {
+  /**
+   * Repository every fix Session opens in. Empty keeps the workspace the
+   * failure was observed in, which is right only when that workspace owns the
+   * failing code; a desktop app's own defects belong to its source repository.
+   */
+  fixWorkspace: string
+}
+
 /** Read and decide the detector's visible issue rows over Remote. */
 export default class EvolveIssuesRemote extends TypertRemoteService {
   static inject = ['typert']
 
+  // Inline schema, not a generic annotation: the Loader reads the plugin's
+  // config type from this schema, and an annotated `z<Config>` hides it.
+  static Config = z.object({
+    fixWorkspace: z.string().default(''),
+  })
+
   /**
    * @param ctx - Host Context. `storageDomain` is read when present, so the
    * service also activates in a profile that never loads the detector.
+   * @param config - deployment attribution for fix Sessions.
    */
-  constructor(ctx: Context) {
+  constructor(ctx: Context, private readonly config: Config) {
     super(ctx, 'evolveIssues', { namespace: 'evolveIssues' })
+  }
+
+  /** Workspace a fix Session opens in: the attributed repository, else the row's own. */
+  private fixWorkspace(row: IssueRow): string {
+    const attributed = this.config.fixWorkspace.trim()
+    return attributed === '' ? row.workspaces.at(-1) ?? '' : attributed
   }
 
   /** The detector's issue table, or undefined while its domain is not open. */
@@ -106,6 +130,7 @@ export default class EvolveIssuesRemote extends TypertRemoteService {
     const row = this.visibleRow(table, request.signature)
     if (!('signature' in row)) return row
     await table.put(issueKey(request.signature), { ...row, state: 'fixed' })
-    return { ok: true, prompt: renderFixPrompt(row), workspacePath: row.workspaces.at(-1) ?? '' }
+    const workspacePath = this.fixWorkspace(row)
+    return { ok: true, prompt: renderFixPrompt(row, workspacePath === '' ? undefined : workspacePath), workspacePath }
   }
 }

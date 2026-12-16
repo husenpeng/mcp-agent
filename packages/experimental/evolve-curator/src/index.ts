@@ -26,10 +26,10 @@ import type {} from '@tomato/session-query'
 import type {} from '@tomato/system-prompt'
 import { deadline } from '@tomato/timeout'
 import {
-  EVOLVE_DOMAIN_NAME, issueKey, issueVisible, renderIssueLine, renderIssueNarrativeInput, renderIssuePromptLines,
-  renderScan, renderSkillTotals,
+  DEFAULT_ISSUE_WINDOW_HOURS, EVOLVE_DOMAIN_NAME, EVOLVE_ROW_BOUNDS, applyIssueEvent, issueKey, issueSignatureOf,
+  issueVisible, renderIssueLine, renderIssueNarrativeInput, renderIssuePromptLines, renderScan, renderSkillTotals,
 } from '@tomato/evolve-detector'
-import type { IssueRow, SkillStatsRow, UnresolvedRow } from '@tomato/evolve-detector'
+import type { IssueEvent, IssueRow, SkillStatsRow, UnresolvedRow } from '@tomato/evolve-detector'
 import z from '@tomato/schemastery'
 import { resolveTomatoHome } from '@tomato/home-paths'
 import { applyPlan, listSkills, writeAtomic } from './apply.ts'
@@ -170,6 +170,8 @@ export interface ConfigInput {
   issueMaxTokens?: number
   /** Most issue lines injected into the system prompt. Defaults to 10. */
   issueSummaryLines?: number
+  /** Workspace a failure this plugin raises is attributed to; empty attributes the triggering Session's workspace. Defaults to empty. */
+  ownerWorkspace?: string
 }
 
 /** The Loader-published form of {@link ConfigInput}, each field optionally a live reference. */
@@ -208,6 +210,8 @@ export interface Config {
   issueMaxTokens?: number | Volatile<number | undefined>
   /** Most issue lines injected into the system prompt. */
   issueSummaryLines?: number | Volatile<number | undefined>
+  /** Workspace a failure this plugin raises is attributed to. */
+  ownerWorkspace?: string | Volatile<string | undefined>
 }
 
 /** Schemastery config for Loader defaults and generated configuration docs. */
@@ -229,6 +233,7 @@ export const Config: z<ConfigInput, Config> = z.object({
   maxIssues: z.number().step(1).min(1).default(DEFAULT_MAX_ISSUES).volatile(),
   issueMaxTokens: z.number().step(1).min(1).default(DEFAULT_ISSUE_MAX_TOKENS).volatile(),
   issueSummaryLines: z.number().step(1).min(1).default(DEFAULT_ISSUE_SUMMARY_LINES).volatile(),
+  ownerWorkspace: z.string().default('').volatile(),
 })
 
 /** Read one field Loader publishes as a live reference or a direct caller passes plain. */
@@ -424,10 +429,51 @@ export class EvolveCuratorService extends Service {
       if (profileDue && !controller.signal.aborted) {
         await this.consolidateProfile(candidate.session, candidate.workspacePath, controller.signal)
       }
+    } catch (error: unknown) {
+      // A new turn cancels this run by design, so its abort ends the run like a
+      // completed pass; anything else is a real failure this plugin owns.
+      if (!controller.signal.aborted) await this.reportFailure(candidate, error)
     } finally {
       this.running = false
       this.runController = undefined
     }
+  }
+
+  /**
+   * Record one failed idle run as an issue row and a warning, so the failure
+   * reaches the worklist instead of the process-wide fatal handler.
+   * @param candidate - the Session and turn that armed this run.
+   * @param error - the failure the run stopped on.
+   */
+  private async reportFailure(candidate: IdleCandidate, error: unknown): Promise<void> {
+    const message = error instanceof Error ? error.message : String(error)
+    this.ctx.logger.warn(`evolve-curator: idle run failed: ${message}`)
+    const table = this.ctx.get('storageDomain')?.get(EVOLVE_DOMAIN_NAME)?.table('issues')
+    if (table === undefined) return
+    const owner = current(this.config.ownerWorkspace)?.trim()
+    const event: IssueEvent = {
+      tool: '',
+      code: 'RUN_FAILED',
+      message,
+      source: 'runtime',
+      sessionId: candidate.session.id,
+      turn: candidate.turn,
+      // One failure opens the row: a run that threw is not a statistic to keep
+      // tracking until it recurs.
+      anomaly: true,
+      at: Date.now(),
+      workspacePath: owner === undefined || owner === '' ? candidate.workspacePath : owner,
+    }
+    const signature = issueSignatureOf(event)
+    const row = applyIssueEvent(
+      table.get(issueKey(signature)) as IssueRow | undefined,
+      event,
+      signature,
+      // The detector owns the recurrence window; a runtime failure follows it.
+      DEFAULT_ISSUE_WINDOW_HOURS * 3600_000,
+      EVOLVE_ROW_BOUNDS,
+    )
+    await table.put(issueKey(signature), row)
   }
 
   /** Resolve the model route: the explicit config, else the Session's last request header. */

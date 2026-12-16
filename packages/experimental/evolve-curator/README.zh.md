@@ -52,6 +52,7 @@ kind: "package-reference"
 | `maxIssues` | `8` | 一次 issue 正文请求最多携带的 open issue 数 |
 | `issueMaxTokens` | `900` | 每次 issue 正文调用的输出 token 上限 |
 | `issueSummaryLines` | `10` | system prompt 中 issue 段最多列出的行数 |
+| `ownerWorkspace` | 空 | 本插件自身失败所归属的工作区；留空则归属触发它的会话工作区 |
 
 ### 命令
 
@@ -86,7 +87,7 @@ kind: "package-reference"
 <details>
 <summary>实现细节——点击展开</summary>
 
-服务监听 `session/event`：`turn/start` 中止运行中的调用并丢弃待触发的定时；最后一个 `turn/end` 为该 Session 的工作区装上空闲定时器。定时器触发时若无 turn 在飞，每 `minIntervalHours` 到期一次策展运行，每 `profileIntervalHours` 到期一次画像整合。一次运行读取检测器中该工作区的 `unresolved` 行，按签名聚合最新在前，连同作用域现有 skill 一起渲染，发起一次流式调用，其回复解析为操作；命名了请求未展示的 skill 的操作被丢弃，add 除外。计划被应用，运行以 `plugin:evolve-curator/run` 记录，含路由、输入、回复与结果；每个新增 skill 在 `plugin:evolve-curator/candidates` 中公告。同一窗口把尚无正文、或复发次数已超过上次正文的 open issue 放进一次有界请求，把模型写出的中文标题、疑似原因与建议修复写回这些行，并记录 `plugin:evolve-curator/issues`。画像运行优先读取 `ctx.memory` 中生效的 `profile` 记忆（当已挂载时）以及窗口内的真实用户消息，要求四个固定段，写入前校验大小与段序，把旧文本备份到 `user-profile.md.bak`，并记录 `plugin:evolve-curator/profile`。当 `user-profile.md` 缺失或仅含空白占位时，system prompt 段落与 `/evolve profile` 直接从 `ctx.memory` 的生效画像记录实时合成有界的 Core Profile。模型路由在 `provider`/`model` 都设置时取之，否则取触发 Session 的最后一个 `request/header`。
+服务监听 `session/event`：`turn/start` 中止运行中的调用并丢弃待触发的定时；最后一个 `turn/end` 为该 Session 的工作区装上空闲定时器。定时器触发时若无 turn 在飞，每 `minIntervalHours` 到期一次策展运行，每 `profileIntervalHours` 到期一次画像整合。被新回合取消的运行按正常结束处理：取消是调度在工作，不是失败；其余失败记一条 warning，并写成一条 `runtime` issue（设置 `ownerWorkspace` 时归属该工作区），让失败进入待修复清单，而不是触发 host 的致命退出。一次运行读取检测器中该工作区的 `unresolved` 行，按签名聚合最新在前，连同作用域现有 skill 一起渲染，发起一次流式调用，其回复解析为操作；命名了请求未展示的 skill 的操作被丢弃，add 除外。计划被应用，运行以 `plugin:evolve-curator/run` 记录，含路由、输入、回复与结果；每个新增 skill 在 `plugin:evolve-curator/candidates` 中公告。同一窗口把尚无正文、或复发次数已超过上次正文的 open issue 放进一次有界请求，把模型写出的中文标题、疑似原因与建议修复写回这些行，并记录 `plugin:evolve-curator/issues`。画像运行优先读取 `ctx.memory` 中生效的 `profile` 记忆（当已挂载时）以及窗口内的真实用户消息，要求四个固定段，写入前校验大小与段序，把旧文本备份到 `user-profile.md.bak`，并记录 `plugin:evolve-curator/profile`。当 `user-profile.md` 缺失或仅含空白占位时，system prompt 段落与 `/evolve profile` 直接从 `ctx.memory` 的生效画像记录实时合成有界的 Core Profile。模型路由在 `provider`/`model` 都设置时取之，否则取触发 Session 的最后一个 `request/header`。
 
 </details>
 
