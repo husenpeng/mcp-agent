@@ -50,4 +50,11 @@ export const CuaConfigFields = {
   graceMs: Schema.number().step(1).min(1).max(2 ** 31 - 1).default(3000),
   maxElements: Schema.number().step(1).min(1).max(10000).default(2000),
   maxDepth: Schema.number().step(1).min(1).max(100).default(25),
+  driverProvider: Schema.string().min(1),
+  driverModel: Schema.string().min(1),
+  driverMaxTurns: Schema.number().step(1).min(1).max(100).default(20),
+  driverMaxDurationMs: Schema.number().step(1).min(5000).max(1_800_000).default(120_000),
+  driverMaxTokens: Schema.number().step(1).min(1000).max(2_000_000).default(60_000),
+  driverMaxOutputTokens: Schema.number().step(1).min(100).max(8192).default(600),
+  driverWindowWaitMs: Schema.number().step(1).min(0).max(60_000).default(5000),
 }

@@ -52,7 +52,11 @@ export async function prepareImages(
   for (const message of messages) {
     for (const ref of imageRefs(message.content)) {
       if (!versions.has(ref.attachmentId)) {
-        versions.set(ref.attachmentId, await attachments.readImageRequest(ref, resolveRequestImageTarget(model, ref), signal))
+        const transient = typeof attachments.readTransientImageRequest === 'function'
+          ? attachments.readTransientImageRequest(ref)
+          : undefined
+        versions.set(ref.attachmentId, transient
+          ?? await attachments.readImageRequest(ref, resolveRequestImageTarget(model, ref), signal))
       }
     }
   }

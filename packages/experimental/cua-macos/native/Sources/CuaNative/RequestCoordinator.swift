@@ -12,6 +12,7 @@ import Darwin
     private let permissions: SystemPermissions
     private let permissionOwner: UUID
     private let clipboard = ClipboardPaste()
+    private let live: LiveSessionRuntime
     private let input: JSONLInput
     private let writer: JSONLWriter
     private let channel: SharedSocket
@@ -46,6 +47,7 @@ import Darwin
                           heldKeys: scheduler.heldKeys)
         input = JSONLInput(limit: configuration.maxRequestBytes, cancellation: cancellation, channel: channel)
         self.writer = writer
+        live = LiveSessionRuntime(cancellation: cancellation, emitEvent: { writer.diagnostic($0) })
     }
     func start() {
         let latch = cancellation
@@ -186,6 +188,25 @@ import Darwin
                 interval: Double(params.integer("pollIntervalMs", in: 100...Int(Int32.max))) / 1000)
         } else if request.method == "openPermissionSettings" {
             result = try permissions.openSettings(params.string("permission"), failureMessage: params.string("settingsMessage"))
+        } else if request.method == "liveListDisplays" {
+            result = live.listDisplays()
+        } else if request.method == "liveStart" {
+            result = try await live.start(params: params)
+        } else if request.method == "liveStop" {
+            await live.stop()
+            result = .object(["stopped": .bool(true)])
+        } else if request.method == "liveSwitchDisplay" {
+            let displayID: UInt32? = params.contains("displayId") ? UInt32(try params.integer("displayId", in: 1...Int(UInt32.max))) : nil
+            result = try await live.switchDisplay(displayID: displayID)
+        } else if request.method == "liveReadFrame" {
+            let waitMs = params.contains("waitMs") ? try params.integer("waitMs", in: 50...5000) : 500
+            result = try await live.readHotFrame(waitMs: waitMs)
+        } else if request.method == "liveAction" {
+            result = try await live.performAction(params: params)
+        } else if request.method == "liveOverlay" {
+            result = try live.updateOverlay(params: params)
+        } else if request.method == "liveAudio" {
+            result = try live.playAudio(params: params)
         } else if request.method == "findApps" {
             result = .array(try ApplicationDiscovery.applications(matching: params.string("query"), exact: false,
                 limit: params.integer("maxAppMatches", in: 1...1000), cancellation: cancellation).map { $0.json(catalog: catalog) })
@@ -268,6 +289,7 @@ import Darwin
         pending?.cancel()
         Task { [self] in
             await pending?.value
+            await live.stop()
             deadline?.cancel()
             deadline = nil
             await worker.shutdown()

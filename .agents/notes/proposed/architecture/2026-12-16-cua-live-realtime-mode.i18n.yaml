@@ -1,0 +1,40 @@
+# Bilingual-pair consistency record for 2026-12-16-cua-live-realtime-mode.md (docs/i18n/README.md): per heading
+# section, a hash of its English and Chinese blocks outside code blocks and generated regions.
+# After editing either side, bring the other along and re-record with:
+#   pnpm run verify-translation-pairing --write .agents/notes/proposed/architecture/2026-12-16-cua-live-realtime-mode.md
+/agent-note-real-time-streaming-computer-use-mode-cua-live:
+  en: cc316690c03507dd
+  zh: c5a502b81eeb48ed
+/agent-note-real-time-streaming-computer-use-mode-cua-live/problem:
+  en: 59a1516d37936cb3
+  zh: e061fd05aed71986
+/agent-note-real-time-streaming-computer-use-mode-cua-live/proposal:
+  en: 97338b0225382976
+  zh: 3d866048f60420c6
+/agent-note-real-time-streaming-computer-use-mode-cua-live/proposal/package-topology:
+  en: ea5713c4198e107f
+  zh: 15815129b1b3cda1
+/agent-note-real-time-streaming-computer-use-mode-cua-live/proposal/model-configuration-and-dual-trigger-fallback:
+  en: accdea52491756fe
+  zh: de0a94d43c0cf109
+/agent-note-real-time-streaming-computer-use-mode-cua-live/proposal/capture-consent-audio-and-multi-display-scope:
+  en: cc21ca391f8903ee
+  zh: 5474ada5bd1b233e
+/agent-note-real-time-streaming-computer-use-mode-cua-live/proposal/execution-preemption-overlay-and-two-stage-safeguards:
+  en: dd57bd03b818bf19
+  zh: 16ed82bbccf4c9d0
+/agent-note-real-time-streaming-computer-use-mode-cua-live/proposal/session-persistence-and-privacy-boundary:
+  en: bd5b25518fbfa839
+  zh: edfcc4d8d3b2cfa1
+/agent-note-real-time-streaming-computer-use-mode-cua-live/proposal/phased-delivery-plan:
+  en: 597d9c8907960e3e
+  zh: bb520a63a1689ad2
+/agent-note-real-time-streaming-computer-use-mode-cua-live/alternatives-considered:
+  en: 19998aa5e5beb124
+  zh: 73a3a4188b3c4421
+/agent-note-real-time-streaming-computer-use-mode-cua-live/acceptance-criteria:
+  en: a33d5421e0d63848
+  zh: 1f32d7077514fc31
+/agent-note-real-time-streaming-computer-use-mode-cua-live/risks:
+  en: eb4f3d082f1592e0
+  zh: ac339639eb2defe1

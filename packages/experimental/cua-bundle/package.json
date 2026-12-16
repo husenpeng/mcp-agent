@@ -47,7 +47,11 @@
   },
   "dependencies": {
     "@tomato/computer-use": "workspace:*",
-    "@tomato/cua": "workspace:*"
+    "@tomato/cua": "workspace:*",
+    "@tomato/realtime-llm": "workspace:*",
+    "@tomato/realtime-llm-gemini": "workspace:*",
+    "@tomato/realtime-llm-openai": "workspace:*",
+    "@tomato/cua-live": "workspace:*"
   },
   "peerDependencies": {
     "@tomato/cordis": "workspace:~"

@@ -53,3 +53,19 @@
 .appsPlaceholder { display: block; color: transparent; }
 
 .iconPlaceholder { display: inline-block; width: 32px; height: 32px; flex-shrink: 0; }
+.liveForm { display: grid; gap: 14px; padding: 16px; }
+.liveField { display: grid; gap: 6px; }
+.livePair { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
+.liveInput, .liveTextarea {
+  width: 100%;
+  box-sizing: border-box;
+  padding: 6px 10px;
+  font: inherit;
+  color: var(--dsw-alias-label-primary);
+  background: var(--dsw-alias-bg-input);
+  border: 0.5px solid var(--dsw-alias-border-l2);
+  border-radius: var(--dsw-radius-sm);
+}
+.liveTextarea { min-height: 64px; resize: vertical; font-family: var(--dsw-font-mono, monospace); font-size: 12px; }
+.liveActions { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; }
+.liveSaved { color: var(--dsw-alias-state-success-primary, var(--dsw-alias-label-secondary)); font-size: 12px; }

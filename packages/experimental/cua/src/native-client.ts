@@ -17,7 +17,15 @@ const screenshotPrefix = '[cua-screenshot] '
 const ScreenshotDiagnostic = z.object({
   requestId: z.string(), stage: z.string(), elapsedMs: z.number().nonnegative(), errorCode: z.string().optional(),
 })
-const WireReply = z.union([Reply, ScreenshotDiagnostic.extend({ type: z.literal('diagnostic') })])
+/** Asynchronous event pushed by the native helper during a CUA Live session (audio, preemption, floating-bar actions). */
+const LiveEventFrame = z.object({
+  type: z.literal('liveEvent'),
+  event: z.string().min(1),
+}).catchall(z.json())
+const WireReply = z.union([Reply, ScreenshotDiagnostic.extend({ type: z.literal('diagnostic') }), LiveEventFrame])
+
+/** Listener receiving unsolicited CUA Live helper events. */
+export type NativeLiveEvent = z.infer<typeof LiveEventFrame>
 
 /** Native refusal or transport failure with a stable machine-readable code. */
 export class NativeError extends HarnessError {
@@ -88,6 +96,7 @@ export class NativeClient {
   private disposal: Promise<void> | undefined
   private transportClosed: Promise<void> | undefined
   private readonly cleanups = new Set<(canRequest: boolean) => Promise<void>>()
+  private readonly liveListeners = new Set<(event: NativeLiveEvent) => void>()
   private diagnostics: string[] = []
   private diagnosticBytes = 0
   private discardedDiagnostics = false
@@ -358,6 +367,25 @@ export class NativeClient {
     }
   }
 
+  /**
+   * Subscribe to unsolicited `liveEvent` frames emitted by the native helper during CUA Live sessions.
+   * @param listener Callback receiving each validated live event.
+   * @returns Disposer removing the listener.
+   */
+  onLiveEvent(listener: (event: NativeLiveEvent) => void): () => void {
+    this.liveListeners.add(listener)
+    return () => { this.liveListeners.delete(listener) }
+  }
+
+  private emitLiveEvent(event: NativeLiveEvent): void {
+    for (const listener of [...this.liveListeners]) {
+      try { listener(event) } catch (error) {
+        // Live event consumers must not tear down the underlying JSONL transport.
+        void error
+      }
+    }
+  }
+
   private receiveFrame(): void {
     try {
       const frame = Buffer.concat(this.chunks, this.bufferedBytes)
@@ -366,7 +394,8 @@ export class NativeClient {
       this.chunks.length = 0
       this.bufferedBytes = 0
       if ('type' in reply) {
-        this.retainDiagnostic(reply)
+        if (reply.type === 'liveEvent') this.emitLiveEvent(reply)
+        else this.retainDiagnostic(reply)
         return
       }
       const active = this.active

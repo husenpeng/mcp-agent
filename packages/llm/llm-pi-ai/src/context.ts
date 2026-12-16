@@ -119,7 +119,14 @@ async function prepareRequestImages(
   for (const message of messages) collectImageRefs(message.content, refs)
   const orderedRefs = [...refs.values()]
   const prepared = await Promise.all(orderedRefs.map(
-    ref => attachments.readImageRequest(ref, requestImageTarget(ref, budget), signal),
+    (ref) => {
+      const transient = typeof attachments.readTransientImageRequest === 'function'
+        ? attachments.readTransientImageRequest(ref)
+        : undefined
+      return transient !== undefined
+        ? Promise.resolve(transient)
+        : attachments.readImageRequest(ref, requestImageTarget(ref, budget), signal)
+    },
   ))
   const versions = new Map<AttachmentId, RequestImageAttachment>()
   for (const [index, ref] of orderedRefs.entries()) {

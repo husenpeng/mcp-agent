@@ -111,8 +111,8 @@ export const NativeResourceParameters = {
 export const NativeOnlyOperations = [
   operation('launchApp', app), operation('permissionStatus', {}),
   operation('applicationIcons', { paths: z.array(z.string().min(1)) }),
-  operation('requestPermission', { permission: z.enum(['accessibility', 'screenRecording']) }),
-  operation('openPermissionSettings', { permission: z.enum(['accessibility', 'screenRecording']) }),
+  operation('requestPermission', { permission: z.enum(['accessibility', 'screenRecording', 'microphone']) }),
+  operation('openPermissionSettings', { permission: z.enum(['accessibility', 'screenRecording', 'microphone']) }),
 ] as const
 
 /** Application selection returned only after a successful app selection. */

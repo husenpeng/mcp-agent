@@ -95,6 +95,24 @@
       "@tomato/memory-dream/types": [
         "./packages/experimental/memory-dream/src/types.ts"
       ],
+      "@tomato/realtime-llm": [
+        "./packages/experimental/realtime-llm/src/index.ts"
+      ],
+      "@tomato/realtime-llm/types": [
+        "./packages/experimental/realtime-llm/src/types.ts"
+      ],
+      "@tomato/realtime-llm-gemini": [
+        "./packages/experimental/realtime-llm-gemini/src/index.ts"
+      ],
+      "@tomato/realtime-llm-openai": [
+        "./packages/experimental/realtime-llm-openai/src/index.ts"
+      ],
+      "@tomato/cua-live": [
+        "./packages/experimental/cua-live/src/index.ts"
+      ],
+      "@tomato/cua-live/types": [
+        "./packages/experimental/cua-live/src/types.ts"
+      ],
       "@tomato/experimental-tool-robot": [
         "./packages/experimental/tool-robot/src/index.ts"
       ],
@@ -424,6 +442,9 @@
       ],
       "@tomato/cua/config": [
         "./packages/experimental/cua/src/config.ts"
+      ],
+      "@tomato/cua/driver": [
+        "./packages/experimental/cua/src/driver/index.ts"
       ],
       "@tomato/cua/native-schema": [
         "./packages/experimental/cua/src/native-schema.ts"

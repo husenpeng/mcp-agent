@@ -20,5 +20,7 @@
     <string>14.0</string>
     <key>LSUIElement</key>
     <true/>
+    <key>NSMicrophoneUsageDescription</key>
+    <string>Tomato Computer Use Live listens to your voice instructions while an active real-time desktop session is running.</string>
 </dict>
 </plist>

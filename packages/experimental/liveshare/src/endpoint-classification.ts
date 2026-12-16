@@ -181,6 +181,10 @@ export const VIEWER_ENDPOINT_CLASSES = {
   'cuaAccess/applicationIcons': 'owner-only', // owner computer-use permissions
   'cuaAccess/applications': 'owner-only', // owner computer-use permissions
   'cuaAccess/enablePersistentPtc': 'owner-only', // owner computer-use permissions
+  'cuaAccess/liveStart': 'owner-only', // owner CUA Live controls
+  'cuaAccess/liveStatus': 'owner-only', // owner CUA Live controls
+  'cuaAccess/liveStop': 'owner-only', // owner CUA Live controls
+  'cuaAccess/liveToggle': 'owner-only', // owner CUA Live controls
   'cuaAccess/openSettings': 'owner-only', // owner computer-use permissions
   'cuaAccess/ptcConfiguration': 'owner-only', // owner computer-use permissions
   'cuaAccess/requestPermission': 'owner-only', // owner computer-use permissions

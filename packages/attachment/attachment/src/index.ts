@@ -4,6 +4,7 @@ import { Buffer } from 'node:buffer'
 import { Context, Service } from '@tomato/cordis'
 import { admitEncodedFile as admitFileInput, admitEncodedImages } from './admission.ts'
 import { AttachmentError, isAttachmentError as matchesAttachmentError } from './error.ts'
+import { TransientImageRegistry, type TransientImageHandle, type TransientJpegInput } from './transient.ts'
 import type {
   AdmittedPromptContentPart,
   AttachmentAdmissionPart,
@@ -24,6 +25,8 @@ export { AttachmentId, ImageVariantId } from './brand.ts'
 export { AttachmentError, isAttachmentError, isImageAdmissionError } from './error.ts'
 export type { AttachmentErrorCode, ImageAdmissionErrorCode } from './error.ts'
 export { admitEncodedFile, admitEncodedImages } from './admission.ts'
+export { TransientImageRegistry } from './transient.ts'
+export type { TransientImageHandle, TransientJpegInput } from './transient.ts'
 export { longEdgeDimensions, requestImageDimensions } from './request-projection.ts'
 export type { ProjectedDimensions } from './request-projection.ts'
 export type {
@@ -75,6 +78,8 @@ function assertMessageImages(limits: ImageAttachmentLimits, count: number, bytes
 
 /** Immutable binary attachment service. Implementations validate bytes before publishing a reference. */
 export abstract class AttachmentStore extends Service {
+  private readonly transientImages = new TransientImageRegistry()
+
   constructor(ctx: Context) {
     super(ctx, 'attachments')
   }
@@ -203,6 +208,27 @@ export abstract class AttachmentStore extends Service {
   imageHostPath(ref: ImageAttachmentRef): string | undefined {
     void ref
     return undefined
+  }
+
+  /**
+   * Register one encoded JPEG as a request-local in-memory image on this store.
+   * The bytes never enter durable storage; release the returned handle after the
+   * owning model request settles. Prepared request versions are returned as-is
+   * by {@link readTransientImageRequest} through the provider adapters.
+   * @param input - Encoded 8-bit sRGB JPEG bytes and encoded pixel dimensions.
+   * @returns Handle carrying the transient reference and its idempotent release.
+   */
+  registerTransientJpeg(input: TransientJpegInput): TransientImageHandle {
+    return this.transientImages.register(input)
+  }
+
+  /**
+   * Resolve a reference registered through {@link registerTransientJpeg}.
+   * @param ref - Image reference appearing in model request content.
+   * @returns The in-memory request image, or undefined for durable or unknown references.
+   */
+  readTransientImageRequest(ref: ImageAttachmentRef): RequestImageAttachment | undefined {
+    return this.transientImages.read(ref)
   }
 
   /**

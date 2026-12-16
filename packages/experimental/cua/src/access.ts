@@ -9,9 +9,24 @@ import type { JsonValue } from '@tomato/util-values'
 import { z } from 'zod'
 import { ApplicationIcon } from './protocol.ts'
 import { NativeClient, type NativeClientConfig, type NativeChannelFactory } from './native-client.ts'
-import type { CuaApplicationId, CuaApplicationState, CuaSystemPermission, CuaSystemPermissionState } from './access-types.ts'
+import type { CuaApplicationId, CuaApplicationState, CuaLiveControlStatus, CuaSystemPermission, CuaSystemPermissionState } from './access-types.ts'
 export { ApplicationAuthorizationResult } from './application-access.ts'
 export type * from './access-types.ts'
+
+/** Minimal Host service contract registered by `@tomato/cua-live` so `cuaAccess` can bridge browser launch controls. */
+export interface CuaLiveControlBridge {
+  getControlStatus(): CuaLiveControlStatus
+  startFromRemote(sessionId?: string, instruction?: string): Promise<CuaLiveControlStatus>
+  stopFromRemote(reason?: string): Promise<CuaLiveControlStatus>
+  toggleFromRemote(sessionId?: string): Promise<CuaLiveControlStatus>
+}
+
+declare module '@tomato/cordis' {
+  interface Context {
+    /** Optional CUA Live control bridge registered by `@tomato/cua-live`. */
+    cuaLiveControl?: CuaLiveControlBridge
+  }
+}
 
 interface ControlOptions extends AccessOptions {
   native: NativeClientConfig
@@ -23,6 +38,7 @@ const permissionProcess = z.object({ path: z.string().optional(), name: z.string
 const macPermissionProcess = permissionProcess.extend({ pid: z.number().int().positive() })
 const systemPermissions = z.discriminatedUnion('platform', [z.object({
   platform: z.literal('darwin'), accessibility: z.boolean(), screenRecording: z.boolean(),
+  microphone: z.boolean().optional(),
   helper: macPermissionProcess, parent: macPermissionProcess,
   launchApplication: z.object({ name: z.string().min(1), path: z.string().min(1), icon: ApplicationIcon.optional() }).optional(),
 }), z.object({
@@ -141,6 +157,58 @@ export class CuaAccess extends TypertRemoteService {
    */
   @Remote
   async retryApproval(id: CuaApplicationId): Promise<void> { await this.policy.retryApproval(id) }
+
+  /**
+   * Read the current CUA Live status; returns `supported: false` when `@tomato/cua-live` is unmounted.
+   * @returns Browser-facing CUA Live control status snapshot.
+   */
+  @Remote
+  liveStatus(): CuaLiveControlStatus {
+    const live = this.ctx.get('cuaLiveControl')
+    if (live === undefined) {
+      return { supported: false, active: false, degraded: false, preempted: false, muted: false, cursorSpeed: 1 }
+    }
+    return live.getControlStatus()
+  }
+
+  /**
+   * Start a CUA Live real-time desktop session bound to the named or most recent Session.
+   * @param sessionId Optional target Session id.
+   * @param instruction Optional initial natural-language instruction.
+   * @returns Updated CUA Live status snapshot.
+   */
+  @Remote
+  async liveStart(sessionId?: string, instruction?: string): Promise<CuaLiveControlStatus> {
+    const live = this.ctx.get('cuaLiveControl')
+    if (live === undefined) throw new Error('CUA Live is unavailable on this host')
+    return live.startFromRemote(sessionId, instruction)
+  }
+
+  /**
+   * Stop the active CUA Live real-time desktop session.
+   * @param reason Optional stop reason recorded in `plugin:cua-live/run`.
+   * @returns Updated CUA Live status snapshot.
+   */
+  @Remote
+  async liveStop(reason?: string): Promise<CuaLiveControlStatus> {
+    const live = this.ctx.get('cuaLiveControl')
+    if (live === undefined) {
+      return { supported: false, active: false, degraded: false, preempted: false, muted: false, cursorSpeed: 1 }
+    }
+    return live.stopFromRemote(reason)
+  }
+
+  /**
+   * Toggle CUA Live on or off (used by Desktop Cmd+Shift+L global hotkey, menu bar, and composer button).
+   * @param sessionId Optional target Session id when starting.
+   * @returns Updated CUA Live status snapshot.
+   */
+  @Remote
+  async liveToggle(sessionId?: string): Promise<CuaLiveControlStatus> {
+    const live = this.ctx.get('cuaLiveControl')
+    if (live === undefined) throw new Error('CUA Live is unavailable on this host')
+    return live.toggleFromRemote(sessionId)
+  }
 }
 
 /**

@@ -4,8 +4,8 @@ import { Button, IconSettingsOutlineRegular, Modal, Toast } from '@tomato/client
 import { assertNever } from '@tomato/util-values'
 import type { InjectFace, PropsLocale, PropsRuntime } from '@tomato/client-ui-slots'
 import type {} from '@tomato/client-ui-plugin-manager/client'
-import type { ConfigForm } from '@tomato/client-ui-settings/client'
-import type { CuaApplicationGrant, CuaSystemPermissionState } from '../access-types.ts'
+import type { ConfigForm, ConfigFormSnapshot } from '@tomato/client-ui-settings/client'
+import type { CuaApplicationGrant, CuaLiveControlStatus, CuaSystemPermissionState } from '../access-types.ts'
 import type { PermissionFace } from './controller.ts'
 import type { NS } from './locales.ts'
 import css from './PermissionPanel.module.css'
@@ -17,14 +17,31 @@ export type PermissionProps = InjectFace<PermissionFace> & PropsLocale<typeof NS
 export type PermissionSetupProps = PermissionProps
   & Pick<PropsRuntime<'plugins.bundle.activation'>, 'onDismiss' | 'onOpenDetails'>
 
+/** Persisted CUA Live configuration fields edited from the Computer Use detail page. */
+export interface CuaLiveSettingsValues {
+  primaryProvider?: string
+  primaryModel?: string
+  fallbackRoutes?: Array<{ provider: string; model: string }>
+  reviewerProvider?: string
+  reviewerModel?: string
+  privacyBlocklist?: string[]
+}
+
 type DefaultPresetProps = PermissionProps & InjectFace<{
-  hooks: { cuaDefaultPreset: ConfigForm<{ default: string; selectedDefault?: string }> }
+  hooks: {
+    cuaDefaultPreset: ConfigForm<{ default: string; selectedDefault?: string }>
+  }
   setPtcDefault: () => Promise<boolean>
-}>
+}> & {
+  useCuaLiveSettings?: (<R>(selector: (snapshot: ConfigFormSnapshot<CuaLiveSettingsValues>) => R) => R) | undefined
+  saveLiveSettings?: ((patch: CuaLiveSettingsValues) => Promise<boolean>) | undefined
+  useCuaLiveStatus?: (<R>(selector: (snapshot: CuaLiveControlStatus) => R) => R) | undefined
+  toggleLive?: ((sessionId?: string) => Promise<void>) | undefined
+}
 
 type PersistentPtcProps = PermissionProps & { setPersistentPtc: () => Promise<boolean> }
 
-/** The detail page owns explicit preset and execution-mode settings. */
+/** The detail page owns explicit preset, execution-mode, and CUA Live model settings. */
 export type PermissionPanelProps = PermissionProps & DefaultPresetProps & PersistentPtcProps
 
 function DefaultPresetSetting(props: DefaultPresetProps) {
@@ -98,11 +115,13 @@ function Applications({ title, apps, icons, onAction, label, disabled }: {
 
 function PermissionDescription({ application, permission, loading = false, t }: Pick<PermissionProps, 't'> & {
   application: Extract<CuaSystemPermissionState, { platform: 'darwin' }>['launchApplication']
-  permission: 'accessibility' | 'screenRecording'
+  permission: 'accessibility' | 'screenRecording' | 'microphone'
   loading?: boolean
 }) {
-  if (application === undefined && !loading) return <p>{t(permission === 'accessibility' ? 'accessibilityUse' : 'screenRecordingUse')}</p>
-  const [before, after] = t(permission === 'accessibility' ? 'accessibilityPermission' : 'screenRecordingPermission').split('{application}')
+  const useKey = permission === 'accessibility' ? 'accessibilityUse' : permission === 'screenRecording' ? 'screenRecordingUse' : 'microphoneUse'
+  const permKey = permission === 'accessibility' ? 'accessibilityPermission' : permission === 'screenRecording' ? 'screenRecordingPermission' : 'microphonePermission'
+  if (application === undefined && !loading) return <p>{t(useKey)}</p>
+  const [before, after] = t(permKey).split('{application}')
   return <p>
     {before}
     <span className={css.applicationBadge}>
@@ -116,7 +135,7 @@ function PermissionDescription({ application, permission, loading = false, t }: 
 }
 
 function PermissionAction({ permission, granted, busy, request, openSettings, t }: Pick<PermissionProps, 'request' | 'openSettings' | 't'> & {
-  permission: 'accessibility' | 'screenRecording'
+  permission: 'accessibility' | 'screenRecording' | 'microphone'
   granted: boolean | null
   busy: boolean
 }) {
@@ -167,6 +186,143 @@ function systemReady(system: CuaSystemPermissionState): boolean {
   }
 }
 
+function parseFallbackLines(raw: string): Array<{ provider: string; model: string }> {
+  const routes: Array<{ provider: string; model: string }> = []
+  for (const line of raw.split('\n')) {
+    const trimmed = line.trim()
+    const slash = trimmed.indexOf('/')
+    if (slash <= 0 || slash === trimmed.length - 1) continue
+    routes.push({ provider: trimmed.slice(0, slash).trim(), model: trimmed.slice(slash + 1).trim() })
+  }
+  return routes
+}
+
+function formatFallbackLines(routes: readonly { provider: string; model: string }[] | undefined): string {
+  return (routes ?? []).map(r => `${r.provider}/${r.model}`).join('\n')
+}
+
+function LiveModelsSection({
+  t, useCuaLiveSettings, saveLiveSettings, useCuaLiveStatus, toggleLive, busy,
+}: Pick<PermissionPanelProps, 't' | 'useCuaLiveSettings' | 'saveLiveSettings' | 'useCuaLiveStatus' | 'toggleLive'> & { busy: boolean }) {
+  const form = useCuaLiveSettings ? useCuaLiveSettings(value => value) : undefined
+  const liveStatus = useCuaLiveStatus ? useCuaLiveStatus(value => value) : undefined
+  const initial = form?.value
+  const [primaryProvider, setPrimaryProvider] = useState(initial?.primaryProvider ?? '')
+  const [primaryModel, setPrimaryModel] = useState(initial?.primaryModel ?? '')
+  const [fallbackText, setFallbackText] = useState(formatFallbackLines(initial?.fallbackRoutes))
+  const [reviewerProvider, setReviewerProvider] = useState(initial?.reviewerProvider ?? '')
+  const [reviewerModel, setReviewerModel] = useState(initial?.reviewerModel ?? '')
+  const [blocklistText, setBlocklistText] = useState((initial?.privacyBlocklist ?? []).join('\n'))
+  const [saving, setSaving] = useState(false)
+  const [toggling, setToggling] = useState(false)
+  const [saved, setSaved] = useState(false)
+  const [error, setError] = useState<string | null>(null)
+
+  useEffect(() => {
+    if (initial === undefined) return
+    setPrimaryProvider(initial.primaryProvider ?? '')
+    setPrimaryModel(initial.primaryModel ?? '')
+    setFallbackText(formatFallbackLines(initial.fallbackRoutes))
+    setReviewerProvider(initial.reviewerProvider ?? '')
+    setReviewerModel(initial.reviewerModel ?? '')
+    setBlocklistText((initial.privacyBlocklist ?? []).join('\n'))
+  }, [initial])
+
+  if (form === undefined || saveLiveSettings === undefined) return null
+
+  const handleToggleLive = async (): Promise<void> => {
+    if (toggleLive === undefined) return
+    setToggling(true)
+    setError(null)
+    try {
+      await toggleLive()
+    } catch (err) {
+      setError(t(liveStatus?.active ? 'liveStopFailed' : 'liveStartFailed', { message: err instanceof Error ? err.message : String(err) }))
+    } finally {
+      setToggling(false)
+    }
+  }
+
+  const submit = async (): Promise<void> => {
+    setSaving(true)
+    setSaved(false)
+    setError(null)
+    try {
+      const ok = await saveLiveSettings({
+        primaryProvider: primaryProvider.trim(),
+        primaryModel: primaryModel.trim(),
+        fallbackRoutes: parseFallbackLines(fallbackText),
+        reviewerProvider: reviewerProvider.trim(),
+        reviewerModel: reviewerModel.trim(),
+        privacyBlocklist: blocklistText.split('\n').map((s: string) => s.trim()).filter(Boolean),
+      })
+      if (ok) setSaved(true)
+      else setError(t('liveSaveFailed', { message: t('liveUnavailable') }))
+    } catch (err) {
+      setError(t('liveSaveFailed', { message: err instanceof Error ? err.message : String(err) }))
+    } finally {
+      setSaving(false)
+    }
+  }
+
+  return <section className={css.panel} aria-label={t('liveTitle')}>
+    <h3>{t('liveTitle')}</h3>
+    <div className={css.card}>
+      <div className={css.liveForm}>
+        <div className={css.liveField}>
+          <strong>{t('livePrimary')}</strong>
+          <p>{t('livePrimaryHint')}</p>
+          <div className={css.livePair}>
+            <input className={css.liveInput} aria-label={`${t('livePrimary')} ${t('liveProviderPlaceholder')}`}
+              placeholder={t('liveProviderPlaceholder')}
+              value={primaryProvider} onChange={(e) => { setPrimaryProvider(e.target.value) }}
+              disabled={busy || saving || !form.writable} />
+            <input className={css.liveInput} aria-label={`${t('livePrimary')} ${t('liveModelPlaceholder')}`}
+              placeholder={t('liveModelPlaceholder')}
+              value={primaryModel} onChange={(e) => { setPrimaryModel(e.target.value) }}
+              disabled={busy || saving || !form.writable} />
+          </div>
+        </div>
+        <div className={css.liveField}>
+          <strong>{t('liveFallback')}</strong>
+          <p>{t('liveFallbackHint')}</p>
+          <textarea className={css.liveTextarea} aria-label={t('liveFallback')} value={fallbackText}
+            onChange={(e) => { setFallbackText(e.target.value) }} disabled={busy || saving || !form.writable} />
+        </div>
+        <div className={css.liveField}>
+          <strong>{t('liveReviewer')}</strong>
+          <p>{t('liveReviewerHint')}</p>
+          <div className={css.livePair}>
+            <input className={css.liveInput} aria-label={`${t('liveReviewer')} ${t('liveProviderPlaceholder')}`}
+              placeholder={t('liveProviderPlaceholder')}
+              value={reviewerProvider} onChange={(e) => { setReviewerProvider(e.target.value) }}
+              disabled={busy || saving || !form.writable} />
+            <input className={css.liveInput} aria-label={`${t('liveReviewer')} ${t('liveModelPlaceholder')}`}
+              placeholder={t('liveModelPlaceholder')}
+              value={reviewerModel} onChange={(e) => { setReviewerModel(e.target.value) }}
+              disabled={busy || saving || !form.writable} />
+          </div>
+        </div>
+        <div className={css.liveField}>
+          <strong>{t('liveBlocklist')}</strong>
+          <p>{t('liveBlocklistHint')}</p>
+          <textarea className={css.liveTextarea} aria-label={t('liveBlocklist')} value={blocklistText}
+            onChange={(e) => { setBlocklistText(e.target.value) }} disabled={busy || saving || !form.writable} />
+        </div>
+        <div className={css.liveActions}>
+          <Button size="sm" variant="primary" disabled={busy || saving || !form.writable || form.status !== 'ready'}
+            onClick={() => { void submit() }}>{t('liveSave')}</Button>
+          {toggleLive !== undefined && liveStatus?.supported === true && <Button size="sm"
+            variant={liveStatus.active ? 'primary' : 'outline'} disabled={busy || toggling}
+            onClick={() => { void handleToggleLive() }}>{t(liveStatus.active ? 'liveStop' : 'liveStart')}</Button>}
+          {saved && <span className={css.liveSaved}>{t('liveSaved')}</span>}
+          {error !== null && <span className={css.error} role="alert">{error}</span>}
+        </div>
+      </div>
+    </div>
+  </section>
+}
+
 /** @param props Host observation and explicit user actions. @returns Permission controls without automatic system prompts. */
 export function PermissionPanel(props: PermissionPanelProps) {
   const { t, refresh } = props
@@ -196,14 +352,16 @@ export function PermissionPanel(props: PermissionPanelProps) {
         </div>}
         {observed === null ? <UnknownStatus loading={loading} t={t} />
           : observed.platform === 'windows' ? <WindowsStatus system={observed} uncertain={state.system.error !== null} t={t} />
-            : (['accessibility', 'screenRecording'] as const).map(permission => <div className={css.permission} key={permission}
+            : (mac?.microphone !== undefined
+              ? (['accessibility', 'screenRecording', 'microphone'] as const)
+              : (['accessibility', 'screenRecording'] as const)).map(permission => <div className={css.permission} key={permission}
               role="group" aria-label={t(permission)}>
               <div>
                 <strong>{t(permission)}</strong>
                 <PermissionDescription application={application} permission={permission} t={t} />
               </div>
               <PermissionAction permission={permission}
-                granted={mac === null || state.system.error !== null ? null : mac[permission]}
+                granted={mac === null || state.system.error !== null ? null : (mac[permission] ?? null)}
                 busy={busy} request={props.request} openSettings={props.openSettings} t={t} />
             </div>)}
       </div>
@@ -211,6 +369,9 @@ export function PermissionPanel(props: PermissionPanelProps) {
         ? <>{t('windowsInstructions')} {t(observed.elevated ? 'elevated' : 'standardPrivileges')}</>
         : t('permissionHint')}</p>
     </section>
+    {observed?.platform !== 'windows' && <LiveModelsSection t={t} useCuaLiveSettings={props.useCuaLiveSettings}
+      saveLiveSettings={props.saveLiveSettings} useCuaLiveStatus={props.useCuaLiveStatus}
+      toggleLive={props.toggleLive} busy={busy} />}
     <section className={css.panel} aria-label={t('applicationsTitle')}>
       <h3>{t('applicationsTitle')}</h3>
       <div className={css.card}>

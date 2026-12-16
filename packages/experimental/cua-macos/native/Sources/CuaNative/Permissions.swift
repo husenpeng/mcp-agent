@@ -7,10 +7,12 @@ import Foundation
 @MainActor struct SystemPermissionActions {
     var accessibility: @MainActor () -> Bool
     var screenRecording: @MainActor () -> Bool
+    var microphone: @MainActor () -> Bool = { LiveAudioEngine.authorizationGranted() }
     var open: (URL) -> Bool
 
     static func system() -> Self {
         Self(accessibility: { AXIsProcessTrusted() }, screenRecording: { CGPreflightScreenCaptureAccess() },
+             microphone: { LiveAudioEngine.authorizationGranted() },
              open: { NSWorkspace.shared.open($0) })
     }
 }
@@ -39,6 +41,7 @@ import Foundation
             "platform": .string("darwin"),
             "accessibility": .bool(actions.accessibility()),
             "screenRecording": .bool(actions.screenRecording()),
+            "microphone": .bool(actions.microphone()),
             "helper": Self.process(getpid()),
             "parent": Self.process(getppid()),
         ]
@@ -54,7 +57,8 @@ import Foundation
         switch permission {
         case "accessibility": observe = actions.accessibility
         case "screenRecording": observe = actions.screenRecording
-        default: throw RequestParameters.invalid("permission must be accessibility or screenRecording")
+        case "microphone": observe = actions.microphone
+        default: throw RequestParameters.invalid("permission must be accessibility, screenRecording, or microphone")
         }
         var guideFailure: NativeFailure?
         if !observe() {
@@ -96,7 +100,8 @@ import Foundation
         switch permission {
         case "accessibility": pane = "Privacy_Accessibility"
         case "screenRecording": pane = "Privacy_ScreenCapture"
-        default: throw RequestParameters.invalid("permission must be accessibility or screenRecording")
+        case "microphone": pane = "Privacy_Microphone"
+        default: throw RequestParameters.invalid("permission must be accessibility, screenRecording, or microphone")
         }
         guard let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?\(pane)"), actions.open(url) else {
             throw NativeFailure(code: "SETTINGS_UNAVAILABLE", message: "Open System Settings > Privacy & Security manually")

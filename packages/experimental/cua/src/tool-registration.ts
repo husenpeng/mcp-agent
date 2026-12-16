@@ -16,6 +16,12 @@ const programDescription = 'Run a TypeScript program to observe and operate desk
   + 'Only tools.cua is available inside the program. Call other session tools directly. '
   + 'Use inspect(...values) to display selected text and images.'
 
+/** Optional model-facing task tool and its routing guidance. */
+export interface CuaTaskToolRegistration {
+  readonly tool: ToolDefinition
+  readonly guidance: string
+}
+
 /**
  * Register raw CUA for its configured PTC preset and a persistent program tool for other presets.
  * @param ctx Provider context owning native calls and registrations.
@@ -23,18 +29,22 @@ const programDescription = 'Run a TypeScript program to observe and operate desk
  * @param tool Internal native tool; non-PTC Agents can reach it only through the program.
  * @param guidance Raw-tool operation instructions for the configured PTC preset.
  * @param programGuidance Operation instructions available inside cua_run_code.
+ * @param task Optional driver task tool registered beside CUA for every composed preset.
  * @returns Exact registration disposer, draining programs before native resources can close.
  */
 export function installCuaTools(
   ctx: Context, config: CuaConfig, tool: ToolDefinition, guidance: string, programGuidance: string,
+  task?: CuaTaskToolRegistration,
 ): () => void | Promise<void> {
   // PTC publishes the installed JS entry; automatic CUA initialization follows the Host's code format.
   const ptcBridgeUrl = JSON.stringify(new URL('../lib/bridge.js', import.meta.url).href)
   const programBridgeUrl = JSON.stringify(new URL(`./bridge${extname(new URL(import.meta.url).pathname)}`, import.meta.url).href)
   const prompt = { name: 'computer-use:@tomato/cua', order: ctx.systemPrompt.getSectionOrder('TOOL_COMPUTER_USE') }
+  const taskGuidance = task?.guidance ?? ''
+  const taskTools = task === undefined ? [] : [task.tool]
   const rawPrompt: PromptSection = { ...prompt, text: () => {
     const runtime = ctx.get('ptcRuntime')
-    return !runtime?.retainsState ? guidance : `${guidance}
+    const raw = !runtime?.retainsState ? guidance : `${guidance}
 
 In persistent PTC, use the host-provided bridge initialization once and retain the returned objects; cua comes from that bridge and is not a preinstalled global.
 
@@ -44,17 +54,25 @@ Persistent PTC initialization:
 var { connectCua } = await import(${ptcBridgeUrl});
 var cua = connectCua(() => tools.cua);
 \`\`\``
+    return `${raw}${taskGuidance}`
   } }
-  const register = (scope: Context, definition: ToolDefinition, instructions: PromptSection): (() => void) => {
-    const removeTool = scope.tools.register(definition)
-    let removePrompt: () => void
-    try { removePrompt = scope.systemPrompt.section(instructions) }
-    catch (error) { removeTool(); throw error }
-    return () => { try { removePrompt() } finally { removeTool() } }
+  const programPrompt: PromptSection = { ...prompt, text: `${programGuidance}${taskGuidance}` }
+  const register = (scope: Context, definitions: readonly ToolDefinition[], instructions: PromptSection): (() => void) => {
+    const removals: (() => void)[] = []
+    try {
+      for (const definition of definitions) removals.push(scope.tools.register(definition))
+      const removePrompt = scope.systemPrompt.section(instructions)
+      return () => {
+        try { removePrompt() } finally { for (const remove of removals.reverse()) remove() }
+      }
+    } catch (error) {
+      for (const remove of removals.reverse()) remove()
+      throw error
+    }
   }
-  if (config.agentPreset === false) return register(ctx, tool, rawPrompt)
+  if (config.agentPreset === false) return register(ctx, [tool, ...taskTools], rawPrompt)
   return ctx.inject(['agentPresets', 'tools', 'agents', 'systemPrompt'], (base) => {
-    const scopes = new Map<Agent, { scope: Scope; current?: { definition: ToolDefinition; remove: () => void } }>()
+    const scopes = new Map<Agent, { scope: Scope; current?: { definitions: readonly ToolDefinition[]; remove: () => void } }>()
     let program: ToolDefinition | undefined
     let programs: Fiber | undefined
     let closing = false
@@ -64,20 +82,23 @@ var cua = connectCua(() => tools.cua);
     }
     const sync = (agent: Agent): void => {
       const mode = modeOf(agent)
-      const definition = mode === 'raw' ? tool : mode === 'program' ? program : undefined
+      const base = mode === 'raw' ? tool : mode === 'program' && program !== undefined ? program : undefined
+      const definitions = base === undefined ? undefined : [base, ...taskTools]
+      const current = scopes.get(agent)?.current
+      if (current !== undefined && definitions !== undefined
+        && current.definitions.length === definitions.length
+        && definitions.every((definition, index) => current.definitions[index] === definition)) return
       let entry = scopes.get(agent)
-      if (entry?.current?.definition === definition) return
       if (entry?.current !== undefined) { entry.current.remove(); delete entry.current }
-      if (definition === undefined) return
+      if (definitions === undefined) return
       if (entry === undefined) {
         const scope = createScope(agent.ctx, agent)
         entry = { scope }
         scopes.set(agent, entry)
         scope.ctx.effect(() => () => { scopes.delete(agent) }, 'cua.agent-tools')
       }
-      const remove = register(entry.scope.ctx, definition,
-        mode === 'raw' ? rawPrompt : { ...prompt, text: programGuidance })
-      entry.current = { definition, remove }
+      const remove = register(entry.scope.ctx, definitions, mode === 'raw' ? rawPrompt : programPrompt)
+      entry.current = { definitions, remove }
     }
     const syncAll = (): void => { for (const agent of base.agents.list()) sync(agent) }
     base.effect(function* () {

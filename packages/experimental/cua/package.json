@@ -68,9 +68,36 @@
     "./guidance": {
       "types": "./lib/types/guidance.d.ts",
       "default": "./lib/guidance.js"
+    },
+    "./driver": {
+      "types": "./lib/types/driver/index.d.ts",
+      "default": "./lib/driver.js"
     }
   },
-  "files": ["locale/*.json", "lib/index.js", "lib/client.js", "lib/remote-types.js", "lib/api.js", "lib/bridge.js", "lib/native-client.js", "lib/protocol.js", "lib/config.js", "lib/native-schema.js", "lib/native-build.js", "lib/guidance.js", "lib/types/**/*.d.ts", "lib/types/**/*.d.ts.map", "lib/**/*.js.map", "lib/typert.host.js", "lib/typert.host.d.ts", "lib/typert.remote-client.js", "lib/typert.remote-client.d.ts", "lib/typert.remote-client.d.ts.map", "src"],
+  "files": [
+    "locale/*.json",
+    "lib/index.js",
+    "lib/client.js",
+    "lib/remote-types.js",
+    "lib/api.js",
+    "lib/bridge.js",
+    "lib/native-client.js",
+    "lib/protocol.js",
+    "lib/config.js",
+    "lib/native-schema.js",
+    "lib/native-build.js",
+    "lib/guidance.js",
+    "lib/driver.js",
+    "lib/types/**/*.d.ts",
+    "lib/types/**/*.d.ts.map",
+    "lib/**/*.js.map",
+    "lib/typert.host.js",
+    "lib/typert.host.d.ts",
+    "lib/typert.remote-client.js",
+    "lib/typert.remote-client.d.ts",
+    "lib/typert.remote-client.d.ts.map",
+    "src"
+  ],
   "license": "MIT",
   "peerDependencies": {
     "@tomato/cordis": "workspace:~",
@@ -87,7 +114,8 @@
     "@tomato/atomic-write": "workspace:*",
     "@tomato/typert-protocol": "workspace:*",
     "@tomato/computer-use": "workspace:*",
-    "@tomato/storage-domain": "workspace:*"
+    "@tomato/storage-domain": "workspace:*",
+    "sharp": "^0.35.3"
   },
   "devDependencies": {
     "@tomato/working-directory": "workspace:*",
@@ -114,7 +142,6 @@
     "@tomato/ptc-runtime-node": "workspace:*",
     "@tomato/sandbox-local": "workspace:*",
     "@tomato/sandbox-policy": "workspace:*",
-    "sharp": "^0.35.3",
     "@tomato/ptc-runtime": "workspace:*",
     "@tomato/user-questions": "workspace:*",
     "@tomato/app-boot": "workspace:*",

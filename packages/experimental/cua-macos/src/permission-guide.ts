@@ -18,6 +18,7 @@ const en = {
   settingsMessage: 'Open System Settings > Privacy & Security > {permission} manually.',
   accessibility: 'Accessibility',
   screenRecording: 'Screen Recording',
+  microphone: 'Microphone',
 }
 
 const zh = {
@@ -28,6 +29,7 @@ const zh = {
   settingsMessage: '请手动打开系统设置 > 隐私与安全性 > {permission}',
   accessibility: '辅助功能',
   screenRecording: '屏幕录制',
+  microphone: '麦克风',
 } satisfies typeof en
 
 const ja = {
@@ -38,6 +40,7 @@ const ja = {
   settingsMessage: 'システム設定 > プライバシーとセキュリティ > {permission} を開いてください。',
   accessibility: 'アクセシビリティ',
   screenRecording: '画面収録',
+  microphone: 'マイク',
 } satisfies typeof en
 
 const es = {
@@ -48,6 +51,7 @@ const es = {
   settingsMessage: 'Abre Configuración del sistema > Privacidad y seguridad > {permission}.',
   accessibility: 'Accesibilidad',
   screenRecording: 'Grabación de pantalla',
+  microphone: 'Micrófono',
 } satisfies typeof en
 
 const fr = {
@@ -58,6 +62,7 @@ const fr = {
   settingsMessage: 'Ouvrez Réglages Système > Confidentialité et sécurité > {permission}.',
   accessibility: 'Accessibilité',
   screenRecording: "Enregistrement d'écran",
+  microphone: 'Micro',
 } satisfies typeof en
 
 const de = {
@@ -68,6 +73,7 @@ const de = {
   settingsMessage: 'Öffne Systemeinstellungen > Datenschutz & Sicherheit > {permission}.',
   accessibility: 'Barrierefreiheit',
   screenRecording: 'Bildschirmaufzeichnung',
+  microphone: 'Mikrofon',
 } satisfies typeof en
 
 const ru = {
@@ -78,6 +84,7 @@ const ru = {
   settingsMessage: 'Откройте Системные настройки > Конфиденциальность и безопасность > {permission}.',
   accessibility: 'Доступность',
   screenRecording: 'Запись экрана',
+  microphone: 'Микрофон',
 } satisfies typeof en
 
 const pt = {
@@ -88,6 +95,7 @@ const pt = {
   settingsMessage: 'Abra Ajustes do Sistema > Privacidade e Segurança > {permission}.',
   accessibility: 'Acessibilidade',
   screenRecording: 'Gravação de tela',
+  microphone: 'Microfone',
 } satisfies typeof en
 
 const dictionaries = new Map<string, typeof en>(Object.entries({ en, zh, ja, es, fr, de, ru, pt }))

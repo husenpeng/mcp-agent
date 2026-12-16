@@ -53,6 +53,14 @@ Actions return a `dispatched` boolean; `mouseMove` also reports `hoverRoute` and
 
 `click(target, { holdMs: 800 })` holds the mouse button for 800 milliseconds before release. `holdMs` applies only to `click`; it accepts nonnegative integers and applies to each press of a double-click; zero releases without an additional hold. The provider config `maxClickHoldMs` limits explicit holds and defaults to 5000 ms. Explicit holds use pointer input; omission preserves ordinary click behavior. The operation deadline includes the hold, and cancellation or timeout releases the button. Received input cannot be undone; forced helper termination cannot guarantee release.
 
+### Task driver (`cua_task`)
+
+When `driverProvider` and `driverModel` are configured (with optional limits `driverMaxTurns`, `driverMaxDurationMs`, `driverMaxTokens`, `driverMaxOutputTokens`, and `driverWindowWaitMs`), `@tomato/cua` registers the `cua_task` tool and a routing rule for composed presets: prefer it when the user asks to operate the computer. With no route configured nothing is registered; a half-configured route fails at load.
+
+`cua_task(task, app, windowId?)` selects a window through the existing application consent flow, then runs the shared HTTP driver: each turn sends one fresh in-memory JPEG window screenshot (long edge at most 1280 px, quality 70, never stored durably) plus the task, turn, and up to six recent results to the configured route. The model streams line commands (`click`, `drag`, `scroll`, `type`, `press`, and so on with 0–1000 grid coordinates mapped to window-relative coordinates); every complete line is parsed, screened, and executed immediately. `done` returns a summary with the text status, action list, optional pending confirmation, and token counts; screenshots never enter the main Session history.
+
+Local Stage-1 rules for coordinate actions see only key chords, line breaks in typed text, and the selected application name; a match returns `needs_confirmation` without executing. `@tomato/cua-live`'s HTTP fallback, grounding, and Stage 2 reviewer reuse the same driver and in-memory image path.
+
 ### Permission controls
 
 The application approval card includes a **Risks** tag. Hover over it, focus it with the keyboard, or tap it to read a formatted card about background access to approved apps, each app’s automation rules and possible account restrictions, and stopping through Tomato Harness. Moving the pointer onto the card keeps it readable and selectable.
@@ -148,6 +156,10 @@ The selected tool schema and CUA guidance add model input. Native `cua` calls se
 
 Results append to history. Retaining objects does not rewrite previous messages; changing the mounted tools or guidance can change the request prefix.
 
+### Task driver
+
+The `cua_task` tool definition and routing rule enter model input. Each driver turn sends the driver model one standalone user message (one fresh screenshot plus bounded state, with no earlier replies or old screenshots) under a fixed system prompt; only textual status and summaries return to the main model. `cua-live` reviewer and grounding helper requests attach the latest screenshot only when needed; these helper requests do not change the main Session prefix.
+
 ## Known Limitations and Deferred Work
 
 <a id="known-limitations-and-deferred-work"></a>
@@ -158,6 +170,9 @@ Results append to history. Retaining objects does not rewrite previous messages;
 - `cua_run_code` state is in memory only and is separate from PTC state. Process loss, Agent disposal, or provider unload discards it; application consent remains independently stored.
 - Persistent variables do not reserve an application across a sequence of operations. Other Agents and the user can change its state. Pointer movement and observations do not restore the previous pointer position; [continuous interaction](../../../.agents/notes/implemented/architecture/2026-10-13-cua-continuous-hover.md) uses no cross-call ownership.
 - Element IDs are opaque strings from the application's current accessibility snapshot. A later read on any window of the same application replaces the current snapshot, so callers must use IDs from the latest tree; an old string may be reused for a different control. Screenshots or pointer input require an explicitly selected window.
+
+- Without a configured driver route `cua_task` is not registered; the main model decides whether to follow the routing rule, so there is no deterministic intent router.
+- Local Stage-1 rules for `cua_task` cannot read the label under a coordinate; a flagged irreversible action stops at the pending-confirmation status for the main model or user to resolve and does not continue automatically.
 
 -----
 

@@ -11,5 +11,21 @@
       disabled: !!js process.platform !== 'win32'
       config:
         agentPreset: ptc
+    - id: cua-realtime-llm
+      name: '@tomato/realtime-llm'
+      disabled: !!js process.platform !== 'darwin'
+    - id: cua-realtime-llm-gemini
+      name: '@tomato/realtime-llm-gemini'
+      disabled: !!js process.platform !== 'darwin'
+    - id: cua-realtime-llm-openai
+      name: '@tomato/realtime-llm-openai'
+      disabled: !!js process.platform !== 'darwin'
+    - id: cua-live
+      name: '@tomato/cua-live'
+      disabled: !!js process.platform !== 'darwin'
+      config:
+        enabled: true
+        enableAudio: true
+        cursorSpeed: 1
     - id: ui-cua
       name: '@tomato/cua'

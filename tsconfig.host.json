@@ -805,6 +805,18 @@
       "path": "./packages/experimental/memory-dream"
     },
     {
+      "path": "./packages/experimental/realtime-llm"
+    },
+    {
+      "path": "./packages/experimental/realtime-llm-gemini"
+    },
+    {
+      "path": "./packages/experimental/realtime-llm-openai"
+    },
+    {
+      "path": "./packages/experimental/cua-live"
+    },
+    {
       "path": "./packages/experimental/tool-work-team"
     },
     {

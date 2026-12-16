@@ -41,6 +41,10 @@ export const EXPERIMENTAL_PACKAGE_NAME_EXCEPTIONS: Readonly<Record<string, strin
   'packages/experimental/tool-work-team': '@tomato/tool-work-team',
   'packages/experimental/client-ui-settings-work-team': '@tomato/client-ui-settings-work-team',
   'packages/experimental/work-team-bundle': '@tomato/work-team-bundle',
+  'packages/experimental/realtime-llm': '@tomato/realtime-llm',
+  'packages/experimental/realtime-llm-gemini': '@tomato/realtime-llm-gemini',
+  'packages/experimental/realtime-llm-openai': '@tomato/realtime-llm-openai',
+  'packages/experimental/cua-live': '@tomato/cua-live',
 } satisfies Record<`packages/experimental/${string}`, `@tomato/${string}`>
 
 /** Legacy npm namespace, allowed only in `LEGACY_PREFIXED_EXPERIMENTAL_PACKAGE_DIRECTORIES`. */

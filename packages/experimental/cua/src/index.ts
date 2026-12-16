@@ -22,6 +22,7 @@ import type { CuaAppHandle, CuaOperation, CuaStartupCapabilities } from './types
 import { ApplicationIcon, AppResult, NativeScreenshotResult, Request, SystemPointerRequest, ScreenshotResult } from './protocol.ts'
 import { CuaConfigFields, type CuaStandaloneRunCodeConfig } from './config.ts'
 import { installCuaTools } from './tool-registration.ts'
+import { createCuaTaskTool, CUA_TASK_GUIDANCE } from './driver/task.ts'
 import { CuaCoordinates } from './coordinates.ts'
 import { observeNativeWindows } from './native-observation.ts'
 import type { ToolDefinition, ToolExecution } from '@tomato/tools'
@@ -30,7 +31,8 @@ import type {} from '@tomato/computer-use'
 import type {} from '@tomato/ptc-runtime'
 import type {} from '@tomato/cordis-plugin-loader'
 
-export { CuaAccess } from './access.ts'
+export { CuaAccess, type CuaLiveControlBridge } from './access.ts'
+export type { CuaLiveControlStatus } from './access-types.ts'
 export type { CuaStartupCapabilities } from './types.ts'
 
 /** Native executable and per-operation resource bounds. */
@@ -82,6 +84,20 @@ export interface CuaConfig {
   maxElements: number
   /** Default depth limit when an accessibility read omits maxDepth. */
   maxDepth: number
+  /** Provider route used by the HTTP driver behind `cua_task`; absent keeps `cua_task` unregistered. */
+  driverProvider?: string
+  /** Model used by the HTTP driver behind `cua_task`; absent keeps `cua_task` unregistered. */
+  driverModel?: string
+  /** Maximum model turns for one `cua_task` driver run. */
+  driverMaxTurns: number
+  /** Wall-clock deadline for one `cua_task` driver run in milliseconds. */
+  driverMaxDurationMs: number
+  /** Total token budget for one `cua_task` driver run. */
+  driverMaxTokens: number
+  /** Per-turn model output token budget for the driver. */
+  driverMaxOutputTokens: number
+  /** Maximum wait in milliseconds for a launched app to expose a capturable window. */
+  driverWindowWaitMs: number
 }
 
 /** Validate shared configuration for native providers. */
@@ -97,6 +113,8 @@ interface CuaExecution extends ToolExecution {
   agent: Agent
   nativeClient: NativeClient
   coordinates: CuaCoordinates
+  /** Internal driver capture: return raw PNG bytes without persisting them as attachments. */
+  transientFrame?: boolean
 }
 
 
@@ -127,10 +145,26 @@ async function screenshotStore(ctx: Context, execution: Readonly<CuaExecution>) 
   return { attachments, target: (image: ImageAttachmentRef) => llm.imageRequestTarget(provider, model, image) }
 }
 
+/** Connection factory exposed to `@tomato/cua-live` on hosts whose native helper supports CUA Live. */
+export interface CuaLiveNativeHost {
+  readonly platform: string
+  /** Open one independent NativeClient connected to the shared signed platform helper. */
+  connect(): NativeClient
+}
+
+declare module '@tomato/cordis' {
+  interface Context {
+    /** Optional CUA Live native bridge registered by platform providers that advertise `liveSession: true`. */
+    cuaLiveNative?: CuaLiveNativeHost
+  }
+}
+
 /** Prepared platform executable, transport, platform-specific instructions and startup capabilities. */
 export interface CuaBackend {
   helperPath: string
   createChannel: NativeChannelFactory
+  /** True when this platform's native helper implements `liveStart`/`liveReadFrame`/`liveAction`/`liveOverlay`/`liveAudio`. */
+  liveSession?: boolean
   /**
    * Select platform operation instructions for the exposed tool form.
    * @param kind Raw cua calls or standalone cua_run_code programs.
@@ -218,6 +252,16 @@ export function installCua(ctx: Context, config: CuaConfig, backend: CuaBackend)
   }
   ctx.effect(function* () {
     yield ctx.computerUse.register(ComputerUseProviderName('@tomato/cua'))
+    if (backend.liveSession === true) {
+      const liveHost: CuaLiveNativeHost = {
+        platform: backend.capabilities.platform,
+        connect: () => new NativeClient(ctx, native, backend.createChannel, (message) => { ctx.logger.debug(message) }),
+      }
+      ctx.provide('cuaLiveNative', liveHost)
+      yield () => {
+        if (ctx.get('cuaLiveNative') === liveHost) ctx.provide('cuaLiveNative', undefined)
+      }
+    }
     yield async () => {
       lifetime.abort()
       const permissions = Promise.allSettled([access.dispose()])
@@ -249,10 +293,15 @@ export function installCua(ctx: Context, config: CuaConfig, backend: CuaBackend)
               : params
       const requestNative = () => client.request(method, nativeParams, signal, execution.callId)
       if (method === 'screenshot') {
-        const { attachments, target } = await screenshotStore(ctx, execution)
         const screenshot = NativeScreenshotResult.parse(await requestNative())
         if (screenshot.windowId !== parsedParams.windowId) throw new NativeError('NATIVE_PROTOCOL', 'Native screenshot belongs to another window')
         signal.throwIfAborted()
+        if (execution.transientFrame === true) {
+          execution.coordinates.screenshot(parsedParams.appHandle as CuaAppHandle, screenshot.windowId, screenshot.bounds,
+            { width: screenshot.pixelWidth, height: screenshot.pixelHeight })
+          return { ...screenshot }
+        }
+        const { attachments, target } = await screenshotStore(ctx, execution)
         const stage = async <T>(name: string, operation: () => Promise<T>): Promise<T> => {
           try { return await operation() } catch (error) {
             signal.throwIfAborted()
@@ -381,7 +430,9 @@ export function installCua(ctx: Context, config: CuaConfig, backend: CuaBackend)
         }
       },
     }
-    yield installCuaTools(ctx, config, tool, guidance, programGuidance)
+    const taskTool = createCuaTaskTool({ ctx, config, tool })
+    yield installCuaTools(ctx, config, tool, guidance, programGuidance,
+      taskTool === undefined ? undefined : { tool: taskTool, guidance: CUA_TASK_GUIDANCE })
   }, '@tomato/cua.runtime')
 }
 

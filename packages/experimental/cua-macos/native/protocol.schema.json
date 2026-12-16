@@ -1352,7 +1352,8 @@
               "type": "string",
               "enum": [
                 "accessibility",
-                "screenRecording"
+                "screenRecording",
+                "microphone"
               ]
             },
             "settingsMessage": {
@@ -1417,7 +1418,8 @@
               "type": "string",
               "enum": [
                 "accessibility",
-                "screenRecording"
+                "screenRecording",
+                "microphone"
               ]
             },
             "settingsMessage": {
@@ -1460,6 +1462,423 @@
           "required": [
             "runId"
           ],
+          "additionalProperties": false
+        }
+      },
+      "required": [
+        "id",
+        "method",
+        "params"
+      ],
+      "additionalProperties": false
+    },
+    {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "method": {
+          "type": "string",
+          "const": "liveListDisplays"
+        },
+        "params": {
+          "type": "object",
+          "properties": {},
+          "additionalProperties": false
+        }
+      },
+      "required": [
+        "id",
+        "method",
+        "params"
+      ],
+      "additionalProperties": false
+    },
+    {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "method": {
+          "type": "string",
+          "const": "liveStart"
+        },
+        "params": {
+          "type": "object",
+          "properties": {
+            "displayId": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 9007199254740991
+            },
+            "blockedApps": {
+              "type": "array",
+              "items": {
+                "type": "string",
+                "minLength": 1
+              }
+            },
+            "maxDimension": {
+              "type": "integer",
+              "minimum": 640,
+              "maximum": 2560
+            },
+            "fps": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 15
+            },
+            "jpegQuality": {
+              "type": "number",
+              "minimum": 0.3,
+              "maximum": 0.95
+            },
+            "cursorSpeed": {
+              "type": "number",
+              "minimum": 0.2,
+              "maximum": 10
+            },
+            "enableAudio": {
+              "type": "boolean"
+            },
+            "enableOverlay": {
+              "type": "boolean"
+            },
+            "modelBadge": {
+              "type": "string"
+            }
+          },
+          "additionalProperties": false
+        }
+      },
+      "required": [
+        "id",
+        "method",
+        "params"
+      ],
+      "additionalProperties": false
+    },
+    {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "method": {
+          "type": "string",
+          "const": "liveStop"
+        },
+        "params": {
+          "type": "object",
+          "properties": {},
+          "additionalProperties": false
+        }
+      },
+      "required": [
+        "id",
+        "method",
+        "params"
+      ],
+      "additionalProperties": false
+    },
+    {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "method": {
+          "type": "string",
+          "const": "liveSwitchDisplay"
+        },
+        "params": {
+          "type": "object",
+          "properties": {
+            "displayId": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 9007199254740991
+            }
+          },
+          "additionalProperties": false
+        }
+      },
+      "required": [
+        "id",
+        "method",
+        "params"
+      ],
+      "additionalProperties": false
+    },
+    {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "method": {
+          "type": "string",
+          "const": "liveReadFrame"
+        },
+        "params": {
+          "type": "object",
+          "properties": {
+            "waitMs": {
+              "type": "integer",
+              "minimum": 50,
+              "maximum": 5000
+            }
+          },
+          "additionalProperties": false
+        }
+      },
+      "required": [
+        "id",
+        "method",
+        "params"
+      ],
+      "additionalProperties": false
+    },
+    {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "method": {
+          "type": "string",
+          "const": "liveAction"
+        },
+        "params": {
+          "type": "object",
+          "properties": {
+            "action": {
+              "type": "string",
+              "enum": [
+                "move",
+                "click",
+                "drag",
+                "scroll",
+                "pressKey",
+                "typeText",
+                "focusApp",
+                "inspectElementAt",
+                "setCursorSpeed"
+              ]
+            },
+            "x": {
+              "type": "number"
+            },
+            "y": {
+              "type": "number"
+            },
+            "fromX": {
+              "type": "number"
+            },
+            "fromY": {
+              "type": "number"
+            },
+            "toX": {
+              "type": "number"
+            },
+            "toY": {
+              "type": "number"
+            },
+            "normalized": {
+              "type": "boolean"
+            },
+            "mouseButton": {
+              "type": "string",
+              "enum": [
+                "left",
+                "right",
+                "middle"
+              ]
+            },
+            "clickCount": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 3
+            },
+            "modifiers": {
+              "type": "array",
+              "items": {
+                "type": "string",
+                "enum": [
+                  "command",
+                  "control",
+                  "option",
+                  "shift",
+                  "fn"
+                ]
+              }
+            },
+            "deltaLinesX": {
+              "type": "integer",
+              "minimum": -20,
+              "maximum": 20
+            },
+            "deltaLinesY": {
+              "type": "integer",
+              "minimum": -20,
+              "maximum": 20
+            },
+            "key": {
+              "type": "string",
+              "minLength": 1
+            },
+            "text": {
+              "type": "string"
+            },
+            "selector": {
+              "type": "string",
+              "minLength": 1
+            },
+            "cursorSpeed": {
+              "type": "number",
+              "minimum": 0.2,
+              "maximum": 10
+            }
+          },
+          "required": [
+            "action"
+          ],
+          "additionalProperties": false
+        }
+      },
+      "required": [
+        "id",
+        "method",
+        "params"
+      ],
+      "additionalProperties": false
+    },
+    {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "method": {
+          "type": "string",
+          "const": "liveOverlay"
+        },
+        "params": {
+          "type": "object",
+          "properties": {
+            "status": {
+              "type": "string"
+            },
+            "modelBadge": {
+              "type": "string"
+            },
+            "shapes": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "properties": {
+                  "kind": {
+                    "type": "string",
+                    "enum": [
+                      "circle",
+                      "rect",
+                      "arrow",
+                      "label"
+                    ]
+                  },
+                  "x": {
+                    "type": "number"
+                  },
+                  "y": {
+                    "type": "number"
+                  },
+                  "width": {
+                    "type": "number"
+                  },
+                  "height": {
+                    "type": "number"
+                  },
+                  "toX": {
+                    "type": "number"
+                  },
+                  "toY": {
+                    "type": "number"
+                  },
+                  "text": {
+                    "type": "string"
+                  },
+                  "color": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "kind",
+                  "x",
+                  "y"
+                ],
+                "additionalProperties": false
+              }
+            },
+            "text": {
+              "type": "string"
+            },
+            "ttlMs": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 60000
+            },
+            "confirmToken": {
+              "type": "string",
+              "minLength": 1
+            },
+            "confirmMessage": {
+              "type": "string",
+              "minLength": 1
+            },
+            "clearConfirmation": {
+              "type": "boolean"
+            }
+          },
+          "additionalProperties": false
+        }
+      },
+      "required": [
+        "id",
+        "method",
+        "params"
+      ],
+      "additionalProperties": false
+    },
+    {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "method": {
+          "type": "string",
+          "const": "liveAudio"
+        },
+        "params": {
+          "type": "object",
+          "properties": {
+            "pcm16Base64": {
+              "type": "string"
+            },
+            "sampleRate": {
+              "type": "integer",
+              "minimum": 8000,
+              "maximum": 48000
+            },
+            "interrupt": {
+              "type": "boolean"
+            },
+            "muted": {
+              "type": "boolean"
+            }
+          },
           "additionalProperties": false
         }
       },

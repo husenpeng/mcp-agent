@@ -1,5 +1,5 @@
 /** macOS native CUA provider using the shared application and window API. */
-import { isAbsolute, resolve } from 'node:path'
+import { isAbsolute, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import type { Context } from '@tomato/cordis'
 import Schema from '@tomato/schemastery'
@@ -65,6 +65,7 @@ export const Config = Schema.object({
  */
 export async function apply(ctx: Context, config: Config): Promise<void> {
   const backend = { createChannel: createSharedNativeChannel, sendKeyEvent: installHeldKeys(ctx),
+    liveSession: true,
     getGuidance: (kind: 'raw' | 'standalone') => kind === 'raw' ? GUIDANCE : PROGRAM_GUIDANCE, capabilities: CAPABILITIES,
     acceptsPidSelector: true, permissionParameters: createPermissionParameters(config.permissionPollIntervalMs) }
   if (config.helperPath !== undefined) {
@@ -73,9 +74,10 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
     return
   }
   const architecture = nativeHostArchitecture(process.platform, process.arch)
+  const packageRoot = resolve(fileURLToPath(new URL('..', import.meta.url)))
   const controller = new AbortController()
   const prepared = prepareNativeExecutable({
-    packageRoot: resolve(fileURLToPath(new URL('..', import.meta.url))),
+    packageRoot,
     architecture, sourceSigning: config.sourceSigning, subprocess: ctx.subprocess,
     timeoutMs: config.buildTimeoutMs, graceMs: config.graceMs, signal: controller.signal,
   })
@@ -84,7 +86,19 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
     // The Loader receives preparation failures through apply; disposal only awaits quiescence.
     await prepared.catch(() => {})
   }, '@tomato/cua.native-preparation')
-  const helperPath = await prepared
+  let helperPath: string
+  try {
+    helperPath = await prepared
+  } catch (error) {
+    // Keep the permission service registered: an unregistered cuaAccess remote makes
+    // every Client query fail with "Service is unavailable", including the icon list,
+    // while a registered service reports the native failure per section instead.
+    // The packaging gate guarantees a shipped helper, so this path only covers a
+    // damaged installation or a failed source build.
+    const detail = error instanceof Error ? error.message : String(error)
+    ctx.logger.warn(`computer use: native helper unavailable: ${detail}`)
+    helperPath = join(packageRoot, 'native', 'bin', `darwin-${architecture}`, 'unavailable')
+  }
   controller.signal.throwIfAborted()
   installCua(ctx, config, { helperPath, ...backend })
 }
