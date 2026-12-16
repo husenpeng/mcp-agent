@@ -69,14 +69,27 @@ struct AssistantRow: View, Equatable {
                     if pending {
                         RunningDot()
                     }
+                    Spacer(minLength: 0)
+                    // Copying the whole answer lives on this header, not on the
+                    // words: a long-press menu attached to selectable text takes
+                    // the gesture the system needs to start a selection.
+                    Button {
+                        UIPasteboard.general.string = text
+                    } label: {
+                        Image(systemName: "doc.on.doc")
+                            .font(.system(size: 12))
+                            .foregroundStyle(TomatoInk.tertiary)
+                            .frame(width: 28, height: 26)
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel("复制整条回答")
+                    .accessibilityIdentifier("chat.copy.assistant")
                 }
-                .accessibilityHidden(true)
                 answer
                     .foregroundStyle(TomatoInk.primary)
                     .frame(maxWidth: .infinity, alignment: .leading)
-                    .contextMenu {
-                        Button("复制") { UIPasteboard.general.string = text }
-                    }
+                    .textSelection(.enabled)
             }
             .frame(maxWidth: .infinity, alignment: .leading)
         }
@@ -462,15 +475,36 @@ private struct UserBubble: ViewModifier {
     }
 
     func body(content: Content) -> some View {
-        content
-            .padding(.horizontal, 14)
-            .padding(.vertical, 10)
-            .background(TomatoGradient.softWash, in: shape)
-            .overlay(shape.strokeBorder(TomatoLine.brandSoft, lineWidth: 1))
-            .contextMenu {
-                Button("复制") { UIPasteboard.general.string = text }
+        // Copying the whole message is a button, not a long-press menu: the menu
+        // would win the gesture the system uses to begin a selection. It sits
+        // beside the words at their baseline, and only for a message long enough
+        // that copying all of it is worth a control; a short line stays a bubble
+        // of its own words alone.
+        HStack(alignment: .bottom, spacing: 6) {
+            content
+            if text.count >= Self.copyControlFrom {
+                Button {
+                    UIPasteboard.general.string = text
+                } label: {
+                    Image(systemName: "doc.on.doc")
+                        .font(.system(size: 11))
+                        .foregroundStyle(TomatoInk.tertiary)
+                        .frame(width: 20, height: 18)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("复制这条消息")
+                .accessibilityIdentifier("chat.copy.user")
             }
+        }
+        .padding(.horizontal, 14)
+        .padding(.vertical, 10)
+        .background(TomatoGradient.softWash, in: shape)
+        .overlay(shape.strokeBorder(TomatoLine.brandSoft, lineWidth: 1))
     }
+
+    /// Shortest message that still shows a copy control.
+    private static let copyControlFrom = 16
 }
 
 // MARK: - Row equality

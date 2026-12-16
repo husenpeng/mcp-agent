@@ -17,9 +17,14 @@ import UIKit
 enum WindowSafeArea {
     /// Height the device reserves at the bottom edge.
     static var bottomInset: CGFloat {
+        keyWindow?.safeAreaInsets.bottom ?? 0
+    }
+
+    /// The window the app draws in, whose own insets leave out a bar a screen
+    /// has hidden inside it.
+    static var keyWindow: UIWindow? {
         let scenes = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
-        let window = scenes.flatMap(\.windows).first(where: \.isKeyWindow)
+        return scenes.flatMap(\.windows).first(where: \.isKeyWindow)
             ?? scenes.flatMap(\.windows).first
-        return window?.safeAreaInsets.bottom ?? 0
     }
 }

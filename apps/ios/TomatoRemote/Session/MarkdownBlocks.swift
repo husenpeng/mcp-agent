@@ -23,6 +23,8 @@ enum MarkdownBlock: Identifiable, Equatable {
     case numbered([String])
     case table(header: [String], rows: [[String]], alignments: [MarkdownTableAlignment])
     case rule
+    /// One image the answer draws itself: `![alt](url)`, on its own row.
+    case image(alt: String, url: String)
 
     var id: String {
         switch self {
@@ -36,6 +38,7 @@ enum MarkdownBlock: Identifiable, Equatable {
         case let .table(header, rows, _):
             "t-\(header.joined(separator: "|"))-\(rows.map { $0.joined(separator: "|") }.joined(separator: "/"))"
         case .rule: "r"
+        case let .image(alt, url): "i-\(alt)-\(url)"
         }
     }
 }
@@ -64,6 +67,46 @@ enum MarkdownParser {
         }
     }
 
+    /// One run of a paragraph: either text, or one image token it holds.
+    enum ParagraphPart: Equatable {
+        case text(String)
+        case image(alt: String, url: String)
+    }
+
+    /// Split one paragraph into text runs and image tokens, in document order.
+    /// - Parameter text: one paragraph joined from its lines.
+    /// - Returns: the runs to draw.
+    static func splitImages(_ text: String) -> [ParagraphPart] {
+        guard text.contains("![") else { return [.text(text)] }
+        let pattern = #"!\[([^\]]*)\]\(([^)\s]+)[^)]*\)"#
+        guard let regex = try? NSRegularExpression(pattern: pattern) else { return [.text(text)] }
+        let range = NSRange(text.startIndex ..< text.endIndex, in: text)
+        let matches = regex.matches(in: text, range: range)
+        guard !matches.isEmpty else { return [.text(text)] }
+        var parts: [ParagraphPart] = []
+        var cursor = text.startIndex
+        for match in matches {
+            guard let whole = Range(match.range, in: text),
+                  let altRange = Range(match.range(at: 1), in: text),
+                  let urlRange = Range(match.range(at: 2), in: text)
+            else { continue }
+            let leading = String(text[cursor ..< whole.lowerBound]).trimmingCharacters(in: .whitespacesAndNewlines)
+            if !leading.isEmpty {
+                parts.append(.text(leading))
+            }
+            parts.append(.image(
+                alt: String(text[altRange]).trimmingCharacters(in: .whitespacesAndNewlines),
+                url: String(text[urlRange]).trimmingCharacters(in: .whitespacesAndNewlines)
+            ))
+            cursor = whole.upperBound
+        }
+        let trailing = String(text[cursor...]).trimmingCharacters(in: .whitespacesAndNewlines)
+        if !trailing.isEmpty {
+            parts.append(.text(trailing))
+        }
+        return parts.isEmpty ? [.text(text)] : parts
+    }
+
     /// Whether a message holds a block that cannot size itself to its text.
     ///
     /// A code block or a diagram scrolls or scales inside whatever width it is
@@ -74,7 +117,7 @@ enum MarkdownParser {
     static func needsFullWidth(_ text: String) -> Bool {
         blocks(of: text).contains { block in
             switch block {
-            case .code, .mermaid, .table: true
+            case .code, .mermaid, .table, .image: true
             default: false
             }
         }
@@ -131,7 +174,14 @@ enum MarkdownParser {
             defer { paragraph.removeAll() }
             let joined = paragraph.joined(separator: "\n").trimmingCharacters(in: .whitespacesAndNewlines)
             guard !joined.isEmpty else { return }
-            blocks.append(.paragraph(joined))
+            // An image token inside a paragraph is drawn on its own row between
+            // the text runs around it: `![]()` is one picture, not a word.
+            for part in MarkdownParser.splitImages(joined) {
+                switch part {
+                case let .text(run): blocks.append(.paragraph(run))
+                case let .image(alt, url): blocks.append(.image(alt: alt, url: url))
+                }
+            }
         }
 
         private mutating func consumeFence(_ trimmed: String) -> Bool {

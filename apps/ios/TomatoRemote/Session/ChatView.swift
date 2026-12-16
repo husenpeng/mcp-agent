@@ -56,6 +56,10 @@ struct ChatView: View {
     @State private var stagedLocal: StagedDocument?
     @State private var isUploading = false
     @FocusState private var composerFocused: Bool
+    /// Padding the dock takes to stay above the software keyboard. The screen
+    /// places its own bottom edge, so this comes from the keyboard's frame
+    /// rather than from the system's avoidance of the pushed stack.
+    @State private var keyboardInset: CGFloat = 0
     /// A starter prompt waiting to land in the dock, unsent.
     @State private var prefill: ComposerPrefill?
     /// Whether the viewport is being kept on the newest message. A drag that
@@ -70,8 +74,13 @@ struct ChatView: View {
     /// stops re-applying itself under their finger.
     @State private var anchorHolds = true
     /// Whether the end of the transcript is on screen; the jump control is only
-    /// useful when it is not.
+    /// useful when it is not, and a bounce at the end must not be read as the
+    /// reader leaving the newest message.
     @State private var bottomVisible = false
+    /// Whether a finger is dragging the transcript right now. A followed page
+    /// does not move while the reader's own gesture is still in flight: the two
+    /// moves fight over the same offset and the page shakes.
+    @State private var isDragging = false
     /// Laid-out heights, compared to tell a scrollable transcript from one that
     /// already fits the screen.
     /// Raw geometry is deliberately not published: every fractional layout
@@ -234,8 +243,6 @@ struct ChatView: View {
                         Color.clear
                             .frame(height: 1)
                             .id(transcriptBottomID)
-                            .onAppear { bottomVisible = true }
-                            .onDisappear { bottomVisible = false }
                     }
                     .padding(.horizontal, 18)
                     .padding(.vertical, 16)
@@ -270,11 +277,14 @@ struct ChatView: View {
                 .simultaneousGesture(
                     DragGesture(minimumDistance: 12)
                         .onChanged { value in
-                            // Only a drag toward older messages takes the
-                            // scroll over. An upward flick at the bottom is
-                            // bounce; releasing the follow there stopped the
-                            // transcript right before the answer landed.
-                            guard value.translation.height > 0 else { return }
+                            isDragging = true
+                            // Only a drag toward older messages takes the scroll
+                            // over, and only when the end is not already on
+                            // screen: a rubber band at the bottom is bounce, not
+                            // the reader leaving the newest message. Releasing
+                            // the follow there is what made the page jerk back
+                            // up as a turn's files landed.
+                            guard value.translation.height > 0, !bottomVisible else { return }
                             if followsBottom {
                                 followsBottom = false
                             }
@@ -285,9 +295,14 @@ struct ChatView: View {
                         }
                         // A short conversation cannot scroll, so the scroll
                         // dismissal alone would leave the keyboard up; any drag
-                        // on the transcript puts it away.
+                        // on a page that fits the screen puts it away.
                         .onEnded { _ in
-                            if composerFocused {
+                            isDragging = false
+                            let fits = !transcriptOverflowsViewport(
+                                contentHeight: transcriptHeight,
+                                viewportHeight: viewportHeight
+                            )
+                            if composerFocused, fits {
                                 composerFocused = false
                             }
                         }
@@ -353,6 +368,16 @@ struct ChatView: View {
                         reanchorToBottom(proxy)
                     }
                 }
+                // The keyboard's own frame decides the dock's clearance after
+                // the focus change; the viewport is only short of the newest
+                // message once that padding has landed.
+                .onChange(of: keyboardInset) { _, inset in
+                    if inset > 0,
+                       transcriptOverflowsViewport(contentHeight: transcriptHeight, viewportHeight: viewportHeight)
+                    {
+                        reanchorToBottom(proxy)
+                    }
+                }
                 .onPreferenceChange(TranscriptHeightKey.self) { height in
                     trackTranscriptHeight(height, proxy: proxy)
                 }
@@ -381,7 +406,11 @@ struct ChatView: View {
             // in its own fill: a material there tinted the band under the card
             // grey and drew a seam across the page, and the dock floats clear of
             // the transcript on its own soft shadow instead.
+            //
+            // With the keyboard up, the dock takes the band the keyboard covers
+            // as padding, so the input line stays above it instead of behind it.
             composer
+                .padding(.bottom, keyboardInset)
                 .background {
                     TomatoSurface.page.ignoresSafeArea(edges: .bottom)
                 }
@@ -395,12 +424,14 @@ struct ChatView: View {
         // A conversation is a focused task: the composer owns the bottom edge,
         // and the destination control stays on the root list behind it.
         .toolbar(.hidden, for: .tabBar)
-        .toolbar {
-            ToolbarItemGroup(placement: .keyboard) {
-                Spacer()
-                Button("收起") { composerFocused = false }
-                    .accessibilityIdentifier("chat.keyboard.dismiss")
-            }
+        // The dock places itself from the keyboard's frame, so the system must
+        // not move this screen a second time.
+        .ignoresSafeArea(.keyboard, edges: .bottom)
+        // The dock's own key puts the keyboard away, and no keyboard accessory
+        // is added: an accessory bar draws over the input line, the band this
+        // screen owns.
+        .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillChangeFrameNotification)) { note in
+            adoptKeyboard(note)
         }
         .sheet(item: $detail) { item in
             if let tool = item.tool {
@@ -500,6 +531,9 @@ struct ChatView: View {
             // The edge swipe leaves this screen before the keyboard reacts; let
             // go of it here so the list does not open with the dock's inset.
             composerFocused = false
+            // A finger that left with the screen never reports its own end; a
+            // stuck flag would hold the next follow for good.
+            isDragging = false
             reanchorTask?.cancel()
             reanchorTask = nil
             scrollTask?.cancel()
@@ -948,6 +982,17 @@ extension ChatView {
     /// the laid-out transcript reaches 30 pt from the scrollport's top.
     private func trackTranscriptOffset(_ offset: CGFloat, proxy: ScrollViewProxy) {
         scrollMetrics.offset = offset
+        // Whether the newest line is on screen comes from the offset, not from a
+        // sentinel appearing and disappearing: a bounce at the end removes the
+        // marker for a moment, which used to flick the jump control and release
+        // the follow mid-gesture. The slack absorbs a measured content height and
+        // the scroll view's own content size disagreeing by padding.
+        if transcriptHeight > 0, viewportHeight > 0 {
+            let atEnd = offset >= transcriptHeight - viewportHeight - 24
+            if atEnd != bottomVisible {
+                bottomVisible = atEnd
+            }
+        }
         // Reaching the top is the whole gesture: no second arming drag. The
         // opening layout sits far from the top until `landed`, and a page that
         // fits the screen has nothing older held or on the Host.
@@ -986,6 +1031,35 @@ extension ChatView {
             await autoscrollTranscriptIfAsked(proxy)
             await pageBackIfAsked()
             stageDebugSampleIfAsked()
+            await simulateKeyboardIfAsked()
+        }
+
+        /// Announce a keyboard of a given height, for a simulator that has no
+        /// software keyboard of its own to raise. Present only with
+        /// `-TOMATO_FAKE_KEYBOARD <points>`.
+        @MainActor
+        private func simulateKeyboardIfAsked() async {
+            let arguments = ProcessInfo.processInfo.arguments
+            guard let index = arguments.firstIndex(of: "-TOMATO_FAKE_KEYBOARD"),
+                  arguments.indices.contains(index + 1),
+                  let height = Double(arguments[index + 1]), height > 0,
+                  let window = WindowSafeArea.keyWindow
+            else { return }
+            try? await Task.sleep(nanoseconds: 1_000_000_000)
+            let frame = window.convert(
+                CGRect(
+                    x: 0,
+                    y: window.bounds.maxY - height,
+                    width: window.bounds.width,
+                    height: height
+                ),
+                to: window.screen.coordinateSpace
+            )
+            NotificationCenter.default.post(
+                name: UIResponder.keyboardWillChangeFrameNotification,
+                object: nil,
+                userInfo: [UIResponder.keyboardFrameEndUserInfoKey: frame]
+            )
         }
 
         /// Run the ten-thousand-message scale run once, then leave the screen
@@ -1168,12 +1242,12 @@ extension ChatView {
         reanchorTask = Task { @MainActor in
             // Let the keyboard / composer height change settle before scrolling.
             try? await Task.sleep(nanoseconds: 220_000_000)
-            guard !Task.isCancelled, followsBottom, transcriptOverflowsViewport(
+            guard !Task.isCancelled, !isDragging, followsBottom, transcriptOverflowsViewport(
                 contentHeight: transcriptHeight,
                 viewportHeight: viewportHeight
             ) else { return }
-            // Anchor on the last real transcript entry (or bottom sentinel) so
-            // LazyVStack always realizes the newest visible content.
+            // Pin the end-of-page marker so the newest content is always realized
+            // and a growing card settles downward instead of under the reader.
             scrollTranscript(proxy, plan: followPlan(), force: false, animated: false)
         }
     }
@@ -1186,14 +1260,15 @@ extension ChatView {
     /// burst.
     /// - Returns: the plan for the current stream and entry list.
     private func followPlan() -> TranscriptScrollPlan {
-        // Pin the last concrete transcript record when available so LazyVStack
-        // always realizes real message content instead of landing solely on a
-        // 1pt clear sentinel below evicted rows.
-        let target = chat.transcript.entries.last?.id ?? transcriptBottomID
-        return transcriptScrollPlan(
-            streamingID: chat.streamingText.isEmpty ? nil : target,
+        // The end-of-page marker, not the last row: a turn's files card grows
+        // under the rows, and pinning a row's bottom to the viewport bottom makes
+        // the first pass land on a frame the layout has not measured yet — the
+        // page jumps to the top of the card and then to its bottom. The marker
+        // below the card always names the true end.
+        transcriptScrollPlan(
+            streamingID: chat.streamingText.isEmpty ? nil : transcriptBottomID,
             entries: chat.transcript.entries.map(\.id),
-            bottomID: target
+            bottomID: transcriptBottomID
         )
     }
 
@@ -1222,7 +1297,9 @@ extension ChatView {
                 while scrollWanted {
                     scrollWanted = false
                     try? await Task.sleep(nanoseconds: 60_000_000)
-                    guard followsBottom, transcriptHeight > viewportHeight + 4 else { continue }
+                    guard !isDragging, followsBottom,
+                          transcriptHeight > viewportHeight + 4
+                    else { continue }
                     scrollTranscript(proxy, plan: followPlan(), force: false, animated: false)
                 }
                 try? await Task.sleep(nanoseconds: 2_000_000_000)
@@ -1239,6 +1316,26 @@ extension ChatView {
                 return
             }
         }
+    }
+
+    /// Keep the dock above the keyboard.
+    ///
+    /// The system's own avoidance does not reach this pushed screen, so the
+    /// dock's clearance comes from the keyboard's end frame: the part of the
+    /// keyboard that rises above the window's bottom safe area is exactly the
+    /// padding the dock takes.
+    /// - Parameter note: a `keyboardWillChangeFrame` notification.
+    private func adoptKeyboard(_ note: Notification) {
+        guard let keyboard = KeyboardInset.frame(from: note),
+              let window = WindowSafeArea.keyWindow
+        else { return }
+        let padding = KeyboardInset.dockPadding(
+            keyboardFrame: keyboard,
+            windowFrame: window.convert(window.bounds, to: window.screen.coordinateSpace),
+            safeBottom: window.safeAreaInsets.bottom
+        )
+        guard abs(padding - keyboardInset) > 0.5 else { return }
+        withAnimation(KeyboardInset.animation(from: note)) { keyboardInset = padding }
     }
 
     /// Put the keyboard away from the dock's own key.

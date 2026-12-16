@@ -90,7 +90,11 @@ struct RootView: View {
                         NoticeBar(text: "此设备没有面容 ID、触控 ID 或密码，配对后的钥匙没有任何本地保护。")
                     }
                     #if DEBUG
-                        if ProcessInfo.processInfo.arguments.contains("-TOMATO_CHAT_STYLE_PREVIEW") {
+                        if ProcessInfo.processInfo.arguments.contains("-TOMATO_SELECTION_PREVIEW") {
+                            SelectionPreview()
+                        } else if ProcessInfo.processInfo.arguments.contains("-TOMATO_MARKDOWN_IMAGE_PREVIEW") {
+                            MarkdownImagePreview()
+                        } else if ProcessInfo.processInfo.arguments.contains("-TOMATO_CHAT_STYLE_PREVIEW") {
                             ChatStylePreview()
                         } else if ProcessInfo.processInfo.arguments.contains("-TOMATO_CHAT_LAYOUT_PREVIEW") {
                             ChatLayoutPreview()
@@ -479,7 +483,13 @@ final class AppModel: ObservableObject {
     }
 
     @Published private(set) var phase: Phase
-    @Published private(set) var profile: PairingProfile?
+    @Published private(set) var profile: PairingProfile? {
+        didSet {
+            // Markdown images that name a Mac path are read through the current
+            // pairing; a stale client would fail every one after re-pairing.
+            HostFileBridge.shared.attach(hub)
+        }
+    }
 
     /// Destinations, addressed by a deep link as well as by the floating palette.
     enum Tab: Hashable {
@@ -724,6 +734,9 @@ final class AppModel: ObservableObject {
                 }
             }
         #endif
+        // A launch that restored a stored pairing never went through the
+        // `profile` observer, so publish the client here as well.
+        HostFileBridge.shared.attach(hub)
     }
 
     /// Debug-only standing pairing, present only with `-TOMATO_PREVIEW_PAIRING`.

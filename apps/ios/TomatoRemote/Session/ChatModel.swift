@@ -99,6 +99,8 @@ final class ChatModel: ObservableObject {
         /// the whole closed prefix reports a small tail. Tests read this to
         /// tell prefix reuse from a full regroup.
         private(set) var debugRegroupedRows = 0
+        /// Prompts appended to the transcript without regrouping its window.
+        private(set) var debugAppendedPrompts = 0
     #endif
     /// Whether a publish reuses the records and the closed prefix it drew.
     /// `-TOMATO_TRANSCRIPT_COPY` turns both off, so one load can be measured
@@ -206,6 +208,14 @@ final class ChatModel: ObservableObject {
     private var streamFlushScheduled = false
     /// Prompts sent from this phone, shown until their Host event arrives.
     private var echo: [ChatItem] = []
+    /// Row identity each prompt was drawn under, by the request identity the
+    /// Host records on its own copy.
+    ///
+    /// The echo is drawn before the prompt reaches the log. Handing that
+    /// identity to the recorded message lets the bubble update in place — the
+    /// list keeps one position for it instead of removing the echo and
+    /// inserting the recorded row.
+    private var sentRowIds: [String: String] = [:]
     /// Running flag the list reported, used until a turn event is seen.
     private let seededRunning: Bool
     /// Whether the Host reported the Session as never used before.
@@ -620,17 +630,14 @@ final class ChatModel: ObservableObject {
         if !imageKeys.isEmpty {
             echoImages[requestId] = imageKeys
         }
-        echo.append(ChatItem(
+        appendSentPrompt(
             id: localId,
-            kind: .user,
-            text: Self.promptBody(text: trimmed, hasDocument: receiptId != nil),
-            images: imageKeys.map { ChatImageRef(id: $0) },
-            pending: true,
-            requestId: requestId
-        ))
+            requestId: requestId,
+            body: Self.promptBody(text: trimmed, hasDocument: receiptId != nil),
+            images: imageKeys.map { ChatImageRef(id: $0) }
+        )
         isRunning = true
         agentAttached = true
-        publishRows(folded.rows + liveEcho)
         beginAwaitingTurn()
         refreshState()
         do {
@@ -656,11 +663,12 @@ final class ChatModel: ObservableObject {
             turnStartedAt = nil
             awaitingTurn = false
             echo.removeAll { $0.id == localId }
+            sentRowIds.removeValue(forKey: requestId)
             awaitingAfterSeq = nil
             if let keys = echoImages.removeValue(forKey: requestId) {
                 photos.forget(keys)
             }
-            publishRows(folded.rows + liveEcho)
+            withdrawSentPrompt(localId)
             // A Session another client holds open is not over: its history is
             // current and the next prompt works once that writer lets go. The
             // Host says so with `session/writer-held`, and the header must not
@@ -1539,7 +1547,8 @@ extension ChatModel {
         }
         // The message is in the log now, so this screen's echo of it — the row
         // shown while the prompt travelled — has nothing left to stand in for.
-        if let requestId = Self.requestId(of: data) {
+        let requestId = Self.requestId(of: data)
+        if let requestId {
             fold.echoedRequests.insert(requestId)
             // The same prompt's photos were seeded under the echo's own keys;
             // hand them to the identities the Host recorded so the picture does
@@ -1551,8 +1560,13 @@ extension ChatModel {
         let text = PersonalMemory.strippingContextBlock(content.text)
         guard !text.isEmpty || !content.images.isEmpty else { return }
         fold.sawMessage = true
+        // The row keeps the identity it was drawn under while the prompt
+        // travelled: the recorded message then updates that bubble instead of
+        // replacing it with a second one.
+        let rowId = requestId.flatMap { sentRowIds[$0] }
+            ?? "user-\(event["seq"]?.doubleValue ?? Double(fold.rows.count))"
         fold.rows.append(ChatItem(
-            id: "user-\(event["seq"]?.doubleValue ?? Double(fold.rows.count))",
+            id: rowId,
             kind: .user,
             text: text,
             images: content.images,
@@ -1823,6 +1837,66 @@ extension ChatModel {
             lastTurnFailure = folded.lastTurnFailure
         }
         refreshState()
+    }
+
+    /// Draw the prompt this phone just sent and record the identity its
+    /// recorded copy will update.
+    /// - Parameters:
+    ///   - id: row identity chosen for the bubble.
+    ///   - requestId: identity the Host records on its own copy of the prompt.
+    ///   - body: the row's text.
+    ///   - images: photos this phone already holds, by their store keys.
+    /// - Returns: the row that was drawn.
+    @discardableResult
+    private func appendSentPrompt(
+        id: String,
+        requestId: String,
+        body: String,
+        images: [ChatImageRef]
+    ) -> ChatItem {
+        let item = ChatItem(
+            id: id,
+            kind: .user,
+            text: body,
+            images: images,
+            pending: true,
+            requestId: requestId
+        )
+        echo.append(item)
+        sentRowIds[requestId] = id
+        publishSentPrompt(item)
+        return item
+    }
+
+    /// Draw the prompt this phone just sent at the end of the transcript.
+    ///
+    /// Sending changes one position: the new bubble. The rows above it are
+    /// already drawn, so its record is appended and no window is regrouped. Once
+    /// the rows outgrow the window, the window slides, and that publish goes
+    /// through `publishRows`, whose grouping reuses the closed prefix.
+    /// - Parameter item: the echo row for the prompt that just left the composer.
+    private func publishSentPrompt(_ item: ChatItem) {
+        rows.append(item)
+        guard max(0, rows.count - Self.renderRows) == windowStart else {
+            publishRows(rows)
+            return
+        }
+        transcript = TranscriptRecords(entries: transcript.entries + [TranscriptRecord(entry: .single(item))])
+        #if DEBUG
+            debugAppendedPrompts += 1
+        #endif
+    }
+
+    /// Take back the echo of a prompt the Host never received.
+    ///
+    /// Drawing it changed one position, so removing that position is the whole
+    /// change; every other record the publish carried stays as it is.
+    /// - Parameter itemId: identity the withdrawn echo was drawn under.
+    private func withdrawSentPrompt(_ itemId: String) {
+        guard let index = rows.lastIndex(where: { $0.id == itemId }) else { return }
+        let entryId = TranscriptEntry.single(rows[index]).id
+        rows.remove(at: index)
+        transcript = TranscriptRecords(entries: transcript.entries.filter { $0.id != entryId })
     }
 
     /// Publish one transcript snapshot: the rows, their display grouping, and the
@@ -2303,6 +2377,23 @@ extension ChatModel {
         /// Publish what `debugMerge(_:publish: false)` folded.
         func debugFlush() {
             flush()
+        }
+
+        /// Draw a prompt the way sending does, without a Host behind it.
+        /// - Parameters:
+        ///   - text: the prompt's words.
+        ///   - requestId: identity the Host records on its own copy.
+        /// - Returns: the row identity the bubble was drawn under.
+        @discardableResult
+        func debugSendPrompt(text: String, requestId: String) -> String {
+            appendSentPrompt(id: "local-\(requestId)", requestId: requestId, body: text, images: []).id
+        }
+
+        /// Take one sent bubble back out, the way a refused prompt does.
+        /// - Parameter id: identity the bubble was drawn under.
+        func debugWithdrawPrompt(_ id: String) {
+            echo.removeAll { $0.id == id }
+            withdrawSentPrompt(id)
         }
 
         /// Record a switch the way `selectModel` does before the Host answers.

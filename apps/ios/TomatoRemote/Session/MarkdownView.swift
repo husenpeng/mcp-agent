@@ -75,6 +75,10 @@ struct MarkdownView: View {
                 }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
+            // Selection on the container, not on one paragraph: a reader drags
+            // across a heading, a list and its explanation as one sentence, and
+            // blocks that never asked for the modifier become selectable too.
+            .textSelection(.enabled)
         }
     }
 }
@@ -253,6 +257,8 @@ private struct MarkdownBlockView: View {
                 .fill(TomatoToken.borderL2)
                 .frame(height: 1)
                 .padding(.vertical, 4)
+        case let .image(alt, url):
+            MarkdownImage(alt: alt, url: url)
         }
     }
 

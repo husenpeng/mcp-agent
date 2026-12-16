@@ -140,7 +140,10 @@ func transcriptHeightUpdate(
     nextHeight: CGFloat,
     followsBottom: Bool
 ) -> TranscriptHeightUpdate? {
-    guard nextHeight.isFinite, previousHeight != nextHeight else { return nil }
+    // A fractional re-measure of the same layout is not a new page height: a
+    // third of a point used to be enough to queue another follow move, and a
+    // followed transcript then shook in place while a turn wrote.
+    guard nextHeight.isFinite, abs(nextHeight - previousHeight) > 0.5 else { return nil }
     return TranscriptHeightUpdate(
         height: nextHeight,
         shouldFollowBottom: previousHeight > 0
