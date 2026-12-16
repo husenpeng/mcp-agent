@@ -15,6 +15,7 @@ import { copyCredentialRefs, developmentCredentialsNotice } from './development-
 import { prepareDevelopmentProject } from './development-project.ts'
 import { prepareDevelopmentApp } from './development-app.ts'
 import { pnpmInvocation } from '../../../scripts/pnpm-invocation.ts'
+import { findStaleArtifacts, formatStaleReport } from '../../../scripts/verify-artifact-freshness.ts'
 import { preparePrimaryRuntime } from './prepare-primary-runtime.ts'
 import { developmentLoginEnvironment, withoutHostLogin } from './development-login.ts'
 import { withoutHarnessSession, withoutReleaseSettings } from './development-environment.ts'
@@ -149,6 +150,11 @@ async function main(): Promise<void> {
   if (!values['skip-build']) {
     await runPackageScript('build:artifacts', REPOSITORY_ROOT)
     await runPackageScript('build', APP_ROOT)
+  } else {
+    // The reused artifact tree can predate the packages the shell loads, so a plugin edit silently
+    // runs its previous build. Report it; the launch itself is the developer's call.
+    const stale = formatStaleReport(findStaleArtifacts(REPOSITORY_ROOT))
+    if (stale !== '') console.warn(stale)
   }
   for (const path of [
     join(APP_ROOT, 'lib', 'main.js'),
