@@ -107,7 +107,7 @@ export interface DreamOutcome {
   readonly exhausted?: boolean
   /** Final consolidation summary authored by the model (or brief status note). */
   readonly summary: string
-  /** Total prompt tokens consumed across all steps (including cached reads). */
+  /** Total uncached prompt tokens consumed across all steps; cached prefix reads are excluded. */
   readonly inputTokens: number
   /** Total completion tokens consumed across all steps. */
   readonly outputTokens: number

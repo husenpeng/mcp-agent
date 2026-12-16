@@ -45,7 +45,7 @@ The service watches `session/event` for `turn/end` and runs a cost-ordered five-
 | `lockDir` | `<tomatoHome>/memory/locks` | Directory holding per-workspace CAS lock files |
 | `maxSteps` | `12` | Maximum model steps in one consolidation run |
 | `maxTokensPerStep` | `4096` | Output-token cap per model step |
-| `maxTotalTokens` | `100000` | Total prompt + output token cap across all steps in one run |
+| `maxTotalTokens` | `100000` | Uncached prompt plus output token cap across all steps in one run; cached prefix reads are not charged |
 | `timeoutMs` | `180000` | Wall-clock deadline for one consolidation run in milliseconds |
 | `pinnedBudget` | `20` | Target upper bound on pinned workspace records kept in the startup snapshot |
 
@@ -74,7 +74,7 @@ A bounded multi-step tool-calling conversation starting with a fixed four-phase 
 
 #### Token effect
 
-Independent of conversation turns: up to `maxSteps` model calls per run, capped by `maxTokensPerStep`, `maxTotalTokens`, and `timeoutMs`. Tool outputs are truncated at `MAX_TOOL_OUTPUT_CHARS` (8000 characters), keeping context bounded even on large workspaces.
+Independent of conversation turns: up to `maxSteps` model calls per run, capped by `maxTokensPerStep`, `maxTotalTokens`, and `timeoutMs`. `maxTotalTokens` charges only uncached prompt tokens and completions, so re-sending the append-only prefix as cache reads does not consume it; a step whose estimated prompt plus completion would not fit the route's declared context window is refused before it is sent. Tool outputs are truncated at `MAX_TOOL_OUTPUT_CHARS` (8000 characters), keeping context bounded even on large workspaces.
 
 #### KV Cache effect
 

@@ -119,20 +119,24 @@ export async function runDreamAgent(options: DreamAgentOptions): Promise<DreamAg
   /* v8 ignore next -- default AbortController is only used when caller omits signal */
   using runDeadline = deadline(signal ?? new AbortController().signal, timeoutMs, 'MEMORY_DREAM_TIMEOUT')
 
+  // Reserve room for this step's own completion, capped so a tiny budget still
+  // admits one short step instead of refusing everything.
+  const reserve = Math.min(maxTokensPerStep, Math.floor(maxTotalTokens / 4))
+  // Tool declarations travel with every request; the window check pays for them once.
+  const toolTokens = estimateTokens(JSON.stringify(toolset.schemas))
+
   try {
     for (let step = 1; step <= maxSteps; step++) {
       runDeadline.signal.throwIfAborted()
-      // Pre-flight: a single step whose prompt does not fit the remaining budget
-      // would overshoot it, because the post-step check only runs after streaming.
-      const projected = inputTokens + outputTokens + estimateTokens(system) + estimateTokens(JSON.stringify(messages))
-      // Reserve room for this step's own completion, capped so a tiny budget still
-      // admits one short step instead of refusing everything.
-      const reserve = Math.min(maxTokensPerStep, Math.floor(maxTotalTokens / 4))
-      if (projected + reserve >= maxTotalTokens) {
+      // The run budget charges what the provider bills at full price: uncached
+      // prompt tokens and completions. A cached prefix read is a fraction of the
+      // cost, so re-sending the growing transcript does not consume it as new input.
+      const spent = inputTokens + outputTokens
+      if (spent + reserve >= maxTotalTokens) {
         return {
           outcome: makeOutcome(
             'completed',
-            `Stopped before a step whose prompt would exceed the token budget (${String(projected)} estimated tokens) after ${String(toolset.mutations.length)} operation(s).`,
+            `Stopped at the token budget (${String(spent)} tokens spent) after ${String(toolset.mutations.length)} operation(s).`,
             undefined,
             true,
           ),
@@ -148,6 +152,23 @@ export async function runDreamAgent(options: DreamAgentOptions): Promise<DreamAg
         },
         runDeadline.signal,
       )
+      // The budget no longer bounds one request, so refuse a prompt that cannot fit
+      // this route's window instead of letting the provider reject it.
+      const window = call.context?.contextWindow
+      if (window !== undefined) {
+        const promptTokens = estimateTokens(system) + estimateTokens(JSON.stringify(messages)) + toolTokens
+        if (promptTokens + maxTokensPerStep > window) {
+          return {
+            outcome: makeOutcome(
+              'completed',
+              `Stopped before a step whose prompt would not fit the model window (${String(promptTokens)} estimated tokens of ${String(window)}) after ${String(toolset.mutations.length)} operation(s).`,
+              undefined,
+              true,
+            ),
+            trace,
+          }
+        }
+      }
 
       const assembler = new BlockAssembler()
       for await (const chunk of call.stream({
@@ -164,7 +185,7 @@ export async function runDreamAgent(options: DreamAgentOptions): Promise<DreamAg
       steps = step
       const usage = assembler.usage
       if (usage !== undefined) {
-        inputTokens += usage.inputTokens + (usage.cacheReadTokens ?? 0)
+        inputTokens += usage.inputTokens
         outputTokens += usage.outputTokens
       }
 
@@ -249,7 +270,7 @@ export async function runDreamAgent(options: DreamAgentOptions): Promise<DreamAg
       if (totalTokens >= maxTotalTokens) {
         const budgetSummary = lastText !== ''
           ? lastText
-          : `Stopped at token budget (${String(totalTokens)} tokens) after ${String(toolset.mutations.length)} operation(s).`
+          : `Stopped at the token budget (${String(totalTokens)} tokens spent) after ${String(toolset.mutations.length)} operation(s).`
         return { outcome: makeOutcome('completed', budgetSummary, undefined, true), trace }
       }
 

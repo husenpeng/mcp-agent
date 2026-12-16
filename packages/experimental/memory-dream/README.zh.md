@@ -45,7 +45,7 @@ kind: "package-reference"
 | `lockDir` | `<tomatoHome>/memory/locks` | 存放按工作区文件 CAS 锁的目录 |
 | `maxSteps` | `12` | 单次整合运行的最大模型步数 |
 | `maxTokensPerStep` | `4096` | 单步模型输出 token 上限 |
-| `maxTotalTokens` | `100000` | 单次运行所有步骤合计的输入与输出 token 上限 |
+| `maxTotalTokens` | `100000` | 单次运行所有步骤合计的未缓存输入与输出 token 上限；缓存前缀重读不计入 |
 | `timeoutMs` | `180000` | 单次整合运行的总截止时间（毫秒） |
 | `pinnedBudget` | `20` | 启动记忆快照中置顶工作区记录的目标上限 |
 
@@ -74,7 +74,7 @@ kind: "package-reference"
 
 #### Token effect
 
-独立于对话轮次：每次运行最多执行 `maxSteps` 步模型调用，受 `maxTokensPerStep`、`maxTotalTokens` 与 `timeoutMs` 硬顶限制。单次工具输出截断在 `MAX_TOOL_OUTPUT_CHARS`（8000 字符），避免大型工作区撑爆上下文。
+独立于对话轮次：每次运行最多执行 `maxSteps` 步模型调用，受 `maxTokensPerStep`、`maxTotalTokens` 与 `timeoutMs` 硬顶限制。`maxTotalTokens` 只计入未缓存的输入 token 与输出 token，因此把只追加的前缀作为缓存重读不会消耗预算；若某一步的估算 prompt 加上输出放不进该路由声明的上下文窗口，则在发送前拒绝。单次工具输出截断在 `MAX_TOOL_OUTPUT_CHARS`（8000 字符），避免大型工作区撑爆上下文。
 
 #### KV Cache effect
 

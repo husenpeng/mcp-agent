@@ -131,9 +131,9 @@ export interface Config {
   maxSteps?: number | Volatile<number | undefined>
   /** Maximum output tokens per model step. */
   maxTokensPerStep?: number | Volatile<number | undefined>
-  /** Total prompt + output token budget across all steps in one run. */
+  /** Budget of uncached prompt tokens plus output tokens across all steps in one run; cached prefix reads are not charged. */
   maxTotalTokens?: number | Volatile<number | undefined>
-  /** Total token budget for one run over an agent namespace (one robot's memory). */
+  /** The same uncached-input-plus-output budget for one run over an agent namespace (one robot's memory). */
   robotMaxTotalTokens?: number | Volatile<number | undefined>
   /** Most bounded units one consolidation trigger processes before yielding to the next session. */
   maxUnitsPerRun?: number | Volatile<number | undefined>
