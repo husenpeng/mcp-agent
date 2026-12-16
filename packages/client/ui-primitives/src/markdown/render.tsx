@@ -25,6 +25,7 @@ import type {} from 'mdast-util-math'
 import { normalizeUri } from 'micromark-util-sanitize-uri'
 import type { CodeToolbarLabels } from '../CodeToolbar.tsx'
 import { FenceCodeBlock, FenceMathBlock } from './FenceBlocks.tsx'
+import { TableScroller } from './TableScroller.tsx'
 import { isExplicitFilePath, parseFileLink } from './file-link.ts'
 import { renderTexToReact } from './katex.tsx'
 import { LinkIconMedium, classifyLinkPath } from '../LinkIcon.tsx'
@@ -536,23 +537,22 @@ function renderTable(node: Md.Table, key: Key, context: MarkdownRenderContext): 
   // column. Narrower tables — and any table inside a blockquote — fill the
   // column and wrap instead (deepsuite chat TableWrapper parity).
   const wide = columns >= 4 && context.inBlockquote !== true
+  const table = (
+    <table>
+      {headRow !== undefined && <thead>{renderTableRow(headRow, 'th', align, 0, context)}</thead>}
+      {bodyRows.length > 0 && (
+        <tbody>
+          {bodyRows.map((row, index) => renderTableRow(row, 'td', align, index + 1, context))}
+        </tbody>
+      )}
+    </table>
+  )
+  // A wide table keeps its natural width and scrolls horizontally in place, so
+  // its frame carries the painted scrollbar; a narrow one fills the column.
+  if (wide) return <TableScroller key={key}>{table}</TableScroller>
   return (
-    // A wide table scrolls horizontally in place (the wrapper's overflow-x is
-    // always auto), so the explicit tabindex keeps its keyboard entry stable
-    // whether or not the current content overflows the column.
-    <div
-      key={key}
-      className={clsx(css.tableScroll, wide ? 'md-table-wide' : css.tableFill)}
-      tabIndex={wide ? 0 : undefined}
-    >
-      <table>
-        {headRow !== undefined && <thead>{renderTableRow(headRow, 'th', align, 0, context)}</thead>}
-        {bodyRows.length > 0 && (
-          <tbody>
-            {bodyRows.map((row, index) => renderTableRow(row, 'td', align, index + 1, context))}
-          </tbody>
-        )}
-      </table>
+    <div key={key} className={clsx(css.tableScroll, css.tableFill)}>
+      {table}
     </div>
   )
 }

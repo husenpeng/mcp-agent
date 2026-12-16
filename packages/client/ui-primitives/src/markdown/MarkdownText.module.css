@@ -202,20 +202,59 @@
   overscroll-behavior-x: contain;
 }
 
-/* A wide table scrolls in place on every input, and its bar is painted only
-   while the table actually overflows. The resting bottom padding is the themed
-   bar's height on the WebKit scrollbar path, where the bar consumes layout
-   space even when the table fits; the bar fills that reservation, so it never
-   moves the content below. Other engines and overlay scrollbars may reserve a
-   different height.
+/* A wide table scrolls inside its frame, and the rail under the frame is that
+   scroller's horizontal scrollbar: the bar is painted here instead of left to
+   the engine, which paints one only while a gesture is in flight on platforms
+   whose scrollbars are overlays, leaving a clipped table looking truncated.
+   The rail spans exactly the scroller's visible width, so a host that narrows
+   the column narrows the bar with it. */
+.tableFrame {
+  min-width: 0;
+  max-width: 100%;
+}
 
-   `overflow-x` stays scrollable at rest: a hidden axis ignores the wheel and
-   trackpad, and the clip alone reads as truncated text. A host whose transcript
-   is no wider than the message column — an embedded conversation, where the
-   `md-table-wide` breakout clamps to neutral — has no other way to reach the
-   columns past the message column. */
-.tableScroll:global(.md-table-wide) {
-  padding-bottom: var(--tomato-scrollbar-width, 5px);
+.tableBreakout {
+  width: 100%;
+  max-width: 100%;
+  overflow-x: auto;
+  overscroll-behavior-x: contain;
+  /* The rail is this scroller's only bar: an engine bar would draw a second
+     one wherever the platform paints scrollbars as part of the layout. */
+  scrollbar-width: none;
+}
+
+.tableBreakout::-webkit-scrollbar {
+  height: 0;
+}
+
+/* Hidden while the table fits, so a wide table that needs no scrolling carries
+   no empty track. */
+.tableRail {
+  box-sizing: border-box;
+  height: 8px;
+  margin-top: 6px;
+  border-radius: 999px;
+  corner-shape: round;
+  background: var(--dsw-alias-bg-layer-4);
+  cursor: pointer;
+  touch-action: none;
+}
+
+.tableRail[hidden] {
+  display: none;
+}
+
+.tableThumb {
+  display: block;
+  height: 100%;
+  border-radius: inherit;
+  background: var(--dsw-alias-scrollbar-bg-l1);
+}
+
+@media (hover: hover) {
+  .tableRail:hover .tableThumb {
+    background: var(--dsw-alias-scrollbar-hover-l1);
+  }
 }
 
 /* Chromium keyboard-focuses scrollable containers by default; the ring uses
@@ -225,9 +264,8 @@
   box-shadow: 0 0 0 2px var(--dsw-focus-ring-color, var(--dsw-alias-state-business-primary));
 }
 
-/* Many-column tables (the renderer's `md-table-wide` hook) keep their
-   natural width and scroll inside the wrapper; a hosting layout may widen
-   the wrapper through the hook (deepsuite chat TableWrapper parity). */
+/* Every table keeps its rendered width; a narrow table fills its wrapper
+   instead (`.tableFill`), and a many-column one scrolls under the rail. */
 .tableScroll table {
   border-collapse: collapse;
   width: max-content;
@@ -426,6 +464,10 @@
   max-width: 100%;
   margin: 4px 0;
   padding-left: 0;
+}
+
+.markdown.compact .tableRail {
+  margin-top: 2px;
 }
 
 .markdown.compact .tableScroll > table {
