@@ -1,5 +1,5 @@
 ---
-description: "The read-before-edit filesystem policy plugin for deployments and maintainers choosing or debugging guarded write and edit behavior."
+description: "The observed-file filesystem policy plugin for deployments and maintainers choosing or debugging guarded write, delete, and edit behavior."
 kind: "package-reference"
 ---
 
@@ -9,7 +9,7 @@ English | [中文](README.zh.md)
 
 ## Summary
 
-`@tomato/fs-observation-policy` makes filesystem tools require an agent to read a file before overwriting or editing it. It also rejects a mutation when the file has changed since that read, and returns a clear instruction to re-read and retry. Reading a missing path authorizes guarded creation, while concurrent creation remains protected. Choose it for deployments that want read-before-write safety; resumed sessions must read targets again because observations are not persisted.
+`@tomato/fs-observation-policy` makes filesystem tools require an agent to read a file before overwriting or deleting it, and rejects a mutation when the file has changed since that read with a clear instruction to re-read and retry. A literal `edit` needs no prior read: it is anchored to the text it replaces, so an unread file cannot lose content the way a whole-file write can, and a file the session did read still guards the edit with its version. Choose it for deployments that want read-before-write safety; resumed sessions must read targets again because observations are not persisted.
 
 ## Table of Contents
 
@@ -25,9 +25,9 @@ English | [中文](README.zh.md)
 <a id="use-this-package"></a>
 ## Use this package
 
-`fs/delete-intent` requires the same present observation as `fs/edit-intent`: unseen sources fail with `FS_NOT_OBSERVED`, confirmed-absent sources fail with `FS_NOT_FOUND`, and present sources supply their observed version. Patches and move sources reuse `fs/edit-intent`; move destinations reuse `fs/write-intent`.
+`fs/delete-intent` requires a present observation: unseen sources fail with `FS_NOT_OBSERVED`, confirmed-absent sources fail with `FS_NOT_FOUND`, and present sources supply their observed version. Patches reuse `fs/edit-intent` for their update operations and move sources; move destinations reuse `fs/write-intent`.
 
-Load this plugin alongside a `ctx.fs` backend and the `@tomato/tool-fs` tools when a deployment wants the model to read a file before it can overwrite or edit it. The plugin needs no configuration and injects no service; it only listens for the `fs/*` events the tools dispatch. The shipped compositions leave it off: [`@tomato/base`](../../bundle/base/cordis.patch.yml) lists its `fs-observation-policy` row `disabled: true`; set that row to `disabled: false` to restore the guard for every mutating tool. The [defaults Agent Note](../../../.agents/notes/implemented/feature/2026-10-29-shipped-fs-mutation-defaults.md) records why.
+Load this plugin alongside a `ctx.fs` backend and the `@tomato/tool-fs` tools when a deployment wants the model to read a file before it can overwrite or delete it. The plugin injects no service; it only listens for the `fs/*` events the tools dispatch. [`@tomato/base`](../../bundle/base/cordis.patch.yml) mounts its `fs-observation-policy` row, so base-backed profiles carry the guard; a deployment that wants the bare provider sets `disabled: true` on that row.
 
 ### Minimal composition
 
@@ -41,11 +41,19 @@ Load a backend, then this plugin, then the tools. The policy listener should be 
 
 ### What changes for the model
 
-With the policy mounted, `write` creates new files but refuses to overwrite an existing file that the session has not read, `edit` requires a prior read of the target, and a file that changed since it was read fails with `FS_STALE_VERSION`. Absence is recorded too: reading a missing file marks it confirmed absent, so a later `write` may recreate it through the guarded-create flow. A session resumes with no observed state, so it must re-read files before guarded mutations succeed again.
+With the policy mounted, `write` creates new files but refuses to overwrite an existing file that the session has not read, `delete` refuses an unread target, and a file that changed since it was read fails with `FS_STALE_VERSION`. `edit` replaces the unique literal match of a file the session never read, and uses the observed version as its compare-and-swap basis once the session did read it. Absence is recorded too: reading a missing file marks it confirmed absent, so a later `write` may recreate it through the guarded-create flow. A session resumes with no observed state, so it must re-read files before guarded mutations succeed again.
+
+### Configuration
+
+| Field | Default | Effect |
+|---|---|---|
+| `editRequiresObservation` | `false` | `true` refuses a literal edit of a target the session never observed with `FS_NOT_OBSERVED`, restoring read-before-edit. |
+
+A literal edit is a replacement anchored to the text it names: the provider matches `old_string` against current content under its own lock, so an unread file either matches exactly or fails without changing. That is why the guard covers whole-file replacement and deletion by default while a literal edit only gains the version check once the session observed the file.
 
 ### Failures and recovery
 
-An edit without a prior observation fails with code `FS_NOT_OBSERVED` and policy reason `edit requires reading "<path>" first`; editing a target observed absent fails with `FS_NOT_FOUND`. The tools normalize unread policy and provider failures to `cannot modify "<path>": file has not been read — read the file, then retry` while preserving the code and original cause. Following the remedy on an externally deleted file records absence, so the next guarded write can recreate it without clobbering a concurrent creator.
+An unread write, delete, or strict edit fails with code `FS_NOT_OBSERVED` and policy reason `<verb> requires reading "<path>" first`; a mutation of a target observed absent fails with `FS_NOT_FOUND`. The `edit` tool answers a first strict refusal with one re-read of the target and a retry of the same literal edit, so a refusal reaches the model only when `recoverUnobservedEdit` is off on its `tool-fs` row or the retry is refused again. The tools normalize unread policy and provider failures to `cannot modify "<path>": file has not been read — read the file, then retry` while preserving the code and original cause. Following the remedy on an externally deleted file records absence, so the next guarded write can recreate it without clobbering a concurrent creator.
 
 -----
 
@@ -73,7 +81,7 @@ The plugin is built on two ideas:
 
 ### Decision flow
 
-`fs/write-intent` maps unseen or absent state to guarded creation and present state to guarded replacement. `fs/edit-intent` and `fs/delete-intent` share the present-state check. `fs/observed` synchronously records presence/version or absence for the opaque owner and target. All four listeners and the recorded state are released on disposal.
+`fs/write-intent` maps unseen or absent state to guarded creation and present state to guarded replacement. `fs/edit-intent` maps present state to its version guard, absent state to `FS_NOT_FOUND`, and unseen state to the provider's unconditional edit — or, under `editRequiresObservation`, to `FS_NOT_OBSERVED`. `fs/delete-intent` refuses unseen state with `FS_NOT_OBSERVED`. `fs/observed` synchronously records presence/version or absence for the opaque owner and target. All four listeners and the recorded state are released on disposal.
 
 ### Single-slot, first-wins
 
@@ -108,7 +116,7 @@ Read these pages when the package-level contract is not enough. They move from t
 
 #### What the model sees
 
-This plugin adds no prompt or schema. It rejects an edit without a prior observation with code `FS_NOT_OBSERVED` and policy reason `edit requires reading "<path>" first`; editing a target observed absent returns `FS_NOT_FOUND`. Guarded mutations whose positive observation is stale propagate the provider-owned `FS_STALE_VERSION` error. [`@tomato/tool-fs`](../tool-fs/README.md) owns the model-facing error wrapper: it normalizes every `FS_NOT_OBSERVED` source to `cannot modify "<path>": file has not been read — read the file, then retry`, while `FS_STALE_VERSION` retains the provider reason and adds `— re-read the file, then retry`; both preserve the code and original cause. Following the stale remedy on an externally deleted target records absence: the next guarded write may recreate it with `createIfAbsent`, while the provider atomically preserves any concurrent creator.
+This plugin adds no prompt or schema. It rejects an unread write, delete, or strict edit with code `FS_NOT_OBSERVED` and policy reason `<verb> requires reading "<path>" first`; a mutation of a target observed absent returns `FS_NOT_FOUND`. A literal edit of an unobserved target runs unguarded, so it either replaces its unique match or fails the literal match itself. Guarded mutations whose positive observation is stale propagate the provider-owned `FS_STALE_VERSION` error. [`@tomato/tool-fs`](../tool-fs/README.md) owns the model-facing error wrapper: it normalizes every `FS_NOT_OBSERVED` source to `cannot modify "<path>": file has not been read — read the file, then retry`, while `FS_STALE_VERSION` retains the provider reason and adds `— re-read the file, then retry`; both preserve the code and original cause. Following the stale remedy on an externally deleted target records absence: the next guarded write may recreate it with `createIfAbsent`, while the provider atomically preserves any concurrent creator.
 
 #### Token effect
 
@@ -126,8 +134,9 @@ Append-only; newly visible content follows the reusable request prefix and does 
 These limits define when the policy is a poor fit or needs special operational care. They are current package constraints, not a general filesystem comparison or a task backlog.
 
 - **Observed state does not survive a session resume** — persistence of the record is deferred, so a resumed session must re-read files before guarded writes and edits.
-- **Actors without an agent session can never satisfy the policy** — their edits throw `FS_NOT_OBSERVED` and their writes always resolve `createIfAbsent`, so a non-agent caller cannot overwrite an existing file through the gate.
-- **Direct `ctx.fs` reads emit no `fs/observed`** — a file read outside the `read` tool stays unobserved, and a later guarded edit rejects with `FS_NOT_OBSERVED` until the tool reads it.
+- **Actors without an agent session can never satisfy the policy** — their deletions throw `FS_NOT_OBSERVED` and their writes always resolve `createIfAbsent`, so a non-agent caller cannot overwrite or delete an existing file through the gate.
+- **Direct `ctx.fs` reads emit no `fs/observed`** — a file read outside the `read` tool stays unseen, so its edits carry no compare-and-swap basis and its guarded writes and deletions still refuse until the tool reads it.
+- **A literal edit does not prove the caller saw the rest of the file** — a unique `old_string` is the only anchor, so an edit can replace text inside a file whose surrounding content the session never read.
 - **Authorization is version freshness, not view completeness** — any windowed read authorizes a full-file overwrite of an unchanged file, deliberately weaker than a full-view rule ([seam-split reference](../fs/README.md)).
 
 <a id="dev-note"></a>

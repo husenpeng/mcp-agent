@@ -3,29 +3,32 @@
 # After editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write packages/fs/fs-observation-policy/README.md
 /:
-  en: 2e7d205b959bad5b
-  zh: 78111c063c98c309
+  en: 71d7f54e61119bbc
+  zh: 80ad2a3c2e3f57e4
 /tomato-fs-observation-policy:
   en: 1bce5ad00904aa3c
   zh: 9e65ae90c3f216a9
 /tomato-fs-observation-policy/summary:
-  en: 503d8f55a43999e5
-  zh: 0a9fbec551b8ab36
+  en: ffd34afc86c2a36a
+  zh: faa7c6e45b565f71
 /tomato-fs-observation-policy/table-of-contents:
   en: d152484eb41ac6b4
   zh: 09388d293f9be9cb
 /tomato-fs-observation-policy/use-this-package:
-  en: 8c7ce301414a0817
-  zh: 990bd21a6d384578
+  en: bf8770626ae7239a
+  zh: e3b07753b0863b97
 /tomato-fs-observation-policy/use-this-package/minimal-composition:
   en: d85e3b814b43768e
   zh: 89d3672dbb2f6d30
 /tomato-fs-observation-policy/use-this-package/what-changes-for-the-model:
-  en: 91686925a433794d
-  zh: 9ac2a197203d6549
+  en: 1a8c3de89b357c2c
+  zh: f43579a205d973aa
+/tomato-fs-observation-policy/use-this-package/configuration:
+  en: 1b70ed98642c6045
+  zh: f2e59911ce58a3b2
 /tomato-fs-observation-policy/use-this-package/failures-and-recovery:
-  en: 1ecc7b68f7c7b3f0
-  zh: f6a9800786ed30c0
+  en: 25f86816c31c54c6
+  zh: 1c62504a4c8eaf83
 /tomato-fs-observation-policy/understand-the-implementation:
   en: 612e69f76edc8795
   zh: 55edab9956941616
@@ -36,8 +39,8 @@
   en: b9833b0ab790a500
   zh: ba7c3108c61e1727
 /tomato-fs-observation-policy/understand-the-implementation/decision-flow:
-  en: 73aa4270241081dd
-  zh: bb51748111e748fe
+  en: de52eed77221645a
+  zh: 9be5cf780dc42e24
 /tomato-fs-observation-policy/understand-the-implementation/single-slot-first-wins:
   en: 226bb7885eb147b8
   zh: 0b68d59ddc55fb07
@@ -54,8 +57,8 @@
   en: ee1f02dc1bb69955
   zh: 9ba9205a9b15d132
 /tomato-fs-observation-policy/model-experience/filesystem-tool-outcome/what-the-model-sees:
-  en: 0667048ebf52a933
-  zh: 3c590e640bf2f72d
+  en: cd190474964a1677
+  zh: dab8a9b2ac47f18e
 /tomato-fs-observation-policy/model-experience/filesystem-tool-outcome/token-effect:
   en: 425ccc7dafa6218d
   zh: d2c1a29955a60e3d
@@ -63,8 +66,8 @@
   en: 2fbf2175168e8244
   zh: 3d6bc05b9eadfbc2
 /tomato-fs-observation-policy/known-limitations-and-deferred-work:
-  en: 6dd98dfe4af8a1d5
-  zh: 92ab9d0b5088edc1
+  en: af23c681265bfa75
+  zh: ae60c15fb4f2aad5
 /tomato-fs-observation-policy/known-limitations-and-deferred-work/dev-note:
   en: e67f633dc6fe7773
   zh: 3bb0c20c93f16f98

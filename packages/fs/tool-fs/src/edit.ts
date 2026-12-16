@@ -8,10 +8,11 @@
 import type { Context } from '@tomato/cordis'
 import { ToolArgsError, defineTool } from '@tomato/tools'
 import type { DiffCallView, DiffResultView, ToolResult } from '@tomato/tools'
-import type {} from '@tomato/fs'
+import { FsError, type FsEditOutcome } from '@tomato/fs'
 import { computeHunkDiffs, diffsFromMeta } from './diff.ts'
 import { remediateFsError } from './error.ts'
 import { mutationResult } from './mutation-result.ts'
+import { refreshObservation } from './refresh-observation.ts'
 import { sessionResolveOptions } from './session-cwd.ts'
 import type { FsSandboxController } from './sandbox.ts'
 
@@ -72,8 +73,9 @@ export function formatEditOutput(displayPath: string, replaceAll: boolean): stri
  * Register the `edit` tool and its scope-aware system-prompt guidance.
  * @param ctx - the plugin context; registrations are effects scoped to it, and execution uses its `fs` service.
  * @param sandbox - the shared sandbox-escalation API (advertisement, mode stamping, denial mapping).
+ * @param recoverUnobservedEdit - re-read and retry once when a policy refuses an edit for a missing observation.
  */
-export function applyEditTool(ctx: Context, sandbox: FsSandboxController): void {
+export function applyEditTool(ctx: Context, sandbox: FsSandboxController, recoverUnobservedEdit: boolean): void {
   ctx.systemPrompt.section({
     name: 'tool:edit',
     order: ctx.systemPrompt.getSectionOrder('TOOL_EDIT'),
@@ -122,27 +124,38 @@ export function applyEditTool(ctx: Context, sandbox: FsSandboxController): void 
       // > backend default, plus the session cwd root) BEFORE anything executes.
       const sandboxPolicy = await sandbox.resolvePolicy('edit', args, exec)
       const target = await ctx.fs.resolve(input.filePath, await sessionResolveOptions(ctx, exec))
-      // Single-slot decision: the policy plugin returns { version: vObserved } or
-      // throws FS_NOT_OBSERVED; the bare default is undefined (unconditional edit).
-      // No stat — the bare default never manufactures a version basis. The intent
-      // slot itself can throw FS_NOT_OBSERVED for an unread target, so it sits
-      // inside the try: both that refusal and the provider's guarded-mutation
-      // failure get the model-facing remedy below.
-      let outcome
-      try {
+      // Single-slot decision: an observing policy returns { version: vObserved }
+      // and leaves the edit unguarded otherwise; a strict policy
+      // (editRequiresObservation) may throw FS_NOT_OBSERVED for an unseen target,
+      // and a confirmed-absent target throws FS_NOT_FOUND. No stat — an unguarded
+      // edit never manufactures a version basis.
+      const attempt = async (): Promise<FsEditOutcome> => {
         const intent = await ctx.waterfall('fs/edit-intent', target, exec, () => undefined)
-        outcome = await ctx.fs.editText(
+        return ctx.fs.editText(
           target,
           { oldString: input.oldString, newString: input.newString, replaceAll: input.replaceAll },
           intent,
           exec.signal,
           sandboxPolicy,
         )
+      }
+      let outcome: FsEditOutcome
+      try {
+        outcome = await attempt()
       } catch (error: unknown) {
-        // A sandbox denial becomes the shared [sandbox: …] marker (the model
-        // recognizes it from bash); guarded mutation failures receive their
-        // stable model-facing diagnostic; anything else passes through.
-        throw remediateFsError(sandbox.mapError(error, sandboxPolicy), target.displayPath)
+        const refusal = sandbox.mapError(error, sandboxPolicy)
+        if (!recoverUnobservedEdit || !(refusal instanceof FsError) || refusal.code !== 'FS_NOT_OBSERVED') {
+          throw remediateFsError(refusal, target.displayPath)
+        }
+        // One automatic read records the missing observation, then the same edit
+        // retries once. A second refusal, a stale version, or any other failure
+        // surfaces with the normal model-facing remedy instead of looping.
+        await refreshObservation(ctx, target, exec)
+        try {
+          outcome = await attempt()
+        } catch (retryError: unknown) {
+          throw remediateFsError(sandbox.mapError(retryError, sandboxPolicy), target.displayPath)
+        }
       }
       return mutationResult(ctx, target, outcome, exec)
     },

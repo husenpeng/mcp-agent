@@ -1,0 +1,22 @@
+# Bilingual-pair consistency record for 2026-12-14-literal-edit-observation-guard.md (docs/i18n/README.md): per heading
+# section, a hash of its English and Chinese blocks outside code blocks and generated regions.
+# After editing either side, bring the other along and re-record with:
+#   pnpm run verify-translation-pairing --write .agents/notes/implemented/feature/2026-12-14-literal-edit-observation-guard.md
+/agent-note-literal-edits-run-without-a-prior-observation:
+  en: 557637f2a1b42f6a
+  zh: b68e7946f62849aa
+/agent-note-literal-edits-run-without-a-prior-observation/problem:
+  en: e571ac969a4a5cee
+  zh: 519b5dcc0c1c4c5d
+/agent-note-literal-edits-run-without-a-prior-observation/decision:
+  en: 4db4523e28fa28f6
+  zh: 14e6fd480b853dc1
+/agent-note-literal-edits-run-without-a-prior-observation/alternatives-considered:
+  en: 9050a903b1857719
+  zh: 5065395b8cee1e10
+/agent-note-literal-edits-run-without-a-prior-observation/consequences:
+  en: 23b4df584960e0b6
+  zh: 8cc507bf5da3600e
+/agent-note-literal-edits-run-without-a-prior-observation/testing:
+  en: 26a693b15b7ac6eb
+  zh: b7b42d513e3c55dd

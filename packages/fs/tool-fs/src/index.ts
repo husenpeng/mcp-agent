@@ -33,6 +33,12 @@ export interface Config {
   write?: boolean
   /** Register `edit` and its guidance. Defaults to true. */
   edit?: boolean
+  /**
+   * Re-read the target once and retry an `edit` that a policy refused with
+   * `FS_NOT_OBSERVED`. Defaults to true: the retry records the missing
+   * observation, and the literal anchor still decides whether the edit applies.
+   */
+  recoverUnobservedEdit?: boolean
   /** Register `apply_patch` and its guidance beside `edit`. Defaults to false; shipped compositions set it on their `tool-fs` rows. */
   applyPatch?: boolean
   /** Default and maximum number of lines returned by one `read` call. */
@@ -50,6 +56,7 @@ export const Config: z<Config> = z.object({
   readImage: z.boolean().default(true),
   write: z.boolean().default(true),
   edit: z.boolean().default(true),
+  recoverUnobservedEdit: z.boolean().default(true),
   applyPatch: z.boolean().default(false),
   readLimit: z.number().default(READ_LIMIT),
   readMaxLineLength: z.number().default(READ_MAX_LINE_LENGTH),
@@ -97,7 +104,7 @@ export function apply(ctx: Context, config: Config): void {
   if (resolved.write || resolved.edit || resolved.applyPatch) {
     const sandbox = new FsSandboxController(ctx)
     if (resolved.write) applyWriteTool(ctx, sandbox)
-    if (resolved.edit) applyEditTool(ctx, sandbox)
+    if (resolved.edit) applyEditTool(ctx, sandbox, resolved.recoverUnobservedEdit)
     if (resolved.applyPatch) applyApplyPatchTool(ctx, sandbox)
   }
 }

@@ -1,5 +1,5 @@
 ---
-description: "编辑前读取的文件系统策略插件：面向选择或排查受防护写入/编辑行为的部署方与维护者。"
+description: "已观察文件（observed-file）文件系统策略插件：面向选择或排查受防护写入、删除与编辑行为的部署方与维护者。"
 kind: "package-reference"
 ---
 
@@ -9,7 +9,7 @@ kind: "package-reference"
 
 ## 概述
 
-`@tomato/fs-observation-policy` 要求 agent（智能体）先读取文件，文件系统工具才可覆盖或编辑它。如果文件自读取后发生变化，它也会拒绝变更，并清楚提示重新读取后重试。读取缺失路径会授权带防护的创建，同时仍防止覆盖并发创建的文件。需要编辑前读取安全性的部署请选择它；由于观察记录不持久化，恢复的会话必须重新读取目标。
+`@tomato/fs-observation-policy` 要求 agent（智能体）先读取文件，文件系统工具才可覆盖或删除它，并在文件自读取后发生变化时拒绝变更、清楚提示重新读取后重试。字面量 `edit` 不需要先读：它以被替换的文本为锚点，因此未读文件不会像全文件写入那样丢失内容，而会话确实读过的文件仍会用其版本为编辑提供防护。需要写入前读取安全性的部署请选择它；由于观察记录不持久化，恢复的会话必须重新读取目标。
 
 ## 目录
 
@@ -25,9 +25,9 @@ kind: "package-reference"
 <a id="use-this-package"></a>
 ## 使用本包
 
-`fs/delete-intent` 与 `fs/edit-intent` 要求相同的存在观察：未见源以 `FS_NOT_OBSERVED` 失败，确认缺失的源以 `FS_NOT_FOUND` 失败，存在源提供观察到的版本。补丁和移动源复用 `fs/edit-intent`；移动目标复用 `fs/write-intent`。
+`fs/delete-intent` 要求存在观察：未见源以 `FS_NOT_OBSERVED` 失败，确认缺失的源以 `FS_NOT_FOUND` 失败，存在源提供观察到的版本。补丁的更新操作与移动源复用 `fs/edit-intent`；移动目标复用 `fs/write-intent`。
 
-当部署希望模型在覆盖或编辑文件之前先读取该文件时，把本插件与 `ctx.fs` 后端及 `@tomato/tool-fs` 工具一起加载。插件无需配置，也不注入任何服务；它只监听工具分派的 `fs/*` 事件。随发行版交付的组合默认不启用它：[`@tomato/base`](../../bundle/base/cordis.patch.yml) 中的 `fs-observation-policy` 行写着 `disabled: true`；把该行改为 `disabled: false` 即可为所有修改工具恢复防护。原因见[默认值 Agent Note](../../../.agents/notes/implemented/feature/2026-10-29-shipped-fs-mutation-defaults.zh.md)。
+当部署希望模型在覆盖或删除文件之前先读取该文件时，把本插件与 `ctx.fs` 后端及 `@tomato/tool-fs` 工具一起加载。插件不注入任何服务；它只监听工具分派的 `fs/*` 事件。[`@tomato/base`](../../bundle/base/cordis.patch.yml) 挂载了 `fs-observation-policy` 行，因此叠加 base 的 profile 带有该防护；希望直接使用裸提供方的部署在该行写 `disabled: true`。
 
 ### 最小组合
 
@@ -41,11 +41,19 @@ kind: "package-reference"
 
 ### 对模型而言的变化
 
-挂载策略后，`write` 可以创建新文件，但拒绝覆盖会话未读取过的现有文件；`edit` 要求先读取目标；自读取以来发生变化（包括缺失）的文件以 `FS_STALE_VERSION` 失败。缺失也会被记录：读取缺失文件会把它标记为确认缺失，因此随后的 `write` 可以通过防护创建流程重新创建它。会话恢复后不携带任何已观察状态，因此必须重新读取文件，防护变更才能再次成功。
+挂载策略后，`write` 可以创建新文件，但拒绝覆盖会话未读取过的现有文件；`delete` 拒绝未读目标；自读取以来发生变化的文件以 `FS_STALE_VERSION` 失败。`edit` 可以替换会话从未读过的文件中的唯一字面匹配，并在会话读过该文件后把观察到的版本作为比较并交换基础。缺失也会被记录：读取缺失文件会把它标记为确认缺失，因此随后的 `write` 可以通过防护创建流程重新创建它。会话恢复后不携带任何已观察状态，因此必须重新读取文件，防护变更才能再次成功。
+
+### 配置
+
+| 字段 | 默认值 | 效果 |
+|---|---|---|
+| `editRequiresObservation` | `false` | 为 `true` 时，对会话从未观察过的目标执行字面量编辑会以 `FS_NOT_OBSERVED` 拒绝，恢复编辑前读取。 |
+
+字面量编辑是以它命名的文本为锚点的替换：提供方在自身锁内把 `old_string` 与当前内容匹配，因此未读文件要么精确匹配、要么保持不变地失败。因此默认只由防护覆盖全文件替换与删除，而字面量编辑仅会在会话观察过该文件后获得版本检查。
 
 ### 失败与恢复
 
-没有先前观测的编辑以代码 `FS_NOT_OBSERVED` 和策略原因 `edit requires reading "<path>" first` 失败；编辑被观测为缺失的目标以 `FS_NOT_FOUND` 失败。工具把策略和提供方的未读失败统一为 `cannot modify "<path>": file has not been read — read the file, then retry`，同时保留错误码和原始原因。在外部删除的文件上遵循该恢复指令会记录缺失，因此下一次防护写入可以重新创建它，而不会覆盖并发创建者。
+未读的 write、delete 或严格模式下的 edit 以代码 `FS_NOT_OBSERVED` 和策略原因 `<verb> requires reading "<path>" first` 失败；对被观测为缺失的目标执行变更以 `FS_NOT_FOUND` 失败。`edit` 工具会把第一次严格拒绝处理成一次重读加同一次字面量编辑的重试，因此只有在 `tool-fs` 行关闭 `recoverUnobservedEdit` 或重试再次被拒时，拒绝才会到达模型。工具把策略和提供方的未读失败统一为 `cannot modify "<path>": file has not been read — read the file, then retry`，同时保留错误码和原始原因。在外部删除的文件上遵循该恢复指令会记录缺失，因此下一次防护写入可以重新创建它，而不会覆盖并发创建者。
 
 -----
 
@@ -73,7 +81,7 @@ kind: "package-reference"
 
 ### 决策流程
 
-`fs/write-intent` 把未见或缺失状态映射为防护创建，把存在状态映射为防护替换。`fs/edit-intent` 与 `fs/delete-intent` 共享存在状态检查。`fs/observed` 为不透明所有者和目标同步记录存在/版本或缺失。四个监听器及记录状态都会在卸载时释放。
+`fs/write-intent` 把未见或缺失状态映射为防护创建，把存在状态映射为防护替换。`fs/edit-intent` 把存在状态映射为其版本防护，把缺失状态映射为 `FS_NOT_FOUND`，把未见状态映射为提供方的无条件编辑——在 `editRequiresObservation` 下则映射为 `FS_NOT_OBSERVED`。`fs/delete-intent` 以 `FS_NOT_OBSERVED` 拒绝未见状态。`fs/observed` 为不透明所有者和目标同步记录存在/版本或缺失。四个监听器及记录状态都会在卸载时释放。
 
 ### 单 slot、先到者胜
 
@@ -108,7 +116,7 @@ kind: "package-reference"
 
 #### 模型看到的内容
 
-该插件不添加提示词或 schema。没有先前观测时，它会以代码 `FS_NOT_OBSERVED` 和策略原因 `edit requires reading "<path>" first` 拒绝编辑；编辑被观测为缺失的目标返回 `FS_NOT_FOUND`。正向观测陈旧时，带防护的变更会传播由提供方拥有的 `FS_STALE_VERSION` 错误。[`@tomato/tool-fs`](../tool-fs/README.zh.md) 拥有模型侧错误包装：它把所有 `FS_NOT_OBSERVED` 来源规范化为 `cannot modify "<path>": file has not been read — read the file, then retry`，而 `FS_STALE_VERSION` 保留提供方原因并追加 `— re-read the file, then retry`；两者都保留错误码和原始原因。外部删除目标后，遵循陈旧恢复指令会记录缺失：下一次带防护的写入可以通过 `createIfAbsent` 重新创建该目标，而提供方会以原子方式保留任何并发创建者写入的文件。
+该插件不添加提示词或 schema。未读的 write、delete 或严格模式下的 edit 以代码 `FS_NOT_OBSERVED` 和策略原因 `<verb> requires reading "<path>" first` 拒绝；对被观测为缺失的目标执行变更返回 `FS_NOT_FOUND`。对未观察目标的字面量编辑不带防护地执行，因此它要么替换其唯一匹配，要么在字面匹配本身处失败。正向观测陈旧时，带防护的变更会传播由提供方拥有的 `FS_STALE_VERSION` 错误。[`@tomato/tool-fs`](../tool-fs/README.zh.md) 拥有模型侧错误包装：它把所有 `FS_NOT_OBSERVED` 来源规范化为 `cannot modify "<path>": file has not been read — read the file, then retry`，而 `FS_STALE_VERSION` 保留提供方原因并追加 `— re-read the file, then retry`；两者都保留错误码和原始原因。外部删除目标后，遵循陈旧恢复指令会记录缺失：下一次带防护的写入可以通过 `createIfAbsent` 重新创建该目标，而提供方会以原子方式保留任何并发创建者写入的文件。
 
 #### Token 影响
 
@@ -126,8 +134,9 @@ kind: "package-reference"
 这些限制说明本策略何时不合适，或何时需要特别的运维注意。它们是当前包约束，不是通用文件系统对比或任务积压。
 
 - **已观察状态无法在会话恢复后保留**：该记录的持久化工作延期处理，因此恢复的会话必须重新读取文件，才能执行防护写入与编辑。
-- **没有 agent 会话的参与者绝无法满足策略**：它们的编辑会抛出 `FS_NOT_OBSERVED`，写入总会解析为 `createIfAbsent`，因此非 agent 调用方无法通过门禁覆盖现有文件。
-- **直接 `ctx.fs` 读取不会发出 `fs/observed`**：在 `read` 工具之外读取的文件仍未观察；后续防护编辑会以 `FS_NOT_OBSERVED` 拒绝，直到工具读取该文件。
+- **没有 agent 会话的参与者绝无法满足策略**：它们的删除会抛出 `FS_NOT_OBSERVED`，写入总会解析为 `createIfAbsent`，因此非 agent 调用方无法通过门禁覆盖或删除现有文件。
+- **直接 `ctx.fs` 读取不会发出 `fs/observed`**：在 `read` 工具之外读取的文件仍未观察，因此其编辑没有比较并交换基础，其防护写入与删除在工具读取该文件之前仍会拒绝。
+- **字面量编辑不能证明调用方看过文件其余部分**：唯一的 `old_string` 是唯一锚点，因此一次编辑可能替换掉会话从未读过周边内容的文件中的文本。
 - **授权依据是版本新鲜度，而非视图完整性**：任何窗口读取都会授权对未变文件执行全文件覆盖，这有意弱于完整视图规则（见[seam 拆分 参考说明](../fs/README.zh.md)）。
 
 <a id="dev-note"></a>
