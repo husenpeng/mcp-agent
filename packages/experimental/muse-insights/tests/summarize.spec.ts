@@ -10,6 +10,7 @@ import {
   buildRecapInput,
   fallbackRecap,
   parseRecap,
+  sessionExcerpt,
   summarizeDay,
 } from '../src/summarize.ts'
 
@@ -53,6 +54,47 @@ function text(value: string): StreamChunk[] {
     { type: 'finish', reason: { kind: 'stop' } },
   ]
 }
+
+describe('sessionExcerpt', () => {
+  const fence = ['```mermaid', 'graph TD;', '  A-->B', '```'].join('\n')
+
+  it('caps a Session answer that carries no diagram', () => {
+    const excerpt = sessionExcerpt('x'.repeat(400))
+    expect(excerpt).toHaveLength(300)
+    expect(excerpt.endsWith('…')).toBe(true)
+  })
+
+  it('keeps a complete diagram whole below the prose', () => {
+    const excerpt = sessionExcerpt(`改好了，验证通过。\n\n${fence}`)
+    expect(excerpt.endsWith(fence)).toBe(true)
+    expect(excerpt.startsWith('改好了，验证通过。')).toBe(true)
+    // The fence itself is not cut, so the Client can draw it.
+    expect(excerpt).toContain('```mermaid')
+    expect(excerpt.match(/```/gu)).toHaveLength(2)
+  })
+
+  it('keeps only the most recent of several diagrams', () => {
+    const older = ['```mmd', 'flowchart LR; X-->Y', '```'].join('\n')
+    const excerpt = sessionExcerpt(`步骤一\n\n${older}\n\n步骤二\n\n${fence}`)
+    expect(excerpt.endsWith(fence)).toBe(true)
+    expect(excerpt).not.toContain('X-->Y')
+  })
+
+  it('drops a diagram longer than the excerpt carries', () => {
+    const huge = ['```mermaid', 'graph TD;', ...Array.from({ length: 400 }, (_, index) => `  N${String(index)}-->N${String(index + 1)}`), '```'].join('\n')
+    const excerpt = sessionExcerpt(`摘要\n\n${huge}`)
+    expect(excerpt).toBe('摘要')
+  })
+
+  it('returns the diagram alone when the answer is only the diagram', () => {
+    expect(sessionExcerpt(fence)).toBe(fence)
+  })
+
+  it('drops an unterminated fence, so nothing renders a half diagram', () => {
+    expect(sessionExcerpt('```mermaid\ngraph TD;\n  A-->B')).toBe('')
+    expect(sessionExcerpt('改好了\n\n```mermaid\ngraph TD;\n  A-->B')).toBe('改好了')
+  })
+})
 
 describe('parseRecap', () => {
   it('accepts fenced JSON, clamps text, deduplicates items, and attaches Session evidence', () => {

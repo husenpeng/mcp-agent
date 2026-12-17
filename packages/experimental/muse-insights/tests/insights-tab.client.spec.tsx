@@ -119,6 +119,12 @@ function renderTab(state: InsightsState, params: unknown, chinese: boolean) {
   return { onRefresh, actions, openTab, view }
 }
 
+// The diagram surface owns mermaid; this spec observes which fences reach it.
+vi.mock('../src/client/MermaidDiagram.tsx', () => ({
+  MermaidDiagram: ({ code, lang }: { readonly code: string; readonly lang: string }) =>
+    <div data-diagram={lang}>{code}</div>,
+}))
+
 describe('InsightsTab', () => {
   it('centers a bare loading state before the first read', () => {
     mount({ status: 'loading', snapshot: null, notice: null, refreshing: false })
@@ -145,6 +151,62 @@ describe('InsightsTab', () => {
     expect(screen.getByRole('heading', { name: 'Sessions' })).toBeTruthy()
     expect(screen.getByText('Launch plan')).toBeTruthy()
     expect(screen.getByText('Drafted the plan.')).toBeTruthy()
+  })
+
+  it('renders a session summary as Markdown, diagrams included', () => {
+    const markdownSummary = [
+      '**改好了**：Deal 弹窗标题已调整。',
+      '',
+      '```mermaid',
+      'graph TD; A-->B',
+      '```',
+    ].join('\n')
+    mount({
+      status: 'ready',
+      snapshot: snapshot({
+        recap: {
+          ...recap,
+          sessions: [{ sessionId: 's1', title: 'Launch plan', summary: markdownSummary, messageCount: 4 }],
+        },
+      }),
+      notice: null,
+      refreshing: false,
+    })
+    // The excerpt is Markdown now: emphasis renders as markup, and the fence
+    // goes to the diagram surface (which shows its own stand-in while the
+    // diagram library is unavailable).
+    expect(screen.getByText('改好了').tagName).toBe('STRONG')
+    expect(document.querySelector('[data-markdown-variant="compact"]')).not.toBeNull()
+  })
+
+  it('draws a session summary\'s Mermaid fence and keeps other fences as code', () => {
+    const markdownSummary = [
+      '改好了。',
+      '',
+      '```mermaid',
+      'graph TD; A-->B',
+      '```',
+      '',
+      '```ts',
+      'const done = true',
+      '```',
+    ].join('\n')
+    mount({
+      status: 'ready',
+      snapshot: snapshot({
+        recap: {
+          ...recap,
+          sessions: [{ sessionId: 's1', title: 'Launch plan', summary: markdownSummary, messageCount: 4 }],
+        },
+      }),
+      notice: null,
+      refreshing: false,
+    })
+    const diagram = document.querySelector('[data-diagram]')
+    expect(diagram?.getAttribute('data-diagram')).toBe('mermaid')
+    expect(diagram?.textContent).toBe('graph TD; A-->B')
+    // The non-diagram fence keeps the shared code block.
+    expect(document.querySelector('.md-code-block')).not.toBeNull()
   })
 
   it('switches to unfinished tasks and labels their source', () => {
