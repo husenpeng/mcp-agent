@@ -49,7 +49,10 @@ type Issues = KvTable<string, unknown>
  * @param open - whether the detector's domain is open, as it is once the detector loaded.
  * @returns the service and the issue table.
  */
-async function bench(open: boolean = true): Promise<{ service: EvolveIssuesRemote; table: Issues | undefined }> {
+async function bench(
+  open = true,
+  fixWorkspace?: string,
+): Promise<{ service: EvolveIssuesRemote; table: Issues | undefined }> {
   const ctx = new Context()
   contexts.push(ctx)
   const home = await mkdtemp(join(tmpdir(), 'evolve-issues-'))
@@ -62,7 +65,7 @@ async function bench(open: boolean = true): Promise<{ service: EvolveIssuesRemot
   await ctx.plugin({ inject: ['storageDomain'], apply: () => {} })
   if (open) await ctx.storageDomain.open(evolveDomain)
   await ctx.plugin(TypertRegistry)
-  await ctx.plugin(EvolveIssuesRemote)
+  await ctx.plugin(EvolveIssuesRemote, fixWorkspace === undefined ? {} : { fixWorkspace })
   const service = ctx.get('evolveIssues') as EvolveIssuesRemote
   return { service, table: open ? ctx.storageDomain.get(EVOLVE_DOMAIN_NAME)?.table('issues') : undefined }
 }
@@ -180,6 +183,18 @@ describe('EvolveIssuesRemote', () => {
     await table!.put(issueKey(ignored.signature), ignored)
     expect(await service.fix({ signature: 'missing' })).toEqual({ ok: false, code: 'not-found' })
     expect(await service.fix({ signature: ignored.signature })).toEqual({ ok: false, code: 'not-visible' })
+  })
+
+  it('attributes a fix to the configured repository instead of the observed workspace', async () => {
+    const { service, table } = await bench(true, '/repo/tomatoHarness')
+    const open = row('sig-owned')
+    await table!.put(issueKey(open.signature), open)
+    const result = await service.fix({ signature: open.signature })
+    expect(result).toEqual({
+      ok: true,
+      prompt: renderFixPrompt(open, '/repo/tomatoHarness'),
+      workspacePath: '/repo/tomatoHarness',
+    })
   })
 
   it('fixes a visible row: marks it fixed and returns the prompt with its newest workspace', async () => {

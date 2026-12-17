@@ -3,7 +3,7 @@ import assert from 'node:assert/strict'
 import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { afterEach, describe, it } from 'vitest'
+import { afterEach, describe, it, vi } from 'vitest'
 import { Context } from '@tomato/cordis'
 import AgentRegistry from '@tomato/agent'
 import type { Agent, AgentStatus } from '@tomato/agent'
@@ -70,6 +70,12 @@ interface Harness {
 /** Mount options: `detector: false` leaves the evolve domain unopened, as when the curator runs without the detector. */
 interface HarnessOptions {
   readonly detector?: boolean
+  /** Replace the scripted text adapter, for a run that hangs or fails. */
+  readonly adapter?: LlmAdapter
+  /** Make the Session read fail, which is how a run dies outside its model call. */
+  readonly readSessionError?: Error
+  /** Leave `provider`/`model` unset so a run resolves its route from the Session. */
+  readonly withoutRoute?: boolean
 }
 
 async function harness(reply: string, config: curator.ConfigInput = {}, options: HarnessOptions = {}): Promise<Harness> {
@@ -90,10 +96,11 @@ async function harness(reply: string, config: curator.ConfigInput = {}, options:
   await ctx.plugin(StorageDomain, { backend: 'json' })
   await ctx.plugin(LlmRuntime)
   const adapter = new TextAdapter(reply)
-  ctx.llm.registerAdapter(['test'], adapter)
+  ctx.llm.registerAdapter(['test'], options.adapter ?? adapter)
   const readSnapshots = new Map<string, { session: Session['header']; events: ReturnType<Session['snapshotEvents']> }>()
   ctx.provide('sessionQuery', {
     readSession: async (id: SessionId) => {
+      if (options.readSessionError !== undefined) throw options.readSessionError
       const found = readSnapshots.get(String(id))
       return found === undefined
         ? { session: { id }, inheritedEventCount: 0, events: [] }
@@ -107,7 +114,14 @@ async function harness(reply: string, config: curator.ConfigInput = {}, options:
   // Every test drives its run through the service or `/evolve run`; the idle
   // scheduler is parked so an idle run never races the explicit call for the
   // same rows.
-  await ctx.plugin(Curator, { provider: 'test', model: 'm', idleDelayMs: 600000, minIntervalHours: 0, profileIntervalHours: 999, ...config })
+  const pluginConfig: curator.ConfigInput = {
+    provider: 'test', model: 'm', idleDelayMs: 600000, minIntervalHours: 0, profileIntervalHours: 999, ...config,
+  }
+  if (options.withoutRoute === true) {
+    delete pluginConfig.provider
+    delete pluginConfig.model
+  }
+  await ctx.plugin(Curator, pluginConfig)
   const { agent, session } = stubAgent(ctx, '/workspace/fixture')
   await ctx.agents.register(agent)
   session.append('request/header', { header: { config: { provider: 'test', model: 'm' } }, reason: 'initial' })
@@ -376,6 +390,68 @@ describe('evolve-curator composition', () => {
     const section = assembly.sections.find(entry => entry.name === 'user-profile')
     assert.match(section?.text ?? '', /git-push-only-no-merge/u)
     assert.match(section?.text ?? '', /报告一律用中文/u)
+  })
+
+  it('files a runtime issue instead of failing the process when an idle run throws', async () => {
+    // No route in the config, so the run resolves one from the Session read,
+    // which fails here: the throw escapes the model call's own catch.
+    const test = await harness('', { idleDelayMs: 0, ownerWorkspace: '/repo/tomatoHarness' }, {
+      readSessionError: new Error('session store unavailable'),
+      withoutRoute: true,
+    })
+    const warnings = vi.spyOn(test.ctx.logger, 'warn')
+    test.session.append('turn/start', { turn: 1 })
+    test.session.append('turn/end', { turn: 1, reason: { kind: 'completed' } })
+    const table = test.ctx.get('storageDomain')?.get(detector.EVOLVE_DOMAIN_NAME)?.table('issues')
+    const deadline = Date.now() + 10_000
+    let row: detector.IssueRow | undefined
+    while (Date.now() < deadline && row === undefined) {
+      row = [...(table?.entries() ?? [])].map(([, value]) => value as detector.IssueRow)
+        .find(found => found.source === 'runtime')
+      if (row === undefined) await new Promise(resolve => setTimeout(resolve, 5))
+    }
+    assert.equal(row?.state, 'open')
+    assert.equal(row?.code, 'RUN_FAILED')
+    // The failure is attributed to the repository that owns this app.
+    assert.deepEqual(row?.workspaces, ['/repo/tomatoHarness'])
+    assert.match(row?.lastMessage ?? '', /session store unavailable/u)
+    assert.equal(warnings.mock.calls.some(([message]) => String(message).includes('idle run failed')), true)
+  })
+
+  it('treats a run cancelled by a new turn as a normal end', async () => {
+    // The adapter hangs until its signal aborts, then rejects with the abort
+    // reason — the path that used to surface as an unhandled rejection.
+    class HangingAdapter extends LlmAdapter {
+      /** Calls that reached the stream, so the spec proves the abort met a live run. */
+      started = 0
+      override async *stream(options: GenerateOptions): AsyncIterable<StreamChunk> {
+        this.started += 1
+        await new Promise<void>((_, reject) => {
+          options.signal?.addEventListener('abort', () => { reject(options.signal?.reason as Error) }, { once: true })
+        })
+        yield { type: 'finish', reason: { kind: 'stop' } }
+      }
+    }
+    const adapter = new HangingAdapter()
+    const test = await harness('', { idleDelayMs: 20 }, { adapter })
+    await recordFailure(test.ctx, test.agent, test.session)
+    // The detector persists a tick after `turn/end`; a quiet window opened by a
+    // later turn is what the production scheduler sees.
+    test.session.append('turn/start', { turn: 2 })
+    test.session.append('turn/end', { turn: 2, reason: { kind: 'completed' } })
+    const started = Date.now() + 3_000
+    while (Date.now() < started && adapter.started === 0) await new Promise(resolve => setTimeout(resolve, 5))
+    assert.equal(adapter.started > 0, true)
+    const table = test.ctx.get('storageDomain')?.get(detector.EVOLVE_DOMAIN_NAME)?.table('issues')
+    const issuesBefore = [...(table?.entries() ?? [])].length
+    // The run is live now; a new turn cancels it like the crash log described.
+    test.session.append('turn/start', { turn: 3 })
+    await new Promise(resolve => setTimeout(resolve, 200))
+    const runtimeRows = [...(table?.entries() ?? [])]
+      .map(([, value]) => value as detector.IssueRow)
+      .filter(found => found.source === 'runtime')
+    assert.equal(runtimeRows.length, 0)
+    assert.equal([...(table?.entries() ?? [])].length, issuesBefore)
   })
 
   it('retires the lowest-evidence skill to make room and reports it through /evolve run', async () => {

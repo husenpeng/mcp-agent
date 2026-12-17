@@ -287,6 +287,28 @@ describe('issue rendering', () => {
   })
 })
 
+describe('runtime failures', () => {
+  const event = (overrides: Partial<IssueEvent> = {}): IssueEvent => ({
+    tool: '', code: 'RUN_FAILED', message: 'idle run failed', source: 'runtime',
+    sessionId: 'session-a', turn: 3, anomaly: true, at: 0, workspacePath: '/w/tomatoHarness',
+    ...overrides,
+  })
+
+  it('keeps its own signature space, apart from turn anomalies', () => {
+    assert.equal(issueSignatureOf(event()), 'runtime:runtime:RUN_FAILED:idle run failed')
+    assert.notEqual(
+      issueSignatureOf(event({ source: 'turn' })),
+      issueSignatureOf(event()),
+    )
+  })
+
+  it('opens on one failure and reads as a plugin run', () => {
+    const stored = applyIssueEvent(undefined, event(), issueSignatureOf(event()), WINDOW)
+    assert.equal(stored.state, 'open')
+    assert.match(renderIssueLine(stored), /^runtime · RUN_FAILED/u)
+  })
+})
+
 describe('fix prompt', () => {
   it('describes a narrated tool issue and asks for a fix in its workspace', () => {
     const text = renderFixPrompt(row({
@@ -318,6 +340,15 @@ describe('fix prompt', () => {
       '',
       '请在该 issue 所属的工作区（/w/client-monorepo）定位根因并修复；修复后简述改动内容与验证方式。若以上信息不足以定位问题，请先说明还缺少哪些信息。',
     ].join('\n'))
+  })
+
+  it('names the attributed repository instead of the observed workspace', () => {
+    const text = renderFixPrompt(
+      row({ source: 'runtime', tool: '', code: 'RUN_FAILED', detail: 'idle run failed', refs: [], workspaces: ['/w/client-monorepo'] }),
+      '/w/tomatoHarness',
+    )
+    assert.match(text, /来源工具：插件运行期/u)
+    assert.match(text, /工作区（\/w\/tomatoHarness）/u)
   })
 
   it('describes a turn anomaly without a narrative, code, or workspace', () => {
