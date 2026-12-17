@@ -486,12 +486,14 @@ function heartbeat() {
  */
 function toolDefinitions() {
   const spec = [
-    'Spec keys (every node): type FRAME|TEXT|RECTANGLE|ELLIPSE|LINE|COMPONENT|INSTANCE; name; box {x,y,w,h} with numbers or w/h "FILL"/"HUG";',
+    'Spec keys (every node): type FRAME|TEXT|RECTANGLE|ELLIPSE|LINE|COMPONENT|INSTANCE|SVG; name; box {x,y,w,h} with numbers or w/h "FILL"/"HUG";',
     ' layout {mode HORIZONTAL|VERTICAL, gap, padding: number | [h,v] | [t,r,b,l] | {top,right,bottom,left}, align: "MIN"|"CENTER"|"MAX"|"BASELINE" (both axes) or [primary,counter] or {primary,counter}, wrap true};',
     ' fill and stroke: "#RRGGBB", "#RRGGBBAA", "var:<variable name>" (names come from figma_design_system; the collection prefix is optional), "style:<paint style name>", {gradient:[{at:0..1,color:"#RRGGBB"}...], angle: degrees}, or an array of those;',
+    ' imageFill: {image: "<workspace path|https URL|data:image/...;base64,...>", scaleMode FILL|FIT|CROP|TILE} or {imageHash, scaleMode}; the relay resolves the source to image bytes before the op reaches the plugin, and the node fills with an IMAGE paint;',
     ' strokeWidth; radius as a number or [tl,tr,br,bl]; opacity 0-1; clipsContent; effects [{type DROP_SHADOW|INNER_SHADOW|LAYER_BLUR|BACKGROUND_BLUR, color "#RRGGBBAA", offset {x,y}, radius, spread}]; effectStyle "<effect style name>"; children.',
     'TEXT nodes also take: text, size (font size px), font {family, style} where style is the Figma font style name such as "Semi Bold", style "<text style name>" (size and font then override it), textAlign LEFT|CENTER|RIGHT|JUSTIFIED, lineHeight (px, or {unit:"PERCENT", value}), letterSpacing (px), textCase UPPER|LOWER|TITLE.',
-    'INSTANCE nodes take componentId (node id or component key) or component (exact component name) from figma_design_system.',
+    'INSTANCE nodes take componentId (node id or component key) or component (exact component name) from figma_design_system; update or patch also accepts swapComponentId / swapComponent to swap the main component in place and componentProperties {propertyName: value} to set TEXT/BOOLEAN/INSTANCE_SWAP/VARIANT properties.',
+    'SVG nodes take svg (markup with explicit width, height and viewBox), asComponent true to promote to a local main component, vectorFill / vectorStroke ("var:<name>" or paint), and svgColorBind {"#RRGGBB": "var:<name>"|"#RRGGBB"} to rebind matching vector colors. figma_node_create also accepts insertIndex to insert roots at an exact child position;',
     'Order inside one node: layout applies before box, so a fixed w/h pins an auto-layout frame and FILL stretches it inside an auto-layout parent.',
   ].join('\n')
   return [
@@ -541,6 +543,7 @@ function toolDefinitions() {
             oneOf: [{ type: 'object' }, { type: 'array', items: { type: 'object' } }],
           },
           dryRun: { type: 'boolean', description: 'Resolve explicit fonts, styles, variables, and local components without creating nodes; returns planned paths. This is not a guarantee that Figma will accept every property or layout when writing.' },
+          insertIndex: { type: 'integer', minimum: 0, description: 'Optional exact child position among the parent children; omitted appends. Existing siblings keep their ids, order, and overrides.' },
           idempotencyKey: { type: 'string', description: 'Replay key; a repeat returns the first result, including a result that arrived after a TIMEOUT.' },
         },
         required: ['parentId', 'spec'],
@@ -549,7 +552,7 @@ function toolDefinitions() {
     },
     {
       name: 'figma_node_update',
-      description: `Patch properties on existing nodes with the same keys as figma_node_create (name, box, layout, fill, stroke, strokeWidth, radius, opacity, effects, effectStyle, text, size, font, style, textAlign, lineHeight, letterSpacing, textCase). Pass \`nodeId\` for one node or \`nodeIds\` to apply the same patch to many. Ids Figma cannot resolve are listed in \`missing\` with the reason in \`warnings\`, and the other ids are still patched; a call that resolves none of its ids fails with \`NODE_UNRESOLVED\`. An instance child id (\`I<instance>;<source>\`) stops resolving once the instance is detached or its source changes, so take ids from a fresh figma_nodes_read instead of reusing them.`,
+      description: `Patch properties on existing nodes with the same keys as figma_node_create (name, box, layout, fill, stroke, strokeWidth, radius, opacity, effects, effectStyle, imageFill, text, size, font, style, textAlign, lineHeight, letterSpacing, textCase) plus instance keys (swapComponentId, swapComponent, componentProperties). Pass \`nodeId\` for one node or \`nodeIds\` to apply the same patch to many; use figma_node_patch when different nodes need different patches. Ids Figma cannot resolve are listed in \`missing\` with the reason in \`warnings\`, and the other ids are still patched; a call that resolves none of its ids fails with \`NODE_UNRESOLVED\`. An instance child id (\`I<instance>;<source>\`) stops resolving once the instance is detached or its source changes, so take ids from a fresh figma_nodes_read instead of reusing them.`,
       inputSchema: {
         type: 'object',
         properties: {
@@ -558,6 +561,32 @@ function toolDefinitions() {
           props: { type: 'object', description: 'Spec subset to apply.', additionalProperties: true },
           idempotencyKey: { type: 'string' },
         },
+        additionalProperties: false,
+      },
+    },
+    {
+      name: 'figma_node_patch',
+      description: 'Apply a different props patch to each node in one transaction. Each entry is {nodeId, props}; props accepts the same keys as figma_node_update including swapComponentId, componentProperties, and imageFill. Use this for targeted incremental edits: untouched nodes are not rebuilt and keep their ids. Unresolvable ids are listed in `missing` while the other patches still apply.',
+      inputSchema: {
+        type: 'object',
+        properties: {
+          patches: {
+            type: 'array',
+            minItems: 1,
+            items: {
+              type: 'object',
+              properties: {
+                nodeId: { type: 'string', description: 'Existing node id to patch.' },
+                props: { type: 'object', description: 'Spec subset to apply to this node.', additionalProperties: true },
+              },
+              required: ['nodeId', 'props'],
+              additionalProperties: false,
+            },
+            description: 'Distinct {nodeId, props} entries applied in one op.',
+          },
+          idempotencyKey: { type: 'string', description: 'Replay key; a repeat returns the first result.' },
+        },
+        required: ['patches'],
         additionalProperties: false,
       },
     },
@@ -656,6 +685,17 @@ function toolDefinitions() {
         additionalProperties: false,
       },
     },
+    {
+      name: 'figma_ds_snapshot',
+      description: 'Refresh the complete workspace DS snapshot (.cache/ds-snapshot.json) from the currently bound Figma file. Pages through every COMPONENT without the 2000-item design_system cap, verifies the bound file equals the locked working main file (rules.json project.workingFile, default "Tomato design system"), writes variables/components/componentSets/textStyles/fonts through scripts/ds-snapshot-cache.py, and returns only the snapshot path, counts, and truncation flags. Call this before writes when components exceed the cap or after changing the design system.',
+      inputSchema: {
+        type: 'object',
+        properties: {
+          out: { type: 'string', description: 'Optional output path relative to the workspace; defaults to .cache/ds-snapshot.json.' },
+        },
+        additionalProperties: false,
+      },
+    },
   ]
 }
 
@@ -698,6 +738,62 @@ function resolvePreflightScript() {
 }
 
 const PREFLIGHT_SCRIPT = resolvePreflightScript()
+/** Write-time gate mode: strict (default), lenient (syntax only), or off (tests / escape hatch). */
+const PREFLIGHT_MODE = (process.env.FIGMA_BRIDGE_PREFLIGHT_MODE ?? 'strict').toLowerCase()
+
+/**
+ * Resolve the locked working main file: env override first (empty disables for tests),
+ * otherwise rules.json project.workingFile from the workspace.
+ * @returns {string} expected Figma root file name, or '' when disabled.
+ */
+function resolveExpectedProjectFile() {
+  const override = process.env.FIGMA_BRIDGE_PROJECT_FILE
+  if (override !== undefined) return override.trim()
+  if (PREFLIGHT_SCRIPT !== null) {
+    try {
+      const rulesPath = path.join(path.dirname(path.dirname(PREFLIGHT_SCRIPT)), 'rules.json')
+      const rules = JSON.parse(fs.readFileSync(rulesPath, 'utf8'))
+      if (typeof rules?.project?.workingFile === 'string' && rules.project.workingFile) return rules.project.workingFile
+    } catch {
+      // Fall through to the default below; the guard still protects against other files.
+    }
+  }
+  return 'Tomato design system'
+}
+const EXPECTED_PROJECT_FILE = resolveExpectedProjectFile()
+
+/**
+ * Refuse any write or snapshot refresh while the bound plugin document is not the locked
+ * working main file. Reads stay unrestricted so other files can still be inspected.
+ * @param {string} op - write tool / op name for diagnostics.
+ * @returns {Promise<object|null>} file.bind info when verified.
+ */
+async function assertProjectFile(op) {
+  if (!EXPECTED_PROJECT_FILE) return null
+  const info = await request('file.bind')
+  const actual = typeof info?.fileName === 'string' ? info.fileName : null
+  if (actual !== EXPECTED_PROJECT_FILE) {
+    throw new BridgeError(
+      'PREFLIGHT',
+      `PROJECT_FILE_MISMATCH：当前绑定文件是「${actual ?? '未知'}」，而当前工作主项强制锁定为「${EXPECTED_PROJECT_FILE}」；禁止写入或从其它文件刷新快照。请在 Figma 切回 ${EXPECTED_PROJECT_FILE} 并重新运行 Tomato Figma Bridge 插件。`,
+      { op, expected: EXPECTED_PROJECT_FILE, actual },
+    )
+  }
+  return info
+}
+
+/**
+ * Locate the DS snapshot written by scripts/ds-snapshot-cache.py, so strict preflight can
+ * verify component ids and variable names against a real figma_design_system read.
+ * @returns {string|null} absolute snapshot path or null when absent.
+ */
+function resolveSnapshotPath() {
+  const override = process.env.FIGMA_BRIDGE_DS_SNAPSHOT
+  if (override !== undefined && override !== '') return fs.existsSync(override) ? override : null
+  if (PREFLIGHT_SCRIPT === null) return null
+  const candidate = path.join(path.dirname(path.dirname(PREFLIGHT_SCRIPT)), '.cache', 'ds-snapshot.json')
+  return fs.existsSync(candidate) ? candidate : null
+}
 
 /**
  * Run the workspace preflight over one write payload and format a rejection.
@@ -706,13 +802,16 @@ const PREFLIGHT_SCRIPT = resolvePreflightScript()
  * @returns {string|null} rejection text with per-rule fixes, or null when allowed.
  */
 function preflightCheck(payload, partial) {
-  if (PREFLIGHT_SCRIPT === null) return null
+  if (PREFLIGHT_SCRIPT === null || PREFLIGHT_MODE === 'off') return null
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'figma-preflight-'))
   const specPath = path.join(dir, 'spec.json')
   const outPath = path.join(dir, 'verdict.json')
   fs.writeFileSync(specPath, JSON.stringify(payload))
   const argv = [PREFLIGHT_SCRIPT, specPath, '--json', outPath]
   if (partial) argv.push('--partial')
+  if (PREFLIGHT_MODE !== 'lenient') argv.push('--strict')
+  const snapshot = resolveSnapshotPath()
+  if (snapshot !== null) argv.push('--components', snapshot)
   const run = spawnSync('python3', argv, { encoding: 'utf8', timeout: 20_000 })
   const verdict = fs.existsSync(outPath) ? JSON.parse(fs.readFileSync(outPath, 'utf8')) : null
   fs.rmSync(dir, { recursive: true, force: true })
@@ -724,6 +823,167 @@ function preflightCheck(payload, partial) {
   return `PREFLIGHT 拒绝（${verdict.errors.length} 条，先改再发）：${lines.join('；')}`
 }
 
+const MAX_IMAGE_BYTES = 5 * 1024 * 1024
+const IMAGE_FETCH_TIMEOUT_MS = 15_000
+const IMAGE_MIME_BY_EXT = { '.png': 'image/png', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.gif': 'image/gif' }
+
+/**
+ * The design workspace root carrying scripts/figma-preflight.py, used to resolve relative
+ * imageFill paths and restrict local file reads.
+ * @returns {string} workspace root or process.cwd() fallback.
+ */
+function imageWorkspaceRoot() {
+  if (PREFLIGHT_SCRIPT) return path.dirname(path.dirname(PREFLIGHT_SCRIPT))
+  return process.cwd()
+}
+
+/**
+ * Whether a resolved file path stays inside one allowed directory.
+ * @param {string} child - absolute candidate path.
+ * @param {string} parent - absolute allowed directory.
+ * @returns {boolean} true when child is inside parent.
+ */
+function isInsideDirectory(child, parent) {
+  const rel = path.relative(parent, child)
+  return rel === '' || (!rel.startsWith('..') && !path.isAbsolute(rel))
+}
+
+/**
+ * Resolve one imageFill spec into bytes the plugin sandbox can pass to figma.createImage.
+ * Accepts an explicit base64 payload, a data URI, an HTTPS URL (PNG/JPEG/GIF, ≤5MB), or a
+ * local path under the workspace, the OS temp directory, or the bridge's image cache.
+ * @param {object} value - imageFill spec from the caller.
+ * @returns {Promise<{base64: string, mimeType: string, scaleMode: string} | {imageHash: string, scaleMode: string}>} materialized payload.
+ */
+async function resolveImageFill(value) {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) {
+    throw new BridgeError('INTERNAL', 'imageFill must be {image: "<workspace path|https URL|data URI>", scaleMode?}')
+  }
+  const scaleMode = String(value.scaleMode ?? 'FILL').toUpperCase()
+  if (!['FILL', 'FIT', 'CROP', 'TILE'].includes(scaleMode)) {
+    throw new BridgeError('INTERNAL', `imageFill.scaleMode must be FILL, FIT, CROP, or TILE, got ${JSON.stringify(value.scaleMode)}`)
+  }
+  if (typeof value.imageHash === 'string' && value.imageHash) return { imageHash: value.imageHash, scaleMode }
+  let base64
+  let mimeType
+  if (typeof value.base64 === 'string' && value.base64) {
+    base64 = value.base64
+    mimeType = typeof value.mimeType === 'string' && value.mimeType ? value.mimeType : 'image/png'
+  } else if (typeof value.image === 'string' && value.image) {
+    const source = value.image
+    if (source.startsWith('data:')) {
+      const match = /^data:([^;,]+);base64,(.+)$/s.exec(source)
+      if (!match) throw new BridgeError('INTERNAL', 'imageFill.image data URI must be data:<mime>;base64,<payload>')
+      mimeType = match[1].trim().toLowerCase()
+      if (!['image/png', 'image/jpeg', 'image/gif'].includes(mimeType)) {
+        throw new BridgeError('INTERNAL', `imageFill data URI must be PNG, JPEG, or GIF; got ${mimeType}`)
+      }
+      base64 = match[2]
+    } else if (/^https?:\/\//i.test(source)) {
+      let response
+      try {
+        response = await fetch(source, { signal: AbortSignal.timeout(IMAGE_FETCH_TIMEOUT_MS), redirect: 'follow' })
+      } catch (error) {
+        throw new BridgeError('INTERNAL', `imageFill could not download ${source}: ${error instanceof Error ? error.message : String(error)}`)
+      }
+      if (!response.ok) throw new BridgeError('INTERNAL', `imageFill download failed (${response.status}) for ${source}`)
+      mimeType = (response.headers.get('content-type') || '').split(';')[0].trim().toLowerCase()
+      if (!['image/png', 'image/jpeg', 'image/gif'].includes(mimeType)) {
+        throw new BridgeError('INTERNAL', `imageFill URL must serve PNG, JPEG, or GIF; got ${mimeType || 'unknown'}`)
+      }
+      const buffer = Buffer.from(await response.arrayBuffer())
+      if (buffer.length > MAX_IMAGE_BYTES) throw new BridgeError('INTERNAL', `imageFill image is ${buffer.length} bytes; limit is ${MAX_IMAGE_BYTES}`)
+      base64 = buffer.toString('base64')
+    } else {
+      const root = imageWorkspaceRoot()
+      const expanded = source.startsWith('~/') ? path.join(os.homedir(), source.slice(2)) : source
+      const resolved = path.resolve(root, expanded)
+      const allowed = [root, os.tmpdir(), path.join(os.homedir(), '.tomato', 'storages', 'figma-bridge', 'images')]
+      if (!allowed.some((dir) => isInsideDirectory(resolved, path.resolve(dir)))) {
+        throw new BridgeError('INTERNAL', `imageFill local path must stay under the workspace (${root}), OS temp, or ~/.tomato/storages/figma-bridge/images; got ${resolved}`)
+      }
+      const ext = path.extname(resolved).toLowerCase()
+      mimeType = IMAGE_MIME_BY_EXT[ext]
+      if (!mimeType) throw new BridgeError('INTERNAL', `imageFill supports PNG, JPEG, or GIF files; got ${ext || 'no extension'} (use type "SVG" for vector icons and illustrations)`)
+      let stat
+      try { stat = fs.statSync(resolved) } catch { throw new BridgeError('INTERNAL', `imageFill file not found: ${resolved}`) }
+      if (!stat.isFile()) throw new BridgeError('INTERNAL', `imageFill path is not a file: ${resolved}`)
+      if (stat.size > MAX_IMAGE_BYTES) throw new BridgeError('INTERNAL', `imageFill image is ${stat.size} bytes; limit is ${MAX_IMAGE_BYTES}`)
+      base64 = fs.readFileSync(resolved).toString('base64')
+    }
+  } else {
+    throw new BridgeError('INTERNAL', 'imageFill needs image (path, https URL, data URI), base64, or imageHash')
+  }
+  return { base64, mimeType, scaleMode }
+}
+
+/**
+ * Walk a node spec tree and materialize every imageFill in place.
+ * @param {object} node - node spec.
+ * @returns {Promise<void>} resolves after materializing nested image fills.
+ */
+async function materializeImageFills(node) {
+  if (!node || typeof node !== 'object') return
+  if (node.imageFill !== undefined) node.imageFill = await resolveImageFill(node.imageFill)
+  if (Array.isArray(node.children)) {
+    for (const child of node.children) await materializeImageFills(child)
+  }
+}
+
+/**
+ * Build the complete DS snapshot from the locked working file. Pages through the compact
+ * component inventory so the 2000-item design_system cap no longer truncates the snapshot.
+ * @param {object} args - optional `{out}` workspace-relative output path.
+ * @returns {Promise<object>} summary with snapshot path, stats, and truncation flags.
+ */
+async function refreshSnapshot(args = {}) {
+  if (PREFLIGHT_SCRIPT === null) throw new BridgeError('CAPABILITY_MISSING', '无法定位工作区 scripts/figma-preflight.py，不能刷新 DS 快照')
+  const workspace = path.dirname(path.dirname(PREFLIGHT_SCRIPT))
+  const outArg = typeof args.out === 'string' && args.out ? args.out : '.cache/ds-snapshot.json'
+  const outPath = path.resolve(workspace, outArg)
+  if (!isInsideDirectory(outPath, workspace)) throw new BridgeError('INTERNAL', `快照输出路径必须位于工作区 ${workspace} 内`)
+  const info = await assertProjectFile('snapshot')
+  const cacheScript = path.join(workspace, 'scripts', 'ds-snapshot-cache.py')
+  if (!fs.existsSync(cacheScript)) throw new BridgeError('CAPABILITY_MISSING', `缺少 ${cacheScript}`)
+  const limit = 1000
+  let offset = 0
+  let aggregate = null
+  for (;;) {
+    const page = await request('design.snapshot', { offset, limit })
+    if (!aggregate) {
+      if (typeof page.fileName === 'string' && page.fileName && info?.fileName && page.fileName !== info.fileName) {
+        throw new BridgeError('PREFLIGHT', `插件返回的文件名「${page.fileName}」与绑定文件「${info.fileName}」不一致，已中止快照刷新`)
+      }
+      aggregate = {
+        variables: page.variables,
+        textStyles: page.textStyles,
+        componentSets: page.componentSets,
+        components: { items: [], total: 0, truncated: false },
+      }
+    }
+    const items = Array.isArray(page.components?.items) ? page.components.items : []
+    if (items.length === 0) break
+    aggregate.components.items.push(...items)
+    offset += items.length
+    if (offset >= Number(page.components?.total ?? offset)) break
+  }
+  aggregate.components.total = offset
+  aggregate.components.truncated = false
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'figma-ds-snapshot-'))
+  const rawPath = path.join(dir, 'ds-raw.json')
+  fs.writeFileSync(rawPath, JSON.stringify(aggregate))
+  const run = spawnSync('python3', [cacheScript, '--input', rawPath, '--out', outPath, '--file-name', String(info?.fileName ?? '')], { encoding: 'utf8', timeout: 30_000 })
+  fs.rmSync(dir, { recursive: true, force: true })
+  if (run.status !== 0) throw new BridgeError('INTERNAL', `ds-snapshot-cache.py 失败（exit ${run.status}）：${(run.stderr || run.stdout || '').slice(0, 400)}`)
+  let snapshot
+  try {
+    snapshot = JSON.parse(fs.readFileSync(outPath, 'utf8'))
+  } catch (error) {
+    throw new BridgeError('INTERNAL', `快照已写但无法读取：${error instanceof Error ? error.message : String(error)}`)
+  }
+  return { ok: true, snapshot: path.relative(workspace, outPath), file_name: snapshot.file_name, stats: snapshot.stats, truncated: snapshot.truncated }
+}
+
 async function callTool(name, args) {
   switch (name) {
     case 'figma_file_bind':
@@ -733,7 +993,10 @@ async function callTool(name, args) {
         include: args.include,
         ...(args.query === undefined ? {} : { query: args.query }),
       }) }
+    case 'figma_ds_snapshot':
+      return { result: await refreshSnapshot(args) }
     case 'figma_page_create':
+      await assertProjectFile('page.create')
       return { result: await request('page.create', { name: args.name, ...(args.index === undefined ? {} : { index: args.index }) }) }
     case 'figma_node_create': {
       // Some MCP clients serialize oneOf parameters as JSON strings; accept both forms.
@@ -743,9 +1006,19 @@ async function callTool(name, args) {
       }
       const trees = Array.isArray(spec) ? spec : [spec]
       if (trees.length === 0) throw new BridgeError('INTERNAL', 'spec must hold at least one node')
+      if (args.insertIndex !== undefined && (!Number.isInteger(args.insertIndex) || args.insertIndex < 0)) {
+        throw new BridgeError('INTERNAL', `insertIndex must be a non-negative integer, got ${JSON.stringify(args.insertIndex)}`)
+      }
+      if (args.dryRun !== true) await assertProjectFile('node.create')
       const blocked = preflightCheck(spec, false)
       if (blocked !== null) throw new BridgeError('PREFLIGHT', blocked)
-      const result = await request('node.create', { parentId: args.parentId, spec }, {
+      const materialized = JSON.parse(JSON.stringify(spec))
+      for (const tree of Array.isArray(materialized) ? materialized : [materialized]) await materializeImageFills(tree)
+      const result = await request('node.create', {
+        parentId: args.parentId,
+        spec: materialized,
+        ...(Number.isInteger(args.insertIndex) ? { insertIndex: args.insertIndex } : {}),
+      }, {
         dryRun: args.dryRun === true,
         idempotencyKey: args.idempotencyKey,
       })
@@ -754,14 +1027,39 @@ async function callTool(name, args) {
     case 'figma_node_update': {
       const nodeIds = args.nodeIds ?? (args.nodeId === undefined ? [] : [args.nodeId])
       if (nodeIds.length === 0) throw new BridgeError('INTERNAL', 'nodeId or nodeIds is required')
+      await assertProjectFile('node.update')
       const blocked = preflightCheck(args.props ?? {}, true)
       if (blocked !== null) throw new BridgeError('PREFLIGHT', blocked)
-      const result = await request('node.update', { nodeIds, props: args.props ?? {} }, {
+      const props = JSON.parse(JSON.stringify(args.props ?? {}))
+      if (props.imageFill !== undefined) props.imageFill = await resolveImageFill(props.imageFill)
+      const result = await request('node.update', { nodeIds, props }, {
+        idempotencyKey: args.idempotencyKey,
+      })
+      return { result }
+    }
+    case 'figma_node_patch': {
+      const patches = Array.isArray(args.patches) ? args.patches : []
+      if (patches.length === 0) throw new BridgeError('INTERNAL', 'patches must be a non-empty array of {nodeId, props}')
+      for (const entry of patches) {
+        if (!entry || typeof entry.nodeId !== 'string' || !entry.nodeId) throw new BridgeError('INTERNAL', 'Every patch needs a nodeId string')
+        if (!entry.props || typeof entry.props !== 'object' || Array.isArray(entry.props)) {
+          throw new BridgeError('INTERNAL', 'Every patch needs a props object', { nodeId: entry.nodeId })
+        }
+      }
+      await assertProjectFile('node.patch')
+      const blocked = preflightCheck(patches.map((entry) => entry.props), true)
+      if (blocked !== null) throw new BridgeError('PREFLIGHT', blocked)
+      const materialized = JSON.parse(JSON.stringify(patches))
+      for (const entry of materialized) {
+        if (entry.props.imageFill !== undefined) entry.props.imageFill = await resolveImageFill(entry.props.imageFill)
+      }
+      const result = await request('node.patch', { patches: materialized }, {
         idempotencyKey: args.idempotencyKey,
       })
       return { result }
     }
     case 'figma_node_delete':
+      await assertProjectFile('node.delete')
       return { result: await request('node.delete', { nodeIds: args.nodeIds }, {
         idempotencyKey: args.idempotencyKey,
       }) }
@@ -779,6 +1077,7 @@ async function callTool(name, args) {
       return { result: summary, images }
     }
     case 'figma_variable_upsert':
+      await assertProjectFile('variable.upsert')
       return { result: await request('variable.upsert', {
         collections: args.collections,
         variables: args.variables,
@@ -812,7 +1111,7 @@ async function handleRpc(message) {
       result: {
         protocolVersion: typeof params?.protocolVersion === 'string' ? params.protocolVersion : '2025-06-18',
         capabilities: { tools: {} },
-        serverInfo: { name: 'figma-bridge', version: '0.3.0' },
+        serverInfo: { name: 'figma-bridge', version: '0.4.0' },
       },
     })
     return
@@ -863,6 +1162,7 @@ async function handleRpc(message) {
 async function main() {
   const ws = await createWebSocketServer({ port: PORT, onConnection: attachPlugin })
   process.stderr.write(`figma-bridge: listening on ws://localhost:${ws.port}\n`)
+  process.stderr.write(`figma-bridge: preflight mode ${PREFLIGHT_MODE}; script ${PREFLIGHT_SCRIPT ?? 'none'}; ds snapshot ${resolveSnapshotPath() ?? 'none'}; project file ${EXPECTED_PROJECT_FILE || 'guard off'}\n`)
   process.stderr.write(`figma-bridge: run token ${token}\n`)
   process.stderr.write(`figma-bridge: token file ${TOKEN_FILE}\n`)
   process.stderr.write(`figma-bridge: op timeout ${OP_TIMEOUT_MS} ms, cancel grace ${CANCEL_GRACE_MS} ms, heartbeat ${HEARTBEAT_MS} ms, probe ${PROBE_TIMEOUT_MS} ms, reconnect wait ${RECONNECT_WAIT_MS} ms\n`)

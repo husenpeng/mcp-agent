@@ -11,7 +11,7 @@
 figma.showUI(__html__, { width: 320, height: 420, themeColors: true })
 
 const PROTOCOL_VERSION = 1
-const PLUGIN_VERSION = '0.3.0'
+const PLUGIN_VERSION = '0.4.0'
 const HEX = /^#([0-9a-f]{6}|[0-9a-f]{8})$/i
 /** Upper bound on one design-system section or node read, so a large file cannot overflow one reply. */
 const LIST_CAP = 2000
@@ -803,6 +803,52 @@ async function toPaint(value, ctx) {
 }
 
 /**
+ * Validate an imageFill spec without allocating an image. The relay materializes local paths,
+ * URLs and data URIs into base64 before the op reaches the plugin sandbox.
+ * @param {unknown} value - imageFill spec.
+ * @param {string} [path] - result path, for error detail.
+ * @returns {{scaleMode: string, imageHash?: string, base64?: string}} normalized parts.
+ */
+function validateImageFill(value, path) {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) {
+    throw bridgeError('INTERNAL', 'imageFill must be {image: "<workspace path|https URL|data URI>"} or {base64, scaleMode}', { path })
+  }
+  const scaleMode = String(value.scaleMode ?? 'FILL').toUpperCase()
+  if (!['FILL', 'FIT', 'CROP', 'TILE'].includes(scaleMode)) {
+    throw bridgeError('INTERNAL', `imageFill.scaleMode must be FILL, FIT, CROP, or TILE, got ${JSON.stringify(value.scaleMode)}`, { path })
+  }
+  if (typeof value.imageHash === 'string' && value.imageHash) {
+    return { scaleMode, imageHash: value.imageHash }
+  }
+  if (typeof value.base64 !== 'string' || !value.base64) {
+    throw bridgeError('INTERNAL', 'imageFill needs base64 bytes (resolved by the relay from an image path, URL or data URI) or imageHash', { path })
+  }
+  return { scaleMode, base64: value.base64 }
+}
+
+/**
+ * Convert a materialized imageFill spec into an IMAGE paint.
+ * @param {object} value - imageFill spec carrying base64 bytes or an existing imageHash.
+ * @param {string} [path] - result path, for error detail.
+ * @returns {object} IMAGE paint.
+ */
+function imagePaint(value, path) {
+  const { scaleMode, imageHash, base64 } = validateImageFill(value, path)
+  if (imageHash) return { type: 'IMAGE', imageHash, scaleMode }
+  if (typeof figma.createImage !== 'function' || typeof figma.base64Decode !== 'function') {
+    throw bridgeError('CAPABILITY_MISSING', 'This Figma host cannot create images (figma.createImage is unavailable)', { path })
+  }
+  let bytes
+  try {
+    bytes = figma.base64Decode(base64)
+  } catch (error) {
+    throw bridgeError('INTERNAL', `imageFill base64 could not be decoded: ${error instanceof Error ? error.message : String(error)}`, { path })
+  }
+  const image = figma.createImage(bytes)
+  return { type: 'IMAGE', imageHash: image.hash, scaleMode }
+}
+
+/**
  * Apply one or many fills, or a paint style by name.
  * @param {SceneNode} node - target node.
  * @param {string | string[] | object} value - fill values.
@@ -873,6 +919,18 @@ async function applyProperties(node, spec, warnings, ctx, path) {
   // auto-resize write in applyBox throws until that font is loaded. Load what the
   // node already uses before any geometry is applied.
   if (node.type === 'TEXT') await ensureNodeFont(node, ctx)
+  const wantsSwap = spec.swapComponentId !== undefined || spec.swapComponent !== undefined
+  if (wantsSwap) {
+    if (node.type !== 'INSTANCE') throw bridgeError('CAPABILITY_MISSING', 'swapComponentId / swapComponent only applies to INSTANCE nodes', { path })
+    const target = await resolveComponent({
+      ...(spec.swapComponentId !== undefined ? { componentId: spec.swapComponentId } : {}),
+      ...(spec.swapComponent !== undefined ? { component: spec.swapComponent } : {}),
+    }, ctx)
+    if (typeof node.swapComponent !== 'function') {
+      throw bridgeError('CAPABILITY_MISSING', `${node.type} nodes cannot swap components in this Figma host`, { path })
+    }
+    node.swapComponent(target)
+  }
   if (spec.layout !== undefined) {
     if (!('layoutMode' in node)) throw bridgeError('CAPABILITY_MISSING', `${node.type} nodes have no auto layout; wrap the content in a FRAME`, { path })
     applyLayout(node, spec.layout, warnings)
@@ -881,6 +939,10 @@ async function applyProperties(node, spec, warnings, ctx, path) {
   if (spec.fill !== undefined) {
     if (!('fills' in node)) throw bridgeError('CAPABILITY_MISSING', `${node.type} nodes have no fills`, { path })
     await applyPaints(node, spec.fill, ctx, 'fills')
+  }
+  if (spec.imageFill !== undefined) {
+    if (!('fills' in node)) throw bridgeError('CAPABILITY_MISSING', `${node.type} nodes have no fills`, { path })
+    node.fills = [imagePaint(spec.imageFill, path)]
   }
   if (spec.stroke !== undefined) {
     if (!('strokes' in node)) throw bridgeError('CAPABILITY_MISSING', `${node.type} nodes have no strokes`, { path })
@@ -896,6 +958,35 @@ async function applyProperties(node, spec, warnings, ctx, path) {
     if (!('findAll' in node)) throw bridgeError('CAPABILITY_MISSING', `${node.type} nodes cannot hold vectors`, { path })
     for (const vector of node.findAll((child) => child.type === 'VECTOR' || child.type === 'BOOLEAN_OPERATION')) {
       await applyPaints(vector, spec.vectorFill, ctx, 'fills')
+    }
+  }
+  if (spec.vectorStroke !== undefined) {
+    if (!('findAll' in node)) throw bridgeError('CAPABILITY_MISSING', `${node.type} nodes cannot hold vectors`, { path })
+    for (const vector of node.findAll((child) => child.type === 'VECTOR' || child.type === 'BOOLEAN_OPERATION' || child.type === 'LINE')) {
+      await applyPaints(vector, spec.vectorStroke, ctx, 'strokes')
+    }
+  }
+  if (spec.svgColorBind !== undefined) {
+    if (!('findAll' in node)) throw bridgeError('CAPABILITY_MISSING', `${node.type} nodes cannot hold SVG vectors`, { path })
+    if (!spec.svgColorBind || typeof spec.svgColorBind !== 'object' || Array.isArray(spec.svgColorBind)) {
+      throw bridgeError('INTERNAL', 'svgColorBind must be an object mapping source hex colors to "var:<name>" or hex targets', { path })
+    }
+    const bindings = Object.entries(spec.svgColorBind).map(([from, to]) => [String(from).toUpperCase(), to])
+    for (const shape of node.findAll((child) => 'fills' in child || 'strokes' in child)) {
+      for (const property of ['fills', 'strokes']) {
+        if (!(property in shape) || !Array.isArray(shape[property])) continue
+        let changed = false
+        const next = []
+        for (const paint of shape[property]) {
+          if (paint.type !== 'SOLID') { next.push(paint); continue }
+          const hex = toHex({ ...paint.color, a: (paint.color.a ?? 1) * (paint.opacity ?? 1) }).toUpperCase()
+          const hit = bindings.find(([from]) => hex === from || (hex.length === 9 && hex.endsWith('FF') && hex.slice(0, 7) === from))
+          if (!hit) { next.push(paint); continue }
+          next.push(await toPaint(hit[1], ctx))
+          changed = true
+        }
+        if (changed) shape[property] = next
+      }
     }
   }
   if (spec.childFills !== undefined && 'findAll' in node) {
@@ -946,6 +1037,16 @@ async function applyProperties(node, spec, warnings, ctx, path) {
     }
     applyTextProps(node, spec, path)
     if (spec.box) applyBox(node, spec.box, warnings)
+  }
+  if (spec.componentProperties !== undefined) {
+    if (node.type !== 'INSTANCE') throw bridgeError('CAPABILITY_MISSING', 'componentProperties only applies to INSTANCE nodes', { path })
+    if (!spec.componentProperties || typeof spec.componentProperties !== 'object' || Array.isArray(spec.componentProperties)) {
+      throw bridgeError('INTERNAL', 'componentProperties must be an object of {propertyName: value}', { path })
+    }
+    if (typeof node.setProperties !== 'function') {
+      throw bridgeError('CAPABILITY_MISSING', `${node.type} nodes cannot set component properties in this Figma host`, { path })
+    }
+    node.setProperties(spec.componentProperties)
   }
 }
 
@@ -1109,6 +1210,32 @@ async function instantiate(spec, ctx, path) {
 }
 
 /**
+ * Attach a freshly built node to its parent, optionally at an exact child index.
+ * Without an index this is the historical append; with one it inserts in place so existing
+ * siblings keep their identity, order and overrides.
+ * @param {BaseNode} parent - container receiving the node.
+ * @param {SceneNode} node - node to attach.
+ * @param {number | undefined} insertIndex - zero-based child position, or undefined to append.
+ */
+function attachChild(parent, node, insertIndex) {
+  if (!Number.isInteger(insertIndex)) {
+    parent.appendChild(node)
+    return
+  }
+  if (typeof parent.insertChild !== 'function') {
+    throw bridgeError('CAPABILITY_MISSING', `${parent.type} nodes cannot insert at an index; omit insertIndex or use a page/frame/component parent`)
+  }
+  if (!('children' in parent)) {
+    throw bridgeError('CAPABILITY_MISSING', `${parent.type} nodes have no indexed children`)
+  }
+  const count = parent.children.length
+  if (insertIndex < 0 || insertIndex > count) {
+    throw bridgeError('INTERNAL', `insertIndex ${insertIndex} is out of range 0..${count} for ${parent.type} ${parent.id}`)
+  }
+  parent.insertChild(insertIndex, node)
+}
+
+/**
  * Create one spec subtree, recording every created node by path.
  * @param {object} spec - node spec.
  * @param {BaseNode} parent - container to append under.
@@ -1116,16 +1243,17 @@ async function instantiate(spec, ctx, path) {
  * @param {Array<{path: string, nodeId: string}>} created - accumulator.
  * @param {string[]} warnings - collected non-fatal notes.
  * @param {object} ctx - op context.
+ * @param {number} [insertIndex] - exact child index for a root node; omitted appends.
  * @returns {Promise<SceneNode>} created node.
  */
-async function buildNode(spec, parent, path, created, warnings, ctx) {
+async function buildNode(spec, parent, path, created, warnings, ctx, insertIndex) {
   throwIfAborted(ctx)
   if (!spec || typeof spec !== 'object') throw bridgeError('INTERNAL', 'Each node spec must be an object with a type', { path })
   validateSpecStructure(spec, path)
   const node = await instantiate(spec, ctx, path)
   created.push({ path, nodeId: node.id })
   node.name = typeof spec.name === 'string' && spec.name ? spec.name : node.type
-  parent.appendChild(node)
+  attachChild(parent, node, insertIndex)
   await applyProperties(node, spec, warnings, ctx, path)
   if (Array.isArray(spec.children)) {
     for (let index = 0; index < spec.children.length; index++) {
@@ -1188,7 +1316,20 @@ async function planNodeReferences(spec, path, plan, warnings, ctx) {
     throw bridgeError('CAPABILITY_MISSING', `Unsupported node type ${JSON.stringify(spec.type)}; use ${NODE_TYPES.join(', ')}`, { path, type: spec.type })
   }
   validateSpecStructure(spec, path)
-  if (spec.type === 'INSTANCE') await resolveComponent(spec, ctx)
+  if (spec.type === 'INSTANCE') {
+    await resolveComponent(spec, ctx)
+    if (spec.swapComponentId !== undefined || spec.swapComponent !== undefined) {
+      await resolveComponent({
+        ...(spec.swapComponentId !== undefined ? { componentId: spec.swapComponentId } : {}),
+        ...(spec.swapComponent !== undefined ? { component: spec.swapComponent } : {}),
+      }, ctx)
+    }
+    if (spec.componentProperties !== undefined && (!spec.componentProperties || typeof spec.componentProperties !== 'object' || Array.isArray(spec.componentProperties))) {
+      throw bridgeError('INTERNAL', 'componentProperties must be an object of {propertyName: value}', { path })
+    }
+  } else if (spec.swapComponentId !== undefined || spec.swapComponent !== undefined || spec.componentProperties !== undefined) {
+    throw bridgeError('CAPABILITY_MISSING', 'swapComponentId / swapComponent / componentProperties only apply to INSTANCE nodes', { path })
+  }
   if (spec.type === 'TEXT') {
     if (spec.style !== undefined) {
       if (typeof spec.style !== 'string') throw bridgeError('INTERNAL', 'style must be the name of a text style in this file; for a custom text set font and size directly', { path })
@@ -1201,7 +1342,7 @@ async function planNodeReferences(spec, path, plan, warnings, ctx) {
     validateTextAlign(spec.textAlign, path)
     if (spec.textCase !== undefined) textCaseOf(spec.textCase, path)
   }
-  for (const value of [spec.fill, spec.stroke]) {
+  for (const value of [spec.fill, spec.stroke, spec.vectorFill, spec.vectorStroke]) {
     if (value === undefined) continue
     if (typeof value === 'string' && value.startsWith('style:')) {
       await findPaintStyle(ctx, value.slice(6))
@@ -1210,6 +1351,16 @@ async function planNodeReferences(spec, path, plan, warnings, ctx) {
     const values = Array.isArray(value) ? value : [value]
     if (values.length === 1 && (values[0] === 'none' || values[0] === 'transparent')) continue
     for (const item of values) await toPaint(item, ctx)
+  }
+  if (spec.imageFill !== undefined) validateImageFill(spec.imageFill, path)
+  if (spec.svgColorBind !== undefined) {
+    if (!spec.svgColorBind || typeof spec.svgColorBind !== 'object' || Array.isArray(spec.svgColorBind)) {
+      throw bridgeError('INTERNAL', 'svgColorBind must be an object mapping source hex colors to "var:<name>" or hex targets', { path })
+    }
+    for (const [from, to] of Object.entries(spec.svgColorBind)) {
+      if (!HEX.test(from)) throw bridgeError('INTERNAL', `svgColorBind key "${from}" must be #RRGGBB or #RRGGBBAA`, { path })
+      await toPaint(to, ctx)
+    }
   }
   if (spec.effectStyle !== undefined) await findEffectStyle(ctx, spec.effectStyle)
   if (spec.effects !== undefined) normalizeEffects(spec.effects)
@@ -1266,6 +1417,15 @@ function fileInfo() {
       pageCount: figma.root.children.length,
       pluginVersion: PLUGIN_VERSION,
       dynamicPageApi: true,
+      features: {
+        insertIndex: true,
+        nodePatch: true,
+        swapComponent: true,
+        componentProperties: true,
+        imageFill: typeof figma.createImage === 'function',
+        svg: true,
+        snapshotPaging: true,
+      },
     },
   }
 }
@@ -1342,6 +1502,38 @@ async function designSystem(args, ctx) {
 }
 
 /**
+ * `design.snapshot`: compact, paged inventory for the full DS snapshot cache.
+ * Unlike `design.system`, the component list is not capped at LIST_CAP: callers page
+ * through every COMPONENT (id, key, name) without descriptions, while page 0 also
+ * carries variable collections, text styles, and compact component-set names.
+ * @param {object} args - `{offset?, limit?}`.
+ * @param {object} ctx - op context.
+ * @returns {Promise<object>} paged inventory.
+ */
+async function designSnapshot(args, ctx) {
+  const offset = Number.isInteger(args.offset) && args.offset >= 0 ? args.offset : 0
+  const limit = Number.isInteger(args.limit) && args.limit > 0 ? Math.min(args.limit, 2000) : 1000
+  const nodes = await localComponents(ctx)
+  const components = nodes.filter((node) => node.type === 'COMPONENT')
+  const sets = nodes.filter((node) => node.type === 'COMPONENT_SET')
+  const page = components.slice(offset, offset + limit).map((node) => ({ id: node.id, key: node.key, name: node.name }))
+  const out = {
+    fileName: figma.root.name,
+    components: { items: page, total: components.length, offset, limit, truncated: offset + page.length < components.length },
+  }
+  if (offset === 0) {
+    const sections = await designSystem({ include: ['variables', 'textStyles'] }, ctx)
+    Object.assign(out, sections)
+    out.componentSets = {
+      items: sets.map((node) => ({ id: node.id, key: node.key, name: node.name })),
+      total: sets.length,
+      truncated: false,
+    }
+  }
+  return out
+}
+
+/**
  * Describe a variable value for JSON: colors become hex, aliases name their target.
  * @param {unknown} value - raw value from `valuesByMode`.
  * @returns {string | number | boolean | object} JSON-safe value.
@@ -1403,6 +1595,27 @@ async function readNodes(args, ctx) {
       entry.text = node.characters.slice(0, TEXT_PREVIEW)
       entry.size = node.fontSize === figma.mixed ? 'mixed' : node.fontSize
       entry.autoResize = node.textAutoResize
+    }
+    if (node.type === 'INSTANCE') {
+      let main = null
+      if (typeof node.getMainComponentAsync === 'function') {
+        try { main = await node.getMainComponentAsync() } catch { main = null }
+      } else {
+        main = node.mainComponent ?? null
+      }
+      if (main && typeof main === 'object') {
+        entry.componentId = main.id
+        if (typeof main.name === 'string') entry.componentName = main.name
+      } else if (typeof node.mainComponentId === 'string') {
+        entry.componentId = node.mainComponentId
+      }
+      if (node.componentProperties && typeof node.componentProperties === 'object') {
+        const props = {}
+        for (const [key, value] of Object.entries(node.componentProperties)) {
+          props[key] = value && typeof value === 'object' && 'value' in value ? value.value : value
+        }
+        if (Object.keys(props).length > 0) entry.componentProperties = props
+      }
     }
     if ('fills' in node) {
       const fill = paintSummary(node.fills)
@@ -1493,6 +1706,15 @@ async function createNodes(args, envelope, ctx) {
   }
   const specs = Array.isArray(args.spec) ? args.spec : [args.spec]
   if (specs.length === 0) throw bridgeError('INTERNAL', 'spec must hold at least one node')
+  const baseIndex = args.insertIndex
+  if (baseIndex !== undefined) {
+    if (!Number.isInteger(baseIndex) || baseIndex < 0) {
+      throw bridgeError('INTERNAL', `insertIndex must be a non-negative integer, got ${JSON.stringify(baseIndex)}`)
+    }
+    if (typeof parent.insertChild !== 'function' || !('children' in parent)) {
+      throw bridgeError('CAPABILITY_MISSING', `${parent.type} nodes do not support insertIndex; use a page, frame, component, or section parent`, { parentId: args.parentId })
+    }
+  }
   const pathOf = (index) => Array.isArray(args.spec) ? `/${index}` : '/'
   const warnings = []
   const created = []
@@ -1504,11 +1726,14 @@ async function createNodes(args, envelope, ctx) {
   requireWritable('node.create')
   try {
     const roots = []
+    let nodeOffset = 0
     for (let index = 0; index < specs.length; index++) {
       if (specs[index].type === 'STYLE') {
         roots.push(await createStyleFromSpec(specs[index], ctx, pathOf(index), created))
       } else {
-        roots.push(await buildNode(specs[index], parent, pathOf(index), created, warnings, ctx))
+        const insertAt = Number.isInteger(baseIndex) ? baseIndex + nodeOffset : undefined
+        nodeOffset += 1
+        roots.push(await buildNode(specs[index], parent, pathOf(index), created, warnings, ctx, insertAt))
       }
     }
     return {
@@ -1516,6 +1741,7 @@ async function createNodes(args, envelope, ctx) {
       rootIds: roots.map((root) => root.id),
       created,
       warnings,
+      ...(Number.isInteger(baseIndex) ? { insertIndex: baseIndex } : {}),
     }
   } catch (error) {
     let rollbackBudgetMs = LOOKUP_OP_BUDGET_MS
@@ -1570,6 +1796,53 @@ async function updateNodes(args, ctx) {
     updated.push(id)
   }
   // A call that patched nothing is a failure, not a partial success with an empty list.
+  if (updated.length === 0 && staleError !== undefined) {
+    staleError.detail = { ...staleError.detail, missing }
+    throw staleError
+  }
+  return { updated, missing, warnings }
+}
+
+/**
+ * `node.patch`: apply a different props patch to each node in one transaction.
+ * Each entry is `{nodeId, props}`; props accepts the same keys as node.update, including
+ * `swapComponentId`, `swapComponent`, `componentProperties`, and `imageFill`.
+ * Entries Figma cannot resolve are listed in `missing`; the remaining entries still apply.
+ * @param {object} args - `{patches: [{nodeId, props}]}`.
+ * @param {object} ctx - op context.
+ * @returns {Promise<object>} `{updated, missing, warnings}`.
+ */
+async function patchNodes(args, ctx) {
+  requireWritable('node.patch')
+  const patches = Array.isArray(args?.patches) ? args.patches : []
+  if (patches.length === 0) throw bridgeError('INTERNAL', 'patches must be a non-empty array of {nodeId, props}')
+  const warnings = []
+  const updated = []
+  const missing = []
+  let staleError
+  for (const entry of patches) {
+    throwIfAborted(ctx)
+    if (!entry || typeof entry.nodeId !== 'string' || !entry.nodeId) {
+      throw bridgeError('INTERNAL', 'Every patch needs a nodeId string')
+    }
+    if (!entry.props || typeof entry.props !== 'object' || Array.isArray(entry.props)) {
+      throw bridgeError('INTERNAL', 'Every patch needs a props object', { nodeId: entry.nodeId })
+    }
+    let node
+    try {
+      node = await nodeById(entry.nodeId, ctx)
+    } catch (error) {
+      if (!isStaleNode(error)) throw error
+      staleError ??= error
+      missing.push(entry.nodeId)
+      warnings.push(`${entry.nodeId}: ${error.message}`)
+      continue
+    }
+    if (typeof entry.props.name === 'string') node.name = entry.props.name
+    if (node.type === 'TEXT') await ensureNodeFont(node, ctx)
+    await applyProperties(node, entry.props, warnings, ctx, `/${entry.nodeId}`)
+    updated.push(entry.nodeId)
+  }
   if (updated.length === 0 && staleError !== undefined) {
     staleError.detail = { ...staleError.detail, missing }
     throw staleError
@@ -1723,9 +1996,11 @@ const HANDLERS = {
   'hello': () => fileInfo(),
   'file.bind': () => fileInfo(),
   'design.system': (args, envelope, ctx) => designSystem(args, ctx),
+  'design.snapshot': (args, envelope, ctx) => designSnapshot(args, ctx),
   'page.create': (args) => createPage(args),
   'node.create': (args, envelope, ctx) => createNodes(args, envelope, ctx),
   'node.update': (args, envelope, ctx) => updateNodes(args, ctx),
+  'node.patch': (args, envelope, ctx) => patchNodes(args, ctx),
   'node.delete': (args, envelope, ctx) => deleteNodes(args, ctx),
   'node.read': (args, envelope, ctx) => readNodes(args, ctx),
   'node.export': (args, envelope, ctx) => exportNodes(args, ctx),

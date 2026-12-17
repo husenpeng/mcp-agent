@@ -21,6 +21,9 @@ const token = 'smoke-token-0123456789abcdef'
 const OP_TIMEOUT_MS = 300
 const CANCEL_GRACE_MS = 1500
 const HEARTBEAT_MS = 200
+const PROBE_TIMEOUT_MS = 200
+const RECONNECT_WAIT_MS = 400
+const PROBE_FRESH_MS = 50
 
 const scratch = fs.mkdtempSync(path.join(os.tmpdir(), 'figma-bridge-smoke-'))
 const tokenFile = path.join(scratch, 'token')
@@ -34,6 +37,10 @@ const child = spawn(process.execPath, [relayPath], {
     FIGMA_BRIDGE_OP_TIMEOUT_MS: String(OP_TIMEOUT_MS),
     FIGMA_BRIDGE_CANCEL_GRACE_MS: String(CANCEL_GRACE_MS),
     FIGMA_BRIDGE_HEARTBEAT_MS: String(HEARTBEAT_MS),
+    FIGMA_BRIDGE_PROBE_TIMEOUT_MS: String(PROBE_TIMEOUT_MS),
+    FIGMA_BRIDGE_RECONNECT_WAIT_MS: String(RECONNECT_WAIT_MS),
+    FIGMA_BRIDGE_PROBE_FRESH_MS: String(PROBE_FRESH_MS),
+    FIGMA_BRIDGE_DS_SNAPSHOT: path.join(scratch, 'no-such-snapshot.json'),
   },
   stdio: ['pipe', 'pipe', 'pipe'],
 })
@@ -192,10 +199,15 @@ function silentHello(port) {
 const fake = {
   socket: null,
   createdCalls: 0,
+  fileName: 'Tomato design system',
   cancels: [],
   received: [],
   held: new Map(),
   ackDelayMs: 300,
+  /** When true the fake stops answering, including probes: a wedged plugin main thread. */
+  muted: false,
+  /** When true the fake answers probes the way a plugin build older than the probe does. */
+  legacyProbe: false,
   /**
    * Open the socket and complete the hello handshake.
    * @param {string} url - relay WebSocket URL.
@@ -240,6 +252,13 @@ const fake = {
    * @returns {Promise<object> | null} a reply body, or null for an op the fake holds.
    */
   route(message) {
+    if (message.op === 'probe') {
+      if (this.muted) return null
+      if (this.legacyProbe) {
+        return Promise.resolve({ ok: false, error: { code: 'INTERNAL', message: 'Unknown op probe' } })
+      }
+      return Promise.resolve({ ok: true, result: { pong: Date.now() } })
+    }
     if (message.op === 'cancel') {
       this.cancels.push(message.args.id)
       if (this.held.delete(message.args.id)) {
@@ -250,7 +269,7 @@ const fake = {
       }
       return null
     }
-    if (message.op === 'file.bind') return Promise.resolve({ ok: true, result: { fileKey: 'file-key', currentPageId: '0:1', pages: [] } })
+    if (message.op === 'file.bind') return Promise.resolve({ ok: true, result: { fileKey: 'file-key', fileName: this.fileName, currentPageId: '0:1', pages: [] } })
     if (message.op === 'page.create') return Promise.resolve({ ok: true, result: { pageId: '1:2', name: message.args.name } })
     if (message.op === 'node.create') {
       const name = message.args.spec?.name
@@ -276,6 +295,7 @@ const fake = {
       })
     }
     if (message.op === 'node.update') return Promise.resolve({ ok: true, result: { updated: message.args.nodeIds, warnings: [] } })
+    if (message.op === 'node.patch') return Promise.resolve({ ok: true, result: { updated: message.args.patches.map((entry) => entry.nodeId), missing: [], warnings: [] } })
     if (message.op === 'node.delete') return Promise.resolve({ ok: true, result: { deleted: message.args.nodeIds, missing: [] } })
     if (message.op === 'node.read') return Promise.resolve({ ok: true, result: { roots: [{ id: message.args.nodeIds[0], children: 0 }], truncated: false, depth: message.args.depth } })
     if (message.op === 'node.export') return Promise.resolve({ ok: true, result: { exports: [{ nodeId: '1:3', name: 'A', width: 1440, height: 900 }], images: [{ mimeType: 'image/png', data: 'aGVsbG8=' }] } })
@@ -328,8 +348,8 @@ try {
 
   const list = await mcp.call('tools/list', {})
   const names = (list?.tools ?? []).map((item) => item.name)
-  check(names.length === 9, 'MCP lists nine tools')
-  check(['figma_design_system', 'figma_nodes_read', 'figma_export'].every((name) => names.includes(name)), 'tools/list includes the design-system, read, and export tools')
+  check(names.length === 11, 'MCP lists eleven tools')
+  check(['figma_design_system', 'figma_nodes_read', 'figma_export', 'figma_node_patch', 'figma_ds_snapshot'].every((name) => names.includes(name)), 'tools/list includes the design-system, snapshot, read, export, and patch tools')
   check((list?.tools ?? []).find((item) => item.name === 'figma_node_create')?.description.includes('INSTANCE nodes take componentId'), 'the create description documents instance references')
 
   const bound = await tool('figma_file_bind', {})
@@ -339,22 +359,63 @@ try {
   check(JSON.parse(page.text).pageId === '1:2', 'figma_page_create returns a page id')
 
   const created = await tool('figma_node_create', {
-    parentId: '0:1', spec: { type: 'FRAME', name: 'Hero' }, idempotencyKey: 'k1',
+    parentId: '0:1', spec: { type: 'FRAME', name: 'Hero', fill: 'none' }, idempotencyKey: 'k1',
   })
   check(JSON.parse(created.text).rootId === '1:3', 'figma_node_create returns the root id')
 
   await tool('figma_node_create', {
-    parentId: '0:1', spec: { type: 'FRAME', name: 'Hero' }, idempotencyKey: 'k1',
+    parentId: '0:1', spec: { type: 'FRAME', name: 'Hero', fill: 'none' }, idempotencyKey: 'k1',
   })
   check(fake.createdCalls === 1, 'a replayed idempotencyKey does not reach the plugin again')
 
   const siblings = await tool('figma_node_create', {
-    parentId: '0:1', spec: [{ type: 'FRAME', name: 'A' }, { type: 'FRAME', name: 'B' }],
+    parentId: '0:1', spec: [{ type: 'FRAME', name: 'A', fill: 'none' }, { type: 'FRAME', name: 'B', fill: 'none' }],
   })
   check(JSON.parse(siblings.text).rootIds.length === 2 && JSON.parse(siblings.text).specShape === 'array', 'an array of specs becomes sibling roots in one op')
 
-  const patched = await tool('figma_node_update', { nodeIds: ['1:3', '1:4'], props: { fill: '#FF0000' } })
-  check(JSON.parse(patched.text).updated.length === 2, 'figma_node_update applies one patch to many nodes')
+  const blockedHex = await tool('figma_node_update', { nodeIds: ['1:3', '1:4'], props: { fill: '#FF0000' } })
+  check(blockedHex.isError && blockedHex.text.startsWith('PREFLIGHT'), 'strict preflight rejects literal hex colors before the plugin is called')
+
+  fake.fileName = 'TOMATO AI NEW'
+  const wrongFile = await tool('figma_node_update', { nodeId: '1:3', props: { radius: 8 } })
+  check(wrongFile.isError && wrongFile.text.startsWith('PREFLIGHT') && wrongFile.text.includes('PROJECT_FILE_MISMATCH'), 'a write is refused when the bound file is not the locked working main file')
+  fake.fileName = 'Tomato design system'
+  const rightFile = await tool('figma_node_update', { nodeId: '1:3', props: { radius: 8 } })
+  check(!rightFile.isError, 'the same write is allowed again once the bound file is the locked working main file')
+
+  const patched = await tool('figma_node_update', { nodeIds: ['1:3', '1:4'], props: { fill: 'var:p/color/red' } })
+  check(JSON.parse(patched.text).updated.length === 2, 'figma_node_update applies one token-bound patch to many nodes')
+
+  const inserted = await tool('figma_node_create', { parentId: '0:1', insertIndex: 1, spec: { type: 'FRAME', name: 'Inserted', fill: 'none' } })
+  const createCalls = fake.received.filter((message) => message.op === 'node.create')
+  check(!inserted.isError && createCalls[createCalls.length - 1]?.args.insertIndex === 1, 'figma_node_create forwards insertIndex to the plugin')
+
+  const distinct = await tool('figma_node_patch', {
+    patches: [
+      { nodeId: '1:3', props: { name: 'Renamed', radius: 8 } },
+      { nodeId: '1:4', props: { swapComponentId: '2:1', componentProperties: { Label: '发布' } } },
+    ],
+  })
+  const patchCalls = fake.received.filter((message) => message.op === 'node.patch')
+  check(!distinct.isError && JSON.parse(distinct.text).updated.length === 2, 'figma_node_patch applies distinct patches in one op')
+  check(patchCalls[0]?.args.patches[0].props.name === 'Renamed' && patchCalls[0]?.args.patches[1].props.swapComponentId === '2:1', 'figma_node_patch forwards per-node props unchanged')
+
+  const imageUpdate = await tool('figma_node_update', {
+    nodeId: '1:4',
+    props: { imageFill: { image: 'data:image/png;base64,aGVsbG8=', scaleMode: 'FIT' } },
+  })
+  const imageCalls = fake.received.filter((message) => message.op === 'node.update')
+  const imageProps = imageCalls[imageCalls.length - 1]?.args.props.imageFill
+  check(!imageUpdate.isError && imageProps?.base64 === 'aGVsbG8=' && imageProps?.mimeType === 'image/png' && imageProps?.scaleMode === 'FIT', 'imageFill data URI is materialized into base64 bytes for the plugin')
+
+  const coverPath = path.join(scratch, 'cover.png')
+  fs.writeFileSync(coverPath, Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00, 0x01]))
+  const localImage = await tool('figma_node_create', {
+    parentId: '0:1', spec: { type: 'RECTANGLE', name: 'Cover', imageFill: { image: coverPath } },
+  })
+  const localCalls = fake.received.filter((message) => message.op === 'node.create')
+  const localFill = localCalls[localCalls.length - 1]?.args.spec.imageFill
+  check(!localImage.isError && localFill?.base64 === fs.readFileSync(coverPath).toString('base64') && localFill?.mimeType === 'image/png', 'imageFill local temp path is read into base64 bytes for the plugin')
 
   const system = await tool('figma_design_system', { include: ['components'], query: 'button' })
   check(JSON.parse(system.text).echo.query === 'button', 'figma_design_system forwards its sections and filter')
@@ -379,31 +440,32 @@ try {
   fake.ackDelayMs = 300
   const before = fake.received.length
   const held = await tool('figma_node_create', {
-    parentId: '0:1', spec: { type: 'FRAME', name: 'HoldUntilCancelled' }, idempotencyKey: 'hold',
+    parentId: '0:1', spec: { type: 'FRAME', name: 'HoldUntilCancelled', fill: 'none' }, idempotencyKey: 'hold',
   })
   check(held.isError && held.text.startsWith('TIMEOUT') && held.text.includes('cancel and roll back'), 'an op past its deadline fails with TIMEOUT and names the cancel')
   const queued = tool('figma_file_bind', {})
   await sleep(100)
   check(fake.cancels.length === 1, 'the relay sends a cancel for the timed-out op')
-  check(!fake.received.slice(before).some((message) => message.op === 'file.bind'), 'the next op waits for the plugin to answer the cancel')
+  const heldIndex = fake.received.map((message) => message.op).lastIndexOf('node.create')
+  check(heldIndex >= 0 && !fake.received.slice(heldIndex + 1).some((message) => message.op === 'file.bind'), 'the next op waits for the plugin to answer the cancel')
   const afterCancel = await queued
   check(!afterCancel.isError, 'the queued op runs after the cancel is acknowledged')
 
   // Timeout with a late success: the retry replays the late result instead of writing twice.
   const lateCalls = fake.createdCalls
   const late = await tool('figma_node_create', {
-    parentId: '0:1', spec: { type: 'FRAME', name: 'LateSuccess' }, idempotencyKey: 'late',
+    parentId: '0:1', spec: { type: 'FRAME', name: 'LateSuccess', fill: 'none' }, idempotencyKey: 'late',
   })
   check(late.isError && late.text.startsWith('TIMEOUT'), 'a late success still reports TIMEOUT to the first caller')
   await sleep(OP_TIMEOUT_MS + 400)
   const replayed = await tool('figma_node_create', {
-    parentId: '0:1', spec: { type: 'FRAME', name: 'LateSuccess' }, idempotencyKey: 'late',
+    parentId: '0:1', spec: { type: 'FRAME', name: 'LateSuccess', fill: 'none' }, idempotencyKey: 'late',
   })
   check(!replayed.isError && JSON.parse(replayed.text).rootId === '1:3' && fake.createdCalls === lateCalls, 'a retry replays the result that arrived after the deadline')
 
   // Timeout with no acknowledgement: the relay resets the connection after the grace period.
   const stuck = await tool('figma_node_create', {
-    parentId: '0:1', spec: { type: 'FRAME', name: 'NeverAcknowledge' }, idempotencyKey: 'stuck',
+    parentId: '0:1', spec: { type: 'FRAME', name: 'NeverAcknowledge', fill: 'none' }, idempotencyKey: 'stuck',
   })
   check(stuck.isError && stuck.text.startsWith('TIMEOUT'), 'an unacknowledged op reports TIMEOUT')
   await waitForStderr(/plugin disconnected \(cancel not acknowledged\)/)
@@ -425,6 +487,25 @@ try {
   await fake.connect(url, token)
   const heartbeatRecovery = await tool('figma_file_bind', {})
   check(!heartbeatRecovery.isError, 'a plugin that went silent is released by the heartbeat and the next one binds')
+
+  // A plugin whose main thread stops answering: the probe deadline releases the stale binding and
+  // the caller gets an actionable code instead of Figma's opaque connection error.
+  // A plugin older than the probe answers 'Unknown op probe'; that still proves liveness.
+  fake.legacyProbe = true
+  await sleep(PROBE_FRESH_MS + 50)
+  const legacy = await tool('figma_file_bind', {})
+  check(!legacy.isError, 'a plugin without the probe op is treated as alive')
+  fake.legacyProbe = false
+
+  fake.muted = true
+  await sleep(PROBE_FRESH_MS + 50)
+  const unresponsive = await tool('figma_file_bind', {})
+  check(unresponsive.isError && unresponsive.text.startsWith('PLUGIN_UNRESPONSIVE'), 'a wedged main thread reports PLUGIN_UNRESPONSIVE')
+  check(unresponsive.text.includes('Reload the Tomato Figma Bridge plugin'), 'the unresponsive error names the recovery step')
+  fake.muted = false
+  await fake.connect(url, token)
+  const healed = await tool('figma_file_bind', {})
+  check(!healed.isError, 'a reconnect inside the reconnect window heals the binding')
 } catch (error) {
   failures.push(error.message)
   process.stdout.write(`ERROR ${error.stack}\n`)

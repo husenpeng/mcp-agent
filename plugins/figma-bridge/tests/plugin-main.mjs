@@ -52,6 +52,12 @@ function harness(options = {}) {
         child.parent = node
         children.push(child)
       }
+      node.insertChild = (index, child) => {
+        assert.ok(node.loaded, `${id} insertChild before loadAsync`)
+        if (child.parent) child.parent.detach(child)
+        child.parent = node
+        children.splice(index, 0, child)
+      }
       node.detach = (child) => { children = children.filter((entry) => entry !== child) }
       node.findAll = (predicate) => {
         assert.ok(node.loaded, `${id} traversal before loadAsync`)
@@ -152,8 +158,23 @@ function harness(options = {}) {
         calls.push(['createInstance', id])
         const instance = makeNode('INSTANCE')
         instance.mainComponentId = id
+        instance.mainComponent = node
         page.seed(instance)
         return instance
+      }
+    }
+    if (type === 'INSTANCE') {
+      node.mainComponent = nodes.get(node.mainComponentId) ?? null
+      node.componentProperties = {}
+      node.swapComponent = (target) => {
+        calls.push(['swapComponent', id, target.id])
+        assert.equal(target.type, 'COMPONENT')
+        node.mainComponent = target
+        node.mainComponentId = target.id
+      }
+      node.setProperties = (props) => {
+        calls.push(['setProperties', id, props])
+        for (const [key, value] of Object.entries(props)) node.componentProperties[key] = { type: 'TEXT', value }
       }
     }
     if (type === 'COMPONENT_SET') node.key = `key-${id}`
@@ -181,7 +202,12 @@ function harness(options = {}) {
       waiting.get(envelope.id)(JSON.parse(JSON.stringify(envelope)))
       waiting.delete(envelope.id)
     } },
-    getNodeByIdAsync: async (id) => nodes.get(id) ?? null,
+    getNodeByIdAsync: async (id) => {
+      if ((options.lookupStall ?? []).includes(id)) return new Promise(() => {})
+      const rejection = (options.lookupRejects ?? {})[id]
+      if (rejection) throw new Error(rejection)
+      return nodes.get(id) ?? null
+    },
     getLocalTextStylesAsync: async () => textStyles,
     getLocalPaintStylesAsync: async () => paintStyles,
     getLocalEffectStylesAsync: async () => effectStyles,
@@ -189,6 +215,23 @@ function harness(options = {}) {
       calls.push(['loadFontAsync', fontKey(font)])
       if (options.failFont === fontKey(font)) throw new Error('Font unavailable')
       loadedFonts.add(fontKey(font))
+    },
+    base64Decode: (value) => new Uint8Array(Buffer.from(value, 'base64')),
+    createImage: (bytes) => {
+      const hash = `img-${Buffer.from(bytes).toString('hex')}`
+      calls.push(['createImage', hash])
+      return { hash }
+    },
+    createNodeFromSvg: (svg) => {
+      calls.push(['createNodeFromSvg'])
+      const frame = makeNode('FRAME')
+      frame.seededSvg = svg
+      const vector = makeNode('VECTOR', `1:${sequence++}`, 'Vector')
+      vector.fills = [{ type: 'SOLID', color: { r: 0.1, g: 0.1, b: 0.1 }, opacity: 1 }]
+      vector.strokes = [{ type: 'SOLID', color: { r: 0.1, g: 0.1, b: 0.1 }, opacity: 1 }]
+      frame.seed(vector)
+      page.seed(frame)
+      return frame
     },
     variables: {
       getLocalVariablesAsync: async () => [{ id: 'V:color', name: 'Accent', resolvedType: 'COLOR' }, { id: 'V:float', name: 'Spacing', resolvedType: 'FLOAT' }],
@@ -210,12 +253,12 @@ function harness(options = {}) {
   vm.runInNewContext(main, { figma, __html__: '', setTimeout, clearTimeout }, { filename: 'figma-plugin/main.js' })
   return {
     figma, nodes, calls, page, library, button, set, variant, makeNode,
-    async op(op, args = {}, dryRun = false) {
+    async op(op, args = {}, dryRun = false, timeoutMs = 3000) {
       const id = `request-${++request}`
       let timer
       try {
         return await new Promise((resolve, reject) => {
-          timer = setTimeout(() => reject(new Error(`${op} did not reply`)), 3000)
+          timer = setTimeout(() => reject(new Error(`${op} did not reply`)), timeoutMs)
           waiting.set(id, resolve)
           figma.ui.onmessage({ type: 'op', envelope: { v: 1, id, op, args, dryRun } })
         })
@@ -241,7 +284,10 @@ test('file.bind reports local metadata and unavailable cloud identity without in
     diagnostics: ['The public Plugin API does not expose the cloud file key to this development plugin. Access requires an authorized private or Figma-owned plugin; saving the file to the cloud does not grant access. Local bridge operations use page/node ids. Provide the file URL separately to tools that require a cloud file key.'],
     fileName: 'Cloud-saved document', currentPageId: '0:1',
     pages: [{ id: '0:1', name: 'Canvas' }, { id: '0:2', name: 'Library' }],
-    capabilities: { variables: true, editorType: 'figma', writable: true, pageCount: 2, pluginVersion: '0.2.0', dynamicPageApi: true },
+    capabilities: {
+      variables: true, editorType: 'figma', writable: true, pageCount: 2, pluginVersion: '0.4.0', dynamicPageApi: true,
+      features: { insertIndex: true, nodePatch: true, swapComponent: true, componentProperties: true, imageFill: true, svg: true, snapshotPaging: true },
+    },
   })
   assert.deepEqual(host.calls, [])
   const authorized = await harness({ fileKey: 'authorized-file' }).op('hello')
@@ -271,7 +317,7 @@ test('create and update await text, effect, fill and stroke style application', 
     ['setEffectStyleIdAsync', '1:10', 'S:effect'], ['setTextStyleIdAsync', '1:10', 'S:text'],
   ])
   const updated = await host.op('node.update', { nodeIds: [node.id], props: { ...spec, text: 'Updated', font: { family: 'Inter', style: 'Bold' }, size: 30 } })
-  assert.deepEqual(updated.result, { updated: ['1:10'], warnings: [] })
+  assert.deepEqual(updated.result, { updated: ['1:10'], missing: [], warnings: [] })
   assert.equal(node.characters, 'Updated')
   assert.equal(node.fontName.style, 'Bold')
   assert.equal(node.fontSize, 30)
@@ -299,6 +345,28 @@ test('component enumeration loads pages before synchronous traversal and leaves 
   assert.deepEqual(host.calls, [['loadAsync', '0:1'], ['findAll', '0:1'], ['loadAsync', '0:2'], ['findAll', '0:2']])
   assert.equal(host.figma.currentPage.id, '0:1')
   assert.equal((await host.op('design.system', { include: ['components'], query: 'bUtToN' })).result.components.total, 1)
+})
+
+test('design.snapshot pages every COMPONENT without the 2000 cap and repeats only lightweight pages', async () => {
+  const host = harness()
+  const first = await host.op('design.snapshot', { offset: 0, limit: 1 })
+  assert.equal(first.ok, true, JSON.stringify(first))
+  assert.equal(first.result.fileName, 'Cloud-saved document')
+  assert.equal(first.result.components.total, 2)
+  assert.equal(first.result.components.truncated, true)
+  assert.deepEqual(first.result.components.items, [{ id: '2:1', key: 'key-2:1', name: 'Button' }])
+  assert.equal(first.result.componentSets.items.length, 1)
+  assert.equal(first.result.textStyles.total, 1)
+  assert.ok(first.result.variables)
+  const second = await host.op('design.snapshot', { offset: 1, limit: 1 })
+  assert.equal(second.ok, true, JSON.stringify(second))
+  assert.equal(second.result.components.truncated, false)
+  assert.deepEqual(second.result.components.items, [{ id: '2:3', key: 'key-2:3', name: 'State=Default' }])
+  assert.equal(second.result.variables, undefined, 'later pages omit variables')
+  assert.equal(second.result.componentSets, undefined, 'later pages omit component sets')
+  const beyond = await host.op('design.snapshot', { offset: 5, limit: 10 })
+  assert.deepEqual(beyond.result.components.items, [])
+  assert.equal(beyond.result.components.truncated, false)
 })
 
 test('instances resolve exact local names, node ids and keys on unloaded pages', async () => {
@@ -467,7 +535,156 @@ test('font loading failure removes text allocated before loading its style', asy
   const host = harness({ failFont: 'Inter/Semi Bold' })
   const reply = await host.op('node.create', { parentId: '0:1', spec: { type: 'TEXT', text: 'Unavailable', style: 'Heading' } })
   assert.equal(reply.error.code, 'FONT_UNAVAILABLE')
-  assert.equal(host.calls.filter(([method]) => method === 'loadFontAsync').length, 2)
+  assert.equal(host.calls.filter(([method, font]) => method === 'loadFontAsync' && font === 'Inter/Semi Bold').length, 2)
   assert.equal(host.page.children.length, 0)
   assert.equal(host.nodes.has('1:10'), false)
+})
+
+test('a stale instance id is reported as missing while the rest of the batch is patched', async () => {
+  const stale = 'I1:2;3:4'
+  const host = harness({ lookupRejects: { [stale]: 'Unable to establish connection to Figma after 10 seconds. Please check your internet connection.' } })
+  const first = host.makeNode('FRAME', '1:20', 'First')
+  const second = host.makeNode('FRAME', '1:21', 'Second')
+  const reply = await host.op('node.update', { nodeIds: [first.id, stale, second.id], props: { radius: 4 } })
+  assert.equal(reply.ok, true, JSON.stringify(reply))
+  assert.deepEqual(reply.result.updated, [first.id, second.id])
+  assert.deepEqual(reply.result.missing, [stale])
+  assert.equal(first.cornerRadius, 4)
+  assert.equal(second.cornerRadius, 4)
+  assert.equal(reply.result.warnings.length, 1)
+  assert.match(reply.result.warnings[0], /did not resolve/)
+  assert.match(reply.result.warnings[0], /figma_nodes_read/)
+  // Figma's own wording is kept as the recorded cause, not as the diagnosis.
+  assert.match(reply.result.warnings[0], /Unable to establish connection to Figma after 10 seconds/)
+})
+
+test('a lookup that never settles is bounded by its deadline and keeps the batch moving', async () => {
+  const stalled = 'I9:9;9:8'
+  const host = harness({ lookupStall: [stalled] })
+  const frame = host.makeNode('FRAME', '1:30', 'Solo')
+  const started = Date.now()
+  const reply = await host.op('node.update', { nodeIds: [frame.id, stalled], props: { radius: 2 } }, false, 10_000)
+  const elapsed = Date.now() - started
+  assert.equal(reply.ok, true, JSON.stringify(reply))
+  assert.deepEqual(reply.result.updated, [frame.id])
+  assert.deepEqual(reply.result.missing, [stalled])
+  assert.ok(elapsed >= 4_000, `two lookup deadlines must elapse, took ${elapsed} ms`)
+  assert.ok(elapsed < 8_000, `the wait must stay below Figma's own ten seconds, took ${elapsed} ms`)
+})
+
+test('a read names an id it could not resolve and still returns the others', async () => {
+  const stale = 'I5:5;5:4'
+  const host = harness({ lookupRejects: { [stale]: 'Unable to establish connection to Figma after 10 seconds. Please check your internet connection.' } })
+  const frame = host.makeNode('FRAME', '1:40', 'Readable')
+  const reply = await host.op('node.read', { nodeIds: [frame.id, stale], depth: 0 })
+  assert.equal(reply.ok, true, JSON.stringify(reply))
+  assert.deepEqual(reply.result.missing, [stale])
+  assert.deepEqual(reply.result.roots.map((root) => root.id), [frame.id])
+})
+
+test('a delete removes the ids it resolved and names the ones it did not', async () => {
+  const stale = 'I7:7;7:6'
+  const host = harness({ lookupRejects: { [stale]: 'Unable to establish connection to Figma after 10 seconds. Please check your internet connection.' } })
+  const frame = host.makeNode('FRAME', '1:50', 'Doomed')
+  const reply = await host.op('node.delete', { nodeIds: [frame.id, '9:99', stale] })
+  assert.equal(reply.ok, true, JSON.stringify(reply))
+  assert.deepEqual(reply.result.deleted, [frame.id])
+  assert.deepEqual(reply.result.missing, ['9:99', stale])
+  assert.equal(host.nodes.has(frame.id), false)
+  assert.equal(reply.result.warnings.length, 2)
+})
+
+test('an update that resolved none of its ids fails with the unresolved reason', async () => {
+  const stale = 'I3:3;3:2'
+  const host = harness({ lookupRejects: { [stale]: 'Unable to establish connection to Figma after 10 seconds. Please check your internet connection.' } })
+  const frame = host.makeNode('FRAME', '1:60', 'Untouched')
+  const reply = await host.op('node.update', { nodeIds: [stale], props: { radius: 8 } })
+  assert.equal(reply.ok, false, JSON.stringify(reply))
+  assert.equal(reply.error.code, 'NODE_UNRESOLVED')
+  assert.match(reply.error.message, /figma_nodes_read/)
+  assert.equal(frame.cornerRadius, 0)
+  assert.equal(host.calls.some(([method]) => method.startsWith('set')), false)
+})
+
+test('insertIndex places new roots in place while existing siblings keep identity and order', async () => {
+  const host = harness()
+  const first = await host.op('node.create', { parentId: '0:1', spec: [{ type: 'FRAME', name: 'A' }, { type: 'FRAME', name: 'B' }] })
+  assert.equal(first.ok, true, JSON.stringify(first))
+  const inserted = await host.op('node.create', { parentId: '0:1', insertIndex: 1, spec: { type: 'FRAME', name: 'MID' } })
+  assert.equal(inserted.ok, true, JSON.stringify(inserted))
+  assert.equal(inserted.result.insertIndex, 1)
+  assert.deepEqual(host.page.children.map((child) => child.name), ['A', 'MID', 'B'])
+  assert.equal(host.page.children[0].id, first.result.rootIds[0])
+  assert.equal(host.page.children[2].id, first.result.rootIds[1])
+  const tooFar = await host.op('node.create', { parentId: '0:1', insertIndex: 99, spec: { type: 'FRAME', name: 'Out' } })
+  assert.equal(tooFar.ok, false)
+  assert.equal(tooFar.error.code, 'INTERNAL')
+  assert.match(tooFar.error.message, /out of range/)
+  assert.deepEqual(host.page.children.map((child) => child.name), ['A', 'MID', 'B'])
+})
+
+test('node.patch applies distinct props per node including componentProperties and swapComponentId', async () => {
+  const host = harness()
+  const a = await host.op('node.create', { parentId: '0:1', spec: { type: 'INSTANCE', component: 'Button' } })
+  const b = await host.op('node.create', { parentId: '0:1', spec: { type: 'INSTANCE', componentId: '2:3' } })
+  assert.equal(a.ok && b.ok, true)
+  const reply = await host.op('node.patch', {
+    patches: [
+      { nodeId: a.result.rootId, props: { name: 'Primary Action', box: { w: 160 }, componentProperties: { Label: '发布' } } },
+      { nodeId: b.result.rootId, props: { swapComponentId: '2:1', radius: 8 } },
+    ],
+  })
+  assert.equal(reply.ok, true, JSON.stringify(reply))
+  assert.deepEqual(reply.result.updated, [a.result.rootId, b.result.rootId])
+  assert.deepEqual(reply.result.missing, [])
+  const first = host.nodes.get(a.result.rootId)
+  const second = host.nodes.get(b.result.rootId)
+  assert.equal(first.name, 'Primary Action')
+  assert.equal(first.width, 160)
+  assert.deepEqual(first.componentProperties.Label, { type: 'TEXT', value: '发布' })
+  assert.equal(second.mainComponentId, '2:1')
+  assert.equal(second.cornerRadius, 8)
+  const read = await host.op('node.read', { nodeIds: [first.id, second.id], depth: 0 })
+  assert.equal(read.result.roots[0].componentId, '2:1')
+  assert.deepEqual(read.result.roots[0].componentProperties, { Label: '发布' })
+  assert.equal(read.result.roots[1].componentId, '2:1')
+  const stale = await host.op('node.patch', {
+    patches: [{ nodeId: '9:99', props: { radius: 4 } }, { nodeId: first.id, props: { radius: 6 } }],
+  })
+  assert.equal(stale.ok, true, JSON.stringify(stale))
+  assert.deepEqual(stale.result.updated, [first.id])
+  assert.deepEqual(stale.result.missing, ['9:99'])
+  assert.equal(first.cornerRadius, 6)
+})
+
+test('imageFill decodes base64 bytes and writes an IMAGE paint with the requested scaleMode', async () => {
+  const host = harness()
+  const reply = await host.op('node.create', { parentId: '0:1', spec: { type: 'RECTANGLE', name: 'Cover', imageFill: { base64: 'aGVsbG8=', scaleMode: 'FIT' } } })
+  assert.equal(reply.ok, true, JSON.stringify(reply))
+  const node = host.nodes.get(reply.result.rootId)
+  assert.deepEqual(JSON.parse(JSON.stringify(node.fills)), [{ type: 'IMAGE', imageHash: 'img-68656c6c6f', scaleMode: 'FIT' }])
+  assert.equal(host.calls.some(([method]) => method === 'createImage'), true)
+  const bad = await host.op('node.create', { parentId: '0:1', spec: { type: 'RECTANGLE', imageFill: { base64: 'aGVsbG8=', scaleMode: 'ZOOM' } } })
+  assert.equal(bad.ok, false)
+  assert.match(bad.error.message, /scaleMode must be/)
+})
+
+test('SVG creates editable vectors and binds source colors to variables', async () => {
+  const host = harness()
+  const reply = await host.op('node.create', {
+    parentId: '0:1',
+    spec: {
+      type: 'SVG', name: 'Icon/Empty', svg: '<svg width="24" height="24" viewBox="0 0 24 24"><path stroke="#1A1A1A" d="M0 0h24"/></svg>',
+      box: { w: 24, h: 24 }, svgColorBind: { '#1A1A1A': 'var:Accent' }, vectorStroke: 'var:Accent',
+    },
+  })
+  assert.equal(reply.ok, true, JSON.stringify(reply))
+  const frame = host.nodes.get(reply.result.rootId)
+  assert.equal(frame.width, 24)
+  assert.equal(frame.height, 24)
+  const vector = frame.children[0]
+  assert.equal(vector.fills[0].boundVariables.color.id, 'V:color')
+  assert.equal(vector.strokes[0].boundVariables.color.id, 'V:color')
+  const dry = await host.op('node.create', { parentId: '0:1', spec: { type: 'SVG', svg: '<svg/>', svgColorBind: { '#1A1A1A': 'var:Accent' } } }, true)
+  assert.equal(dry.ok, true, JSON.stringify(dry))
 })
