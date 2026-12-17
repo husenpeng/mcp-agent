@@ -701,4 +701,26 @@ describe('pi-ai system prompt source', () => {
     await expect(toPiContext(options, imageContext(projectionStore(read)))).rejects.toThrow(error)
     expect(read).not.toHaveBeenCalled()
   })
+  it('resolves transient JPEG references without calling durable attachment reads', async () => {
+    const transientRef: ImageAttachmentRef = {
+      attachmentId: AttachmentId('transient-jpeg-fixture'),
+      mediaType: 'image/jpeg',
+      bytes: 1,
+      width: 1,
+      height: 1,
+    }
+    const version = requestImage(transientRef, Uint8Array.of(7))
+    const readImageRequest = vi.fn(() => Promise.reject(new Error('must not read durable storage')))
+    const store = Object.assign(projectionStore(readImageRequest), {
+      readTransientImageRequest: (value: ImageAttachmentRef) =>
+        value.attachmentId === transientRef.attachmentId ? version : undefined,
+    })
+    const context = await toPiContext(request([user([{ type: 'image', attachment: transientRef }])]), imageContext(store))
+    expect(readImageRequest).not.toHaveBeenCalled()
+    const message = context.messages[0]
+    expect(message?.role).toBe('user')
+    const content = Array.isArray(message?.content) ? message.content : []
+    expect(content.some(part => part.type === 'image' && part.mimeType === 'image/jpeg')).toBe(true)
+  })
+
 })
