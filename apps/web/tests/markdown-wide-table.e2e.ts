@@ -1,19 +1,15 @@
-// Web e2e scenario: markdown tables in the message column, deepsuite-chat
-// parity. Tables under four columns (and long-cell tables) fill the 748px
-// message column and wrap; four-or-more-column tables keep their natural
-// width, scroll horizontally inside their wrapper, and — through the
-// renderer's `md-table-wide` hook plus AssistantMarkdown's container-query
-// breakout — span the whole transcript width instead of clipping at the
-// message column, with the table content still starting at the message
-// column's left edge. When the transcript is narrower than the message
-// column the breakout clamps to neutral and the plain in-column scroll
-// remains.
+// Web e2e scenario: markdown tables in the message column. Tables under four
+// columns (and long-cell tables) fill the message column and wrap; four-or-more
+// column tables keep their natural width and scroll horizontally inside the
+// column under their own painted scrollbar. Anything wider than the column
+// stays inside the page: the chat row's `content-visibility: auto` clips paint
+// at the column edge, so a table widened past it would read as truncated.
 //
-// Only a real engine lays out CSS tables and resolves container-query
-// units, so the fill/scroll/breakout relations, the lead-padding alignment,
-// arrow-key scrolling, and the zoom/DPR arms are all measured in Chromium
-// across viewport stops. The golden records relations and booleans, never
-// pixels: absolute widths document the platform, not the behavior.
+// Only a real engine lays out CSS tables, so the fill/scroll relations, the
+// painted rail's thumb geometry, arrow-key scrolling, rail dragging, and the
+// zoom/DPR arms are all measured in Chromium across viewport stops. The golden
+// records relations and booleans, never pixels: absolute widths document the
+// platform, not the behavior.
 //
 // Zero model calls: the transcript is a closed turn assembled through the
 // Session API and seeded cold; a stray stream would fail loud with
@@ -162,37 +158,37 @@ function wideTableFixture(): string {
 interface TableReading {
   /** Identifying first-header-cell marker. */
   marker: string
-  /** `scrollWidth - clientWidth` of the wrapper: the residual horizontal scroll. */
+  /** `scrollWidth - clientWidth` of the scroller: the residual horizontal scroll. */
   overflow: number
-  /** Wrapper content width. */
+  /** Scroller content width. */
   clientWidth: number
-  /** Rendered wrapper height; wrapping shows up as growth when the column narrows. */
+  /** Rendered frame height; wrapping shows up as growth when the column narrows. */
   height: number
-  /** Renderer marked the table with the `md-table-wide` breakout hook. */
+  /** Renderer marked the table with the `md-table-wide` hook. */
   wideHook: boolean
-  /** Resolved lead padding (the breakout's alignment compensation). */
-  paddingLeft: number
-  /** The table's own left x, for the content-alignment relation. */
-  tableLeft: number
+  /** The frame's painted scrollbar is on screen. */
+  railVisible: boolean
 }
 
 /** Read all three tables' relations in one pass. */
 function readTables(page: Page): Promise<TableReading[]> {
   return page.evaluate((markers) => {
-    const wrappers = [...document.querySelectorAll<HTMLElement>('[class*="tableScroll"]')]
+    const frames = [...document.querySelectorAll<HTMLElement>('[class*="tableFrame"], [class*="tableFill"]')]
     return markers.map((marker) => {
-      const wrapper = wrappers.find(candidate => candidate.textContent?.includes(marker) ?? false)
-      if (wrapper === undefined) throw new Error(`table wrapper ${marker} not rendered`)
-      const table = wrapper.querySelector('table')
+      // The fill arm has no frame: its wrapper is both frame and scroller.
+      const frame = frames.find(candidate => candidate.textContent?.includes(marker) ?? false)
+      if (frame === undefined) throw new Error(`table frame ${marker} not rendered`)
+      const scroller = frame.querySelector<HTMLElement>('[class*="tableScroll"]') ?? frame
+      const table = frame.querySelector('table')
       if (table === null) throw new Error(`table ${marker} not rendered`)
+      const rail = frame.querySelector<HTMLElement>('[class*="tableRail"]')
       return {
         marker,
-        overflow: wrapper.scrollWidth - wrapper.clientWidth,
-        clientWidth: wrapper.clientWidth,
-        height: wrapper.getBoundingClientRect().height,
-        wideHook: wrapper.classList.contains('md-table-wide'),
-        paddingLeft: Number.parseFloat(getComputedStyle(wrapper).paddingLeft),
-        tableLeft: table.getBoundingClientRect().left,
+        overflow: scroller.scrollWidth - scroller.clientWidth,
+        clientWidth: scroller.clientWidth,
+        height: frame.getBoundingClientRect().height,
+        wideHook: frame.classList.contains('md-table-wide'),
+        railVisible: rail !== null && !rail.hidden,
       }
     })
   }, MARKERS)
@@ -226,11 +222,10 @@ async function awaitTableLayout(target: Page): Promise<void> {
 }
 
 /**
- * Render the golden body: relations only. `fills` is the wrap-first claim
- * (the wrapper has no residual horizontal scroll), `scrolls` the many-column
- * fallback, and `breaks out` whether the wide wrapper spans past the message
- * column (compared against the fill table, which by construction is exactly
- * the message column's width).
+ * Render the golden body: relations only. `fills` is the wrap-first claim (the
+ * scroller has no residual horizontal scroll), `scrolls` the many-column
+ * fallback, and `rail` whether the painted scrollbar is on screen — the two
+ * must agree, because the rail is the only bar a table gets.
  * @param stops - the measured stops, in sweep order.
  * @param wrapTighter - per table name, whether the block grew taller at the
  * narrowest stop than at the widest (the proof wrapping engaged).
@@ -240,15 +235,11 @@ function renderGeometry(stops: TableStop[], wrapTighter: Map<string, boolean>): 
   return [
     '# Markdown wide-table relations',
     '',
-    '| viewport | table | fills the column | scrolls | breaks out past the column |',
+    '| viewport | table | fills the column | scrolls | rail visible |',
     '| --- | --- | --- | --- | --- |',
-    ...stops.flatMap((stop) => {
-      const columnWidth = stop.tables[0]!.clientWidth
-      return stop.tables.map((table, index) =>
-        `| ${String(stop.width)}px | ${TABLE_NAMES[index]} | ${String(table.overflow <= 1)} `
-        + `| ${String(table.overflow > 1)} | ${String(table.clientWidth > columnWidth + 8)} |`,
-      )
-    }),
+    ...stops.flatMap(stop => stop.tables.map((table, index) =>
+      `| ${String(stop.width)}px | ${TABLE_NAMES[index]} | ${String(table.overflow <= 1)} `
+      + `| ${String(table.overflow > 1)} | ${String(table.railVisible)} |`)),
     '',
     'Wrap-first engagement (taller at the narrowest stop than at the widest):',
     '',
@@ -256,7 +247,7 @@ function renderGeometry(stops: TableStop[], wrapTighter: Map<string, boolean>): 
   ].join('\n')
 }
 
-describe('web e2e: markdown tables fill the column, wide ones break out and scroll', () => {
+describe('web e2e: markdown tables fill the column, wide ones scroll under their own bar', () => {
   let scaffold: WebScaffold
   let browser: Browser
   let page: Page
@@ -320,7 +311,7 @@ describe('web e2e: markdown tables fill the column, wide ones break out and scro
     return swept
   }
 
-  it('fills narrow tables, scrolls wide ones, and breaks them out where the transcript is wider', async () => {
+  it('fills narrow tables, scrolls wide ones, and paints their scrollbar', async () => {
     onTestFailed(() => saveFailureShot(page, 'web-e2e-markdown-wide-table'))
     const stops = await sweep()
     for (const stop of stops) {
@@ -336,19 +327,13 @@ describe('web e2e: markdown tables fill the column, wide ones break out and scro
       expect(wide!.wideHook).toBe(true)
       expect(fill!.wideHook).toBe(false)
       expect(longCell!.wideHook).toBe(false)
-      if (stop.width > 748) {
-        // Breakout: the wide wrapper spans past the message column, and its
-        // lead padding keeps the table content starting at the message
-        // column's left edge (compared to the fill table's content).
-        expect(wide!.clientWidth, `wide breakout at ${String(stop.width)}`).toBeGreaterThan(columnWidth + 8)
-        expect(wide!.paddingLeft, `lead at ${String(stop.width)}`).toBeGreaterThan(0)
-        expect(Math.abs(wide!.tableLeft - fill!.tableLeft), `alignment at ${String(stop.width)}`).toBeLessThan(1.5)
-      } else {
-        // Below the message column there is no spare width: the breakout
-        // clamps to neutral and the wrapper stays the column's width.
-        expect(Math.abs(wide!.clientWidth - columnWidth), `neutral at ${String(stop.width)}`).toBeLessThan(1.5)
-        expect(wide!.paddingLeft, `no lead at ${String(stop.width)}`).toBeLessThan(1.5)
-      }
+      // The table never leaves the page — the frame is exactly the message
+      // column at every stop — and its own rail is the bar that says how much
+      // table is off screen.
+      expect(Math.abs(wide!.clientWidth - columnWidth), `column width at ${String(stop.width)}`).toBeLessThan(1.5)
+      expect(wide!.railVisible, `wide rail at ${String(stop.width)}`).toBe(true)
+      expect(fill!.railVisible, `fill rail at ${String(stop.width)}`).toBe(false)
+      expect(longCell!.railVisible, `long-cell rail at ${String(stop.width)}`).toBe(false)
     }
     // Wrap-first engaged for real: the filling tables grow taller as the
     // column narrows (the wide table only scrolls, so it is exempt).
@@ -416,26 +401,33 @@ describe('web e2e: markdown tables fill the column, wide ones break out and scro
     onTestFailed(() => saveFailureShot(page, 'web-e2e-markdown-wide-table-scrollbar'))
     await sweep()
     await settleAt(1680)
-    const wide = page.locator('[class*="tableScroll"]', { hasText: WIDE_MARKER })
+    const frame = page.locator('[class*="tableFrame"]', { hasText: WIDE_MARKER })
+    const wide = frame.locator('[class*="tableScroll"]')
+    const rail = frame.locator('[class*="tableRail"]')
     await wide.evaluate((element) => { element.scrollIntoView({ block: 'center', behavior: 'instant' }) })
     // Park the pointer away and drop focus: the keyboard case above leaves the
-    // wrapper focused. A table wider than its column must stay scrollable from
+    // scroller focused. A table wider than its column must stay scrollable from
     // this resting state, because the clip alone reads as truncated text.
     await page.mouse.move(4, 4)
     await wide.evaluate((element) => { element.blur() })
-    const resting = () => wide.evaluate(element => ({
-      overflow: getComputedStyle(element).overflowX,
-      paddingBottom: getComputedStyle(element).paddingBottom,
-      hovering: element.matches(':hover'),
+    const resting = () => rail.evaluate(element => ({
+      hidden: (element as HTMLElement).hidden,
+      scrollbarHeight: getComputedStyle(element).height,
     }))
-    // The resting bottom padding is the themed bar's height, so the bar the
-    // browser paints for the overflowing table fills that reservation instead
-    // of moving the content below.
-    await expect.poll(resting, { timeout: 5_000 })
-      .toEqual({ overflow: 'auto', paddingBottom: '5px', hovering: false })
-    // The themed bar occupies layout space inside the wrapper, which is the
-    // painted affordance: 5px of client box missing on an overflowing table.
-    expect(await wide.evaluate(element => (element as HTMLElement).offsetHeight - element.clientHeight)).toBe(5)
+    // The rail is the scroller's painted scrollbar: it is on screen at rest,
+    // not only while a scroll gesture is in flight.
+    await expect.poll(resting, { timeout: 5_000 }).toEqual({ hidden: false, scrollbarHeight: '8px' })
+    // Its thumb covers the visible fraction of the table, so the bar says how
+    // much table is off screen.
+    const fractions = await frame.evaluate((element) => {
+      const rail = element.querySelector<HTMLElement>('[class*="tableRail"]')!
+      const scroller = element.querySelector<HTMLElement>('[class*="tableScroll"]')!
+      return {
+        thumbWidth: rail.firstElementChild!.getBoundingClientRect().width / rail.clientWidth,
+        visible: scroller.clientWidth / scroller.scrollWidth,
+      }
+    })
+    expect(fractions.thumbWidth).toBeCloseTo(fractions.visible, 2)
     const box = await wide.boundingBox()
     if (box === null) throw new Error('Wide table is not visible')
     // A wheel input scrolls the resting table; an `overflow-x` hidden wrapper
@@ -450,15 +442,27 @@ describe('web e2e: markdown tables fill the column, wide ones break out and scro
       const last = element.querySelector('thead th:last-child')!
       return last.getBoundingClientRect().right <= element.getBoundingClientRect().right + 1
     })).toBe(true)
+    // Dragging the rail seeks the same range: the painted bar is a control,
+    // not a picture of one.
+    await wide.evaluate((element) => { element.scrollLeft = 0 })
+    const railBox = await rail.boundingBox()
+    if (railBox === null) throw new Error('Table rail is not visible')
+    await page.mouse.move(railBox.x + railBox.width / 2, railBox.y + railBox.height / 2)
+    await page.mouse.down()
+    await page.mouse.move(railBox.x + railBox.width - 2, railBox.y + railBox.height / 2)
+    await page.mouse.up()
+    await expect.poll(() => wide.evaluate((element) => {
+      const last = element.querySelector('thead th:last-child')!
+      return last.getBoundingClientRect().right <= element.getBoundingClientRect().right + 1
+    })).toBe(true)
     expect(tripwire.pageErrors).toEqual([])
   }, 120_000)
 
-  it('keeps a wide table reachable where the breakout clamps to neutral', async () => {
+  it('keeps a wide table reachable on a phone-sized viewport', async () => {
     onTestFailed(() => saveFailureShot(page, 'web-e2e-markdown-wide-table-narrow-scrollbar'))
     await sweep()
-    // Below the message column there is no spare width to break out into, so
-    // the wrapper is exactly the column and the table's remaining columns live
-    // behind its own horizontal scroll — the embedded-conversation case.
+    // Below the message column the whole transcript is the column, and the
+    // table's remaining columns still live behind the same scroll.
     await settleAt(640)
     const wide = page.locator('[class*="tableScroll"]', { hasText: WIDE_MARKER })
     await wide.evaluate((element) => { element.scrollIntoView({ block: 'center', behavior: 'instant' }) })
@@ -484,14 +488,17 @@ describe('web e2e: markdown tables fill the column, wide ones break out and scro
     onTestFailed(() => saveFailureShot(page, 'web-e2e-markdown-short-table-height'))
     await settleAt(1680)
     const short = page.locator('[class*="tableScroll"]', { hasText: SHORT_MARKER })
+    const shortFrame = page.locator('[class*="tableFrame"]', { hasText: SHORT_MARKER })
     await short.evaluate((element) => { element.scrollIntoView({ block: 'center', behavior: 'instant' }) })
     await page.mouse.move(4, 4)
     await short.evaluate((element) => { element.blur() })
-    expect(await short.evaluate(element => element.classList.contains('md-table-wide'))).toBe(true)
+    expect(await shortFrame.evaluate(element => element.classList.contains('md-table-wide'))).toBe(true)
     expect(await short.evaluate(element => element.scrollWidth - element.clientWidth)).toBeLessThanOrEqual(1)
-    // A wide table that fits paints no bar: the reservation stays empty space.
-    expect(await short.evaluate(element => (element as HTMLElement).offsetHeight - element.clientHeight)).toBe(0)
-    const position = () => short.evaluate((element) => {
+    // A wide table that fits shows no bar: the rail stays hidden rather than
+    // painting an empty track under a table with nothing off screen.
+    expect(await shortFrame.locator('[class*="tableRail"]').evaluate(element => (element as HTMLElement).hidden))
+      .toBe(true)
+    const position = () => shortFrame.evaluate((element) => {
       const following = element.nextElementSibling
       if (following === null) throw new Error('short table has no following paragraph')
       return {
@@ -511,26 +518,33 @@ describe('web e2e: markdown tables fill the column, wide ones break out and scro
     expect(tripwire.pageErrors).toEqual([])
   }, 120_000)
 
-  it('gives the gutter to painted table content, not transparent breakout padding', async () => {
+  it('leaves the width-handle gutter reachable beside a table', async () => {
     onTestFailed(() => saveFailureShot(page, 'web-e2e-markdown-width-handle-hit'))
     await settleAt(1680)
     const hitAtHandle = async (marker: string) => {
-      const wrapper = page.locator('[class*="tableScroll"]', { hasText: marker })
-      await wrapper.evaluate((element) => { element.scrollIntoView({ block: 'center', behavior: 'instant' }) })
+      const scroller = page.locator('[class*="tableScroll"]', { hasText: marker })
+      await scroller.evaluate((element) => {
+        element.scrollIntoView({ block: 'center', behavior: 'instant' })
+        // Earlier cases leave the table scrolled; the relation under test is
+        // the resting one.
+        element.scrollLeft = 0
+      })
       return await page.evaluate((tableMarker) => {
         const handle = document.querySelector<HTMLElement>('[data-width-handle="right"]')
-        const wrapper = [...document.querySelectorAll<HTMLElement>('[class*="tableScroll"]')]
+        const scroller = [...document.querySelectorAll<HTMLElement>('[class*="tableScroll"]')]
           .find(candidate => candidate.textContent?.includes(tableMarker) ?? false)
-        const table = wrapper?.querySelector('table') ?? null
-        if (handle === null || table === null) throw new Error(`missing hit-test geometry for ${tableMarker}`)
+        if (handle === null || scroller === undefined) throw new Error(`missing hit-test geometry for ${tableMarker}`)
         const handleRect = handle.getBoundingClientRect()
-        const tableRect = table.getBoundingClientRect()
+        const tableRect = scroller.querySelector('table')!.getBoundingClientRect()
         const x = handleRect.left + handleRect.width / 2
         const y = tableRect.top + tableRect.height / 2
         const hit = document.elementFromPoint(x, y)
         return {
+          // The table keeps its natural width, so its box reaches the handle…
           tableCoversHandle: tableRect.left <= x && tableRect.right >= x,
-          hitTable: hit !== null && table.contains(hit),
+          // …but the scroller clips its paint at the column, so the gutter
+          // stays a resize target instead of swallowing the press.
+          hitTable: hit !== null && scroller.querySelector('table')!.contains(hit),
           hitHandle: hit !== null && handle.contains(hit),
         }
       }, marker)
@@ -538,8 +552,8 @@ describe('web e2e: markdown tables fill the column, wide ones break out and scro
 
     expect(await hitAtHandle(WIDE_MARKER)).toEqual({
       tableCoversHandle: true,
-      hitTable: true,
-      hitHandle: false,
+      hitTable: false,
+      hitHandle: true,
     })
     expect(await hitAtHandle(SHORT_MARKER)).toEqual({
       tableCoversHandle: false,
