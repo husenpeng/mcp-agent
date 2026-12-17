@@ -648,7 +648,11 @@ describe('MemoryService', () => {
 
   it('rejects an oversized value and a new record in a full workspace or profile, but allows replacement there', async () => {
     const { memory } = await harness({ config: { maxValueBytes: 16, maxRecordsPerWorkspace: 1, maxProfileRecords: 1 } })
-    await expect(memory.remember(request({ value: '超过十六个字节的值' }))).rejects.toMatchObject({ code: 'value-too-large' })
+    await expect(memory.remember(request({ value: '超过十六个字节的值' }))).rejects.toMatchObject({
+      code: 'value-too-large',
+      message: 'a memory value is limited to 16 UTF-8 bytes; this one is 27 bytes. '
+        + 'Shorten it, or split the statement into several memories with distinct keys.',
+    })
     await memory.remember(request({ value: 'fits' }))
     await expect(memory.remember(request({ key: 'other', value: 'new' }))).rejects.toBeInstanceOf(MemoryError)
     await expect(memory.remember(request({ key: 'other', value: 'new' }))).rejects.toMatchObject({ code: 'workspace-full' })
