@@ -23,9 +23,9 @@ function editIntent(ctx: Context, t: FsTarget, actor: object | undefined): Promi
   return ctx.waterfall('fs/edit-intent', t, actor, () => undefined)
 }
 
-async function setup() {
+async function setup(editRequiresObservation = false) {
   const ctx = new Context()
-  const fiber = await ctx.plugin(FsPolicy)
+  const fiber = await ctx.plugin(FsPolicy, { editRequiresObservation })
   return { ctx, fiber }
 }
 
@@ -79,22 +79,19 @@ describe('write-intent decision', () => {
 })
 
 describe('edit-intent decision', () => {
-  it('rejects an unread edit with FS_NOT_OBSERVED', async () => {
+  it('an unseen target decides no guard, so a literal edit proceeds unconditionally', async () => {
     const { ctx } = await setup()
-    await expect(editIntent(ctx, target('a.txt'), ownerExec({}))).rejects.toMatchObject({
-      code: 'FS_NOT_OBSERVED',
-      message: 'edit requires reading "a.txt" first',
-    })
+    expect(await editIntent(ctx, target('a.txt'), ownerExec({}))).toBeUndefined()
   })
 
-  it('rejects an edit with no owner (cannot prove prior observation)', async () => {
+  it('an edit with no owner decides no guard', async () => {
     const { ctx } = await setup()
-    await expect(editIntent(ctx, target('a.txt'), undefined)).rejects.toMatchObject({ code: 'FS_NOT_OBSERVED' })
+    expect(await editIntent(ctx, target('a.txt'), undefined)).toBeUndefined()
   })
 
-  it('rejects an edit whose actor has an agent but no session (no owner)', async () => {
+  it('an actor with an agent but no session decides no guard', async () => {
     const { ctx } = await setup()
-    await expect(editIntent(ctx, target('a.txt'), { agent: {} })).rejects.toMatchObject({ code: 'FS_NOT_OBSERVED' })
+    expect(await editIntent(ctx, target('a.txt'), { agent: {} })).toBeUndefined()
   })
 
   it('returns the observed version as the CAS basis after an observation', async () => {
@@ -107,6 +104,25 @@ describe('edit-intent decision', () => {
   it('rejects editing a target observed absent with FS_NOT_FOUND', async () => {
     const { ctx } = await setup()
     const exec = ownerExec({})
+    ctx.emit('fs/observed', target('a.txt'), absent, exec)
+    await expect(editIntent(ctx, target('a.txt'), exec)).rejects.toMatchObject({ code: 'FS_NOT_FOUND' })
+  })
+})
+
+describe('edit-intent decision under editRequiresObservation', () => {
+  it('refuses an unseen edit with FS_NOT_OBSERVED', async () => {
+    const { ctx } = await setup(true)
+    await expect(editIntent(ctx, target('a.txt'), ownerExec({}))).rejects.toMatchObject({
+      code: 'FS_NOT_OBSERVED',
+      message: 'edit requires reading "a.txt" first',
+    })
+  })
+
+  it('keeps the observed-version basis and the absence refusal', async () => {
+    const { ctx } = await setup(true)
+    const exec = ownerExec({})
+    ctx.emit('fs/observed', target('a.txt'), present('v3'), exec)
+    expect(await editIntent(ctx, target('a.txt'), exec)).toEqual({ version: 'v3' })
     ctx.emit('fs/observed', target('a.txt'), absent, exec)
     await expect(editIntent(ctx, target('a.txt'), exec)).rejects.toMatchObject({ code: 'FS_NOT_FOUND' })
   })
@@ -134,8 +150,10 @@ describe('observed-state is the prior-observation record', () => {
   it('a no-owner observation records nothing', async () => {
     const { ctx } = await setup()
     ctx.emit('fs/observed', target('a.txt'), present('v0'), undefined)
-    // Still unobserved for any owner.
-    await expect(editIntent(ctx, target('a.txt'), ownerExec({}))).rejects.toMatchObject({ code: 'FS_NOT_OBSERVED' })
+    // Still unobserved for any owner: no CAS basis for an edit, and a write can only create.
+    const exec = ownerExec({})
+    expect(await editIntent(ctx, target('a.txt'), exec)).toBeUndefined()
+    expect(await writeIntent(ctx, target('a.txt'), exec)).toEqual({ kind: 'createIfAbsent' })
   })
 
   it('supports present → absent → present transitions for one owner', async () => {
@@ -155,12 +173,13 @@ describe('observed-state is the prior-observation record', () => {
 })
 
 describe('multi-owner isolation', () => {
-  it('owner A observing does not grant owner B edit authority', async () => {
+  it('owner A observing does not lend owner B its version basis', async () => {
     const { ctx } = await setup()
     const a = ownerExec({})
     const b = ownerExec({})
     ctx.emit('fs/observed', target('a.txt'), present('v0'), a)
-    await expect(editIntent(ctx, target('a.txt'), b)).rejects.toMatchObject({ code: 'FS_NOT_OBSERVED' })
+    // B never observed the target, so its edit carries no CAS basis while A's does.
+    expect(await editIntent(ctx, target('a.txt'), b)).toBeUndefined()
     expect(await editIntent(ctx, target('a.txt'), a)).toEqual({ version: 'v0' })
   })
 
@@ -219,12 +238,12 @@ describe('disposal releases recorded state (HMR safety)', () => {
   it('a fresh plugin after disposal starts with no inherited state', async () => {
     const ctx = new Context()
     const exec = ownerExec({})
-    const fiber = await ctx.plugin(FsPolicy)
+    const fiber = await ctx.plugin(FsPolicy, { editRequiresObservation: true })
     ctx.emit('fs/observed', target('a.txt'), present('v0'), exec)
     expect(await editIntent(ctx, target('a.txt'), exec)).toEqual({ version: 'v0' })
     await fiber.dispose()
 
-    await ctx.plugin(FsPolicy)
+    await ctx.plugin(FsPolicy, { editRequiresObservation: true })
     // Same owner object, but state was released on disposal.
     await expect(editIntent(ctx, target('a.txt'), exec)).rejects.toMatchObject({ code: 'FS_NOT_OBSERVED' })
   })

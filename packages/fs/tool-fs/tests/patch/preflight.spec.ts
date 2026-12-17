@@ -140,7 +140,7 @@ it('rejects a NUL byte beyond the read sampling window before any write', async 
   const binary = `${'text\n'.repeat(2048)}\0tail\n`
   await t.file('a', binary)
   expect(await t.run(patch(add('created'), '*** Update File: a\n@@\n-text\n+new'))).toEqual({ phase: 'preflight', refusals: [
-    { operation: t.record('update', 'a', 1, 4), failure: { code: 'FS_NOT_TEXT', message: `cannot patch "${resolve(t.workspace, 'a')}": binary file` } },
+    { operation: t.record('update', 'a', 1, 4), failure: { code: 'FS_NOT_TEXT', message: `cannot read "${resolve(t.workspace, 'a')}": binary file` } },
   ] })
   await expect(t.bytes('created')).rejects.toMatchObject({ code: 'ENOENT' })
   expect(await t.bytes('a')).toBe(binary)

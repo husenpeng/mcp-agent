@@ -19,7 +19,7 @@ import AgentLoop from '@tomato/agent-loop'
 import { PtcRuntime, type PtcRunRequest, type PtcRunResult, type PtcRunSpec } from '@tomato/ptc-runtime'
 import SandboxPolicyService from '@tomato/sandbox-policy'
 import { ToolCallId } from '@tomato/llm'
-import type { FsVersion } from '@tomato/fs'
+import { FsError, type FsVersion } from '@tomato/fs'
 import SystemPrompt from '@tomato/system-prompt'
 import ToolRuntime, { TOOL_ABORTED_BEFORE_DISPATCH } from '@tomato/tools'
 import { LocalFileSystem } from '@tomato/fs-local'
@@ -59,7 +59,7 @@ afterEach(async () => {
 })
 
 // --------------------------------------------------------------------------
-// GUARDED deployment: the policy gate plugin is loaded (shipped compositions leave it disabled).
+// GUARDED deployment: the policy gate plugin is loaded with its shipped defaults.
 // --------------------------------------------------------------------------
 describe('guarded deployment (with @tomato/fs-observation-policy)', () => {
   beforeEach(async () => {
@@ -75,19 +75,32 @@ describe('guarded deployment (with @tomato/fs-observation-policy)', () => {
   })
 
   describe('write → disk', () => {
-    it('without read, creates and edits a new file while protecting unobserved existing files', async () => {
+    it('without read, creates and edits files while write still guards unobserved content', async () => {
       await fiber.dispose()
       fiber = await ctx.plugin(ToolFs, { read: false })
       await writeFile(join(dir, 'existing.txt'), 'original')
       expect((await call('write', { file_path: 'new.txt', content: 'created' })).isError).toBe(false)
       expect((await call('edit', { file_path: 'new.txt', old_string: 'created', new_string: 'edited' })).isError).toBe(false)
       expect(await readFile(join(dir, 'new.txt'), 'utf8')).toBe('edited')
+      // A whole-file write still cannot replace content nobody observed.
       expect(await call('write', { file_path: 'existing.txt', content: 'overwrite' }))
         .toMatchObject({ isError: true, error: { info: { code: 'FS_NOT_OBSERVED' } } })
-      expect(await call('edit', { file_path: 'existing.txt', old_string: 'original', new_string: 'overwrite' }))
-        .toMatchObject({ isError: true, error: { info: { code: 'FS_NOT_OBSERVED' } } })
       expect(await readFile(join(dir, 'existing.txt'), 'utf8')).toBe('original')
+      // A literal edit is anchored to the text it replaces, so the same file accepts it.
+      expect((await call('edit', { file_path: 'existing.txt', old_string: 'original', new_string: 'edited' })).isError).toBe(false)
+      expect(await readFile(join(dir, 'existing.txt'), 'utf8')).toBe('edited')
       expect(ctx.tools.get('read')).toBeUndefined()
+    })
+
+    it('records the observation an anchored edit makes, so a later overwrite needs no read', async () => {
+      // An out-of-band write is what a shell command or a generator script produces: the session
+      // never saw the content, and only the literal anchor below proves what it replaces.
+      await writeFile(join(dir, 'generated.txt'), 'alpha\nbeta\ngamma\n')
+      expect((await call('edit', { file_path: 'generated.txt', old_string: 'beta', new_string: 'BETA' })).isError).toBe(false)
+      expect(await readFile(join(dir, 'generated.txt'), 'utf8')).toBe('alpha\nBETA\ngamma\n')
+      // The edit recorded the current version, so a whole-file write is no longer a blind overwrite.
+      expect((await call('write', { file_path: 'generated.txt', content: 'regenerated\n' })).isError).toBe(false)
+      expect(await readFile(join(dir, 'generated.txt'), 'utf8')).toBe('regenerated\n')
     })
 
     it('creates a file with exactly the requested bytes', async () => {
@@ -174,13 +187,11 @@ describe('guarded deployment (with @tomato/fs-observation-policy)', () => {
       expect(await readFile(join(dir, 'a.txt'), 'utf8')).toBe('hello there')
     })
 
-    it('rejects an edit before any read, leaving the file untouched', async () => {
+    it('applies an unread edit because the unique literal match anchors it', async () => {
       await writeFile(join(dir, 'a.txt'), 'hello world')
       const result = await call('edit', { file_path: 'a.txt', old_string: 'world', new_string: 'there' })
-      expect(result.isError).toBe(true)
-      expect(result.error).toMatchObject({ info: { code: 'FS_NOT_OBSERVED' } })
-      expect(text(result)).toBe(notObservedDiagnostic(join(dir, 'a.txt')))
-      expect(await readFile(join(dir, 'a.txt'), 'utf8')).toBe('hello world')
+      expect(result.isError).toBe(false)
+      expect(await readFile(join(dir, 'a.txt'), 'utf8')).toBe('hello there')
     })
 
     it('lets a WINDOWED read authorize an edit when the file is unchanged (freshness, not full-view)', async () => {
@@ -249,14 +260,16 @@ describe('guarded deployment (with @tomato/fs-observation-policy)', () => {
   })
 
   describe('the gate records only through the events (no method coupling)', () => {
-    it('a direct ctx.fs.readText records no observed-state, so a later edit rejects', async () => {
+    it('a direct ctx.fs.readText records no observed-state, so a later edit gets no CAS basis', async () => {
       await writeFile(join(dir, 'a.txt'), 'hello world')
       // Reach AROUND the tool — an explicit escape hatch for non-tool consumers.
       await ctx.fs.readText(await ctx.fs.resolve('a.txt'))
-      // The model-facing edit still rejects: the read did not emit fs/observed.
-      const result = await call('edit', { file_path: 'a.txt', old_string: 'world', new_string: 'there' })
-      expect(result.isError).toBe(true)
-      expect(result.error).toMatchObject({ info: { code: 'FS_NOT_OBSERVED' } })
+      // Out-of-band change after that direct read: an observation would make the
+      // next edit fail FS_STALE_VERSION, and none was recorded.
+      await writeFile(join(dir, 'a.txt'), 'hello world again')
+      const result = await call('edit', { file_path: 'a.txt', old_string: 'again', new_string: 'now' })
+      expect(result.isError).toBe(false)
+      expect(await readFile(join(dir, 'a.txt'), 'utf8')).toBe('hello world now')
     })
   })
 
@@ -662,5 +675,80 @@ describe('current working directory', () => {
     } finally {
       await ctx.fiber.dispose()
     }
+  })
+})
+
+// --------------------------------------------------------------------------
+// STRICT guarded deployment: `editRequiresObservation` restores read-before-edit
+// for literal edits, which the recorded fs-policy-reject and apply-patch-rejected
+// scenarios rely on.
+// --------------------------------------------------------------------------
+describe('strict guarded deployment (editRequiresObservation)', () => {
+  beforeEach(async () => {
+    dir = await mkdtemp(join(tmpdir(), 'tomato-tool-fs-strict-'))
+    ctx = new Context()
+    provideWorkingDirectoryFixture(ctx)
+    await ctx.plugin(SystemPrompt)
+    await ctx.plugin(ToolRuntime)
+    await ctx.plugin(NativeToolExecutor)
+    await ctx.plugin(LocalFileSystem, { cwd: dir })
+    await ctx.plugin(FsPolicy, { editRequiresObservation: true })
+    fiber = await ctx.plugin(ToolFs)
+  })
+
+  it('recovers an unread edit by reading once and retrying it', async () => {
+    await writeFile(join(dir, 'a.txt'), 'hello world')
+    const result = await call('edit', { file_path: 'a.txt', old_string: 'world', new_string: 'there' })
+    expect(result.isError).toBe(false)
+    expect(await readFile(join(dir, 'a.txt'), 'utf8')).toBe('hello there')
+  })
+
+  it('refuses an unread edit when the recovery is disabled', async () => {
+    await fiber.dispose()
+    fiber = await ctx.plugin(ToolFs, { recoverUnobservedEdit: false })
+    await writeFile(join(dir, 'a.txt'), 'hello world')
+    const result = await call('edit', { file_path: 'a.txt', old_string: 'world', new_string: 'there' })
+    expect(result.isError).toBe(true)
+    expect(result.error).toMatchObject({ info: { code: 'FS_NOT_OBSERVED' } })
+    expect(text(result)).toBe(notObservedDiagnostic(join(dir, 'a.txt')))
+    expect(await readFile(join(dir, 'a.txt'), 'utf8')).toBe('hello world')
+  })
+
+  it('permits the edit once the session read the file', async () => {
+    await writeFile(join(dir, 'a.txt'), 'hello world')
+    expect((await call('read', { file_path: 'a.txt' })).isError).toBe(false)
+    const result = await call('edit', { file_path: 'a.txt', old_string: 'world', new_string: 'there' })
+    expect(result.isError).toBe(false)
+    expect(await readFile(join(dir, 'a.txt'), 'utf8')).toBe('hello there')
+  })
+})
+
+// A policy that keeps refusing, even after the tool reads the file: the recovery is
+// bounded to one read and one retry, and the model still gets the read-first remedy.
+describe('edit recovery is bounded to one read and one retry', () => {
+  beforeEach(async () => {
+    dir = await mkdtemp(join(tmpdir(), 'tomato-tool-fs-retry-'))
+    ctx = new Context()
+    provideWorkingDirectoryFixture(ctx)
+    await ctx.plugin(SystemPrompt)
+    await ctx.plugin(ToolRuntime)
+    await ctx.plugin(NativeToolExecutor)
+    await ctx.plugin(LocalFileSystem, { cwd: dir })
+    ctx.on('fs/edit-intent', () => Promise.resolve().then(() => {
+      throw new FsError('refused for this scenario', 'FS_NOT_OBSERVED')
+    }))
+    fiber = await ctx.plugin(ToolFs)
+  })
+
+  it('reads once, retries once, then surfaces the refusal', async () => {
+    await writeFile(join(dir, 'a.txt'), 'hello world')
+    const reads = vi.spyOn(ctx.fs, 'readText')
+    const result = await call('edit', { file_path: 'a.txt', old_string: 'world', new_string: 'there' })
+    expect(reads).toHaveBeenCalledTimes(1)
+    expect(result.isError).toBe(true)
+    expect(result.error).toMatchObject({ info: { code: 'FS_NOT_OBSERVED' } })
+    expect(text(result)).toBe(notObservedDiagnostic(join(dir, 'a.txt')))
+    // The refused edit never reaches the provider, so the file is unchanged.
+    expect(await readFile(join(dir, 'a.txt'), 'utf8')).toBe('hello world')
   })
 })

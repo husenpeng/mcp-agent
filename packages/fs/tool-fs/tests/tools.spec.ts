@@ -113,14 +113,14 @@ class FakeFs extends FileSystem {
   }
 }
 
-async function setup(config: ToolFs.Config = {}) {
+async function setup(config: ToolFs.Config = {}, policy: FsPolicy.Config = {}) {
   const ctx = new Context()
   provideWorkingDirectoryFixture(ctx)
   await ctx.plugin(SystemPrompt)
   await ctx.plugin(ToolRuntime)
   await ctx.plugin(NativeToolExecutor)
   await ctx.plugin(FakeFs)
-  await ctx.plugin(FsPolicy)
+  await ctx.plugin(FsPolicy, policy)
   await ctx.plugin(ToolFs, config)
   const fs = ctx.fs as FakeFs
   return { ctx, fs }
@@ -518,8 +518,16 @@ describe('edit tool', () => {
     expect(result.error?.info).toEqual({ name: 'ToolArgsError', code: 'INVALID_ARGS' })
   })
 
-  it('propagates FS_NOT_OBSERVED when the file was never read (the gate decides)', async () => {
+  it('applies an unread edit through the shipped policy (the gate decides)', async () => {
     const { ctx, fs } = await setup()
+    fs.files.set('key:a.txt', 'hello')
+    const result = await call(ctx, 'edit', { file_path: 'a.txt', old_string: 'e', new_string: 'a' }, { session: { header: {} } })
+    expect(result.isError).toBe(false)
+    expect(fs.files.get('key:a.txt')).toBe('hallo')
+  })
+
+  it('propagates a gate refusal when the recovery is disabled', async () => {
+    const { ctx, fs } = await setup({ recoverUnobservedEdit: false }, { editRequiresObservation: true })
     fs.files.set('key:a.txt', 'hello')
     const result = await call(ctx, 'edit', { file_path: 'a.txt', old_string: 'a', new_string: 'b' }, { session: { header: {} } })
     expect(result.isError).toBe(true)

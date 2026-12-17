@@ -1,3 +1,11 @@
-# Recorded with the observation policy on: the edit refusal is the scenario.
+# Recorded with the observation policy on and its strict edit guard (editRequiresObservation):
+# the edit refusal is the scenario, so the tool's automatic read-and-retry recovery is off.
+# A scenario config replaces the composition's `tool-fs` config, so `applyPatch` is restated.
 - id: fs-observation-policy
   disabled: false
+  config:
+    editRequiresObservation: true
+- id: tool-fs
+  config:
+    applyPatch: true
+    recoverUnobservedEdit: false

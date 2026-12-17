@@ -50,7 +50,8 @@ export async function setup(options: { policy?: boolean; mode?: SandboxMode; pro
     await ctx.plugin(SandboxPolicyService, { mode: options.mode })
     await ctx.plugin(SandboxedFileSystem, { cwd: providerRoot })
   } else await ctx.plugin(options.provider ?? LocalFileSystem, { cwd: providerRoot })
-  if (options.policy !== false) await ctx.plugin(FsPolicy)
+  // These fixtures pin the guarded patch behavior, so the policy keeps its strict edit guard.
+  if (options.policy !== false) await ctx.plugin(FsPolicy, { editRequiresObservation: true })
   const toolFiber = await ctx.plugin(ToolFs, { applyPatch: options.applyPatch ?? true })
   const fs = ctx.fs as LocalFileSystem
   const controller = new AbortController()
