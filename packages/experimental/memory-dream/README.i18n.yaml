@@ -18,14 +18,14 @@
   en: 2a97decc5a57cafe
   zh: 97a2f6de7dd611e1
 /tomato-memory-dream/use-this-package/when-it-runs:
-  en: 171200fa2d016551
-  zh: de2a15aaad06217a
+  en: c9f7abf992e23fcb
+  zh: eb3d9707bbeb5b40
 /tomato-memory-dream/use-this-package/configuration:
-  en: a7954473415d7520
-  zh: 1fafd0bcdd9528d2
+  en: f25128d4fcac491b
+  zh: 8d506d6887105d95
 /tomato-memory-dream/understand-the-implementation:
-  en: 3f6ab7d754bbc277
-  zh: cf29cc9ac35f5544
+  en: a9c37ede1015a41f
+  zh: 0eaf506eb6f10103
 /tomato-memory-dream/model-experience:
   en: 215e7ba838619b7b
   zh: a311da3843709f90
@@ -36,8 +36,8 @@
   en: 3542b6f0b2fe5d06
   zh: 29d4cb8bb59c51ba
 /tomato-memory-dream/model-experience/dream-agent-loop/token-effect:
-  en: 8b58182b6160fde8
-  zh: b552d7527c2e6d32
+  en: 4440e4517b8b2962
+  zh: 11cba586b4daf72d
 /tomato-memory-dream/model-experience/dream-agent-loop/kv-cache-effect:
   en: 7efee1b904d03213
   zh: 8a3b58df1481862f

@@ -5,7 +5,7 @@ import type { PropsLocale } from '@tomato/client-ui-slots'
 import { type RobotCapabilityCatalog, type RobotSpec } from '@tomato/api-robot-controller/client'
 import { NS, type RobotKey } from './locales.ts'
 
-import { ChoiceRow, TagField } from './SpecFields.tsx'
+import { ChoiceRow } from './SpecFields.tsx'
 import editorCss from './RobotConfigEditor.module.css'
 import css from './RobotAdvancedSettings.module.css'
 
@@ -418,47 +418,6 @@ export function RobotAdvancedSettings({
           {capabilities?.memoryAvailable === false
             ? <span className={editorCss.hintError}>{t('editor.memoryUnavailable')}</span>
             : null}
-          <TagField
-            label={t('field.memoryRead')}
-            values={spec.memory.read}
-            onChange={(next) => { update((draft) => { draft.memory.read = next }) }}
-            options={[]}
-            addLabel={t('editor.add')}
-            removeLabel={t('editor.remove')}
-            optionsLabel={t('editor.pickLocal')}
-          />
-          <TagField
-            label={t('field.memoryWrite')}
-            values={spec.memory.write}
-            onChange={(next) => { update((draft) => { draft.memory.write = next }) }}
-            options={[]}
-            addLabel={t('editor.add')}
-            removeLabel={t('editor.remove')}
-            optionsLabel={t('editor.pickLocal')}
-          />
-          <ChoiceRow
-            label={t('adv.recall')}
-            value={spec.memory.recall}
-            options={[
-              { value: 'none', label: t('field.recallNone') },
-              { value: 'keyword', label: t('field.recallKeyword') },
-              { value: 'hybrid', label: t('field.recallHybrid') },
-            ]}
-            onChange={(value) => { update((draft) => { draft.memory.recall = value }) }}
-          />
-          <div className={css.depthRow}>
-            <span className={css.itemTitle}>{t('field.retentionDays')}</span>
-            <Input
-              type="number"
-              min="0"
-              aria-label={t('field.retentionDays')}
-              value={String(spec.memory.retentionDays ?? 0)}
-              onChange={(event) => {
-                const value = Number(event.target.value)
-                update((draft) => { if (value > 0) draft.memory.retentionDays = value; else delete draft.memory.retentionDays })
-              }}
-            />
-          </div>
         </section>
 
         <section className={editorCss.card}>

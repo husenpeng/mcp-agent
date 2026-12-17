@@ -3,7 +3,8 @@ import { mkdir, symlink, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
 import { SessionId, SessionSeq } from '@tomato/session'
-import { createDreamToolset, globToRegExp, MAX_TOOL_OUTPUT_CHARS } from '../src/tools.ts'
+import { ProjectId } from '@tomato/experimental-memory'
+import { createDreamToolset, globToRegExp, MAX_OVERVIEW_OUTPUT_CHARS, MAX_TOOL_OUTPUT_CHARS } from '../src/tools.ts'
 import { cleanup, harness, makeTempDir, seedEpisodes } from './harness.ts'
 
 afterEach(cleanup)
@@ -226,6 +227,108 @@ describe('dream toolset', () => {
     const outside = await tools.execute('dream_read_session_snippet', JSON.stringify({ sessionId: 's-out' }))
     expect(outside.isError).toBe(true)
     expect(outside.output).toContain('does not belong to this workspace')
+  })
+
+  it('fits large overviews by section without truncating workspace records or candidates', async () => {
+    const test = await harness({ config: { enabled: false } })
+    const wsPath = test.view.workspace!.path
+    const wsScope = { kind: 'workspace' as const, workspaceId: test.view.workspace!.id, path: wsPath }
+    const value = 'v'.repeat(600)
+    const workspaceIds: string[] = []
+    for (let i = 0; i < 18; i++) {
+      const r = await test.memory.remember({
+        owner: test.view.owner, scope: wsScope, kind: 'fact', entity: `ws-${String(i)}`, key: 'k', value,
+        status: 'active', pinned: false, source: { sessionId: test.session.id },
+      })
+      workspaceIds.push(r.id)
+    }
+    const candidateIds: string[] = []
+    for (let i = 0; i < 3; i++) {
+      const r = await test.memory.remember({
+        owner: test.view.owner, scope: wsScope, kind: 'fact', entity: `cand-${String(i)}`, key: 'k', value,
+        status: 'candidate', pinned: false, source: { sessionId: test.session.id },
+      })
+      candidateIds.push(r.id)
+    }
+    const profileIds: string[] = []
+    for (let i = 0; i < 20; i++) {
+      const r = await test.memory.remember({
+        owner: test.view.owner, scope: { kind: 'profile' }, kind: 'preference', entity: `prof-${String(i)}`, key: 'k', value,
+        status: 'active', pinned: false, source: { sessionId: test.session.id },
+      })
+      profileIds.push(r.id)
+    }
+    await seedEpisodes(test.memory, test.view, 2)
+
+    const tools = await createDreamToolset({
+      ctx: test.ctx, session: test.session, view: test.view, applyMode: 'full', watermark: 0, pinnedBudget: 20,
+    })
+    const overview = await tools.execute('dream_memory_overview', JSON.stringify({ summaryLimit: 2 }))
+    expect(overview.isError).toBe(false)
+    expect(overview.output.length).toBeLessThanOrEqual(MAX_OVERVIEW_OUTPUT_CHARS)
+    expect(overview.output).not.toContain('[output truncated]')
+    for (const id of [...workspaceIds, ...candidateIds]) expect(overview.output).toContain(id)
+    expect(overview.output).toContain('## Active Workspace Memories')
+    expect(overview.output).toContain('## Unconfirmed Candidates')
+    expect(overview.output).toContain('## Active Profile Memories')
+    const shownProfileId = profileIds.find(id => overview.output.includes(id))
+    expect(shownProfileId).toBeDefined()
+    expect(overview.output).toContain(`- id=${shownProfileId!} prof-`)
+    expect(overview.output).not.toMatch(/prof-\d+\/k \(updated/u)
+    expect(overview.output).toContain('more omitted')
+  })
+
+  it('scopes dream session search and snippets to the agent preset for path-scoped namespaces', async () => {
+    const test = await harness({ config: { enabled: false } })
+    const now = Date.now()
+    const wsPath = test.view.workspace!.path
+    test.query.searchHits = [
+      {
+        header: { id: SessionId('s-robot'), createdAt: now, cwd: wsPath, version: 4, isSeeded: false, agentPreset: 'robot:robot-a' },
+        live: false, persisted: true,
+        bestMatch: { sessionId: SessionId('s-robot'), seq: SessionSeq(1), type: 'user/message', time: now, surface: 'current', snippet: 'Fastify robot' },
+      },
+      {
+        header: { id: SessionId('s-project'), createdAt: now, cwd: wsPath, version: 4, isSeeded: false },
+        live: false, persisted: true,
+        bestMatch: { sessionId: SessionId('s-project'), seq: SessionSeq(1), type: 'user/message', time: now, surface: 'current', snippet: 'Fastify project' },
+      },
+      {
+        header: { id: SessionId('s-other'), createdAt: now, cwd: wsPath, version: 4, isSeeded: false, agentPreset: 'robot:robot-b' },
+        live: false, persisted: true,
+        bestMatch: { sessionId: SessionId('s-other'), seq: SessionSeq(1), type: 'user/message', time: now, surface: 'current', snippet: 'Fastify other' },
+      },
+    ]
+    for (const [id, preset] of [['s-robot', 'robot:robot-a'], ['s-project', undefined], ['s-other', 'robot:robot-b']] as const) {
+      test.query.snapshots.set(id, {
+        session: {
+          id: SessionId(id), createdAt: now, cwd: wsPath, version: 4, isSeeded: false,
+          ...preset === undefined ? {} : { agentPreset: preset },
+        },
+        inheritedEventCount: 0 as never,
+        events: [{
+          seq: SessionSeq(1), time: now, type: 'user/message',
+          data: { content: [{ type: 'text', text: 'Switch to Fastify' }], source: { kind: 'user' } },
+        } as never],
+      })
+    }
+    const robotView = {
+      ...test.view,
+      pathScoped: true,
+      workspace: { id: ProjectId('robot:robot-a'), path: wsPath },
+    }
+    const tools = await createDreamToolset({
+      ctx: test.ctx, session: test.session, view: robotView, applyMode: 'full', watermark: 0, pinnedBudget: 20,
+    })
+    const search = await tools.execute('dream_search_sessions', JSON.stringify({ query: 'Fastify', limit: 2 }))
+    expect(search.isError).toBe(false)
+    expect(search.output).toContain('s-robot')
+    expect(search.output).not.toContain('s-project')
+    expect(search.output).not.toContain('s-other')
+    expect(test.query.searchRequests.at(-1)?.limit).toBe(10)
+    expect((await tools.execute('dream_read_session_snippet', JSON.stringify({ sessionId: 's-robot' }))).output).toContain('Switch to Fastify')
+    expect((await tools.execute('dream_read_session_snippet', JSON.stringify({ sessionId: 's-project' }))).isError).toBe(true)
+    expect((await tools.execute('dream_read_session_snippet', JSON.stringify({ sessionId: 's-other' }))).isError).toBe(true)
   })
 
   it('verifies workspace files read-only and blocks path traversal or binary reads', async () => {

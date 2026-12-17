@@ -190,13 +190,13 @@ export interface MemorySpec {
    * an explicit `false` turns recall, snapshots, and dreaming off.
    */
   readonly enabled?: boolean
-  /** Namespaces read through recall. */
+  /** Stored compatibility data; the runtime always uses the robot's exclusive namespace. */
   readonly read: readonly string[]
-  /** Namespaces this robot may write. */
+  /** Stored compatibility data; the runtime always uses the robot's exclusive namespace. */
   readonly write: readonly string[]
-  /** Days a written entry is retained; omitted means no expiry. */
+  /** Stored compatibility data; retention follows the deployment memory policy. */
   readonly retentionDays?: number
-  /** Retrieval used when the robot recalls entries. */
+  /** Stored compatibility data; recall follows the deployment memory policy. */
   readonly recall: 'none' | 'keyword' | 'hybrid'
 }
 

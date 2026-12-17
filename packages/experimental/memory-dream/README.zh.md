@@ -27,7 +27,7 @@ kind: "package-reference"
 
 ### 何时运行
 
-服务监听 `session/event` 的 `turn/end`，按该会话的 `(owner, workspace)` 依次通过五层成本递增的门控：`enabled` 开关（内存）、当前进程未在运行（内存）、距该工作区上次成功整合已满 `minIntervalHours`、时间门通过后距上次活跃度扫描已满 `scanThrottleMs`、以及自水位以来满足 `minNewSessions` 个新会话或 `minNewEpisodes` 条新情节之一，最后获取该工作区的文件 CAS 锁。后台整合一旦启动即独立完成，不再因新轮次开始而中止，只受 `maxSteps`、`maxTotalTokens`、`timeoutMs` 与插件卸载约束。智能体命名空间只按自己的情节判定——一条已记录情节即视为确有工作，机器人因此自动整合而不必手动触发——并使用 `robotMaxTotalTokens` 预算，system prompt 中写明该命名空间的职责。后台整合实际改动记忆时会向触发会话追加一条轻量提示；零变更时保持静默。
+服务监听 `session/event` 的 `turn/end`，按该会话的 `(owner, workspace)` 依次通过五层成本递增的门控：`enabled` 开关（内存）、当前进程未在运行（内存）、距该工作区上次成功整合已满 `minIntervalHours`、时间门通过后距上次活跃度扫描已满 `scanThrottleMs`、以及自水位以来满足 `minNewSessions` 个新会话或 `minNewEpisodes` 条新情节之一，最后获取该工作区的文件 CAS 锁。后台整合一旦启动即独立完成，不再因新轮次开始而中止，只受 `maxSteps`、`maxTotalTokens`、`timeoutMs` 与插件卸载约束。智能体命名空间只按自己的情节判定——一条已记录情节即视为确有工作，机器人因此自动整合而不必手动触发——并使用 `robotMaxTotalTokens` 预算，system prompt 中写明该命名空间的职责。若一次运行在应用任何记忆改动之前就耗尽步数或 token 预算，则保留原水位并回滚冷却，让同一单元之后重试而不是被跳过。后台整合实际改动记忆时会向触发会话追加一条轻量提示；零变更时保持静默。
 
 ### 配置
 
@@ -46,6 +46,7 @@ kind: "package-reference"
 | `maxSteps` | `12` | 单次整合运行的最大模型步数 |
 | `maxTokensPerStep` | `4096` | 单步模型输出 token 上限 |
 | `maxTotalTokens` | `100000` | 单次运行所有步骤合计的未缓存输入与输出 token 上限；缓存前缀重读不计入 |
+| `robotMaxTotalTokens` | `60000` | 单个智能体命名空间运行的同类未缓存输入与输出预算上限，并受 `maxTotalTokens` 封顶 |
 | `timeoutMs` | `180000` | 单次整合运行的总截止时间（毫秒） |
 | `pinnedBudget` | `20` | 启动记忆快照中置顶工作区记录的目标上限 |
 
@@ -57,7 +58,7 @@ kind: "package-reference"
 <details>
 <summary>实现细节 —— 点击展开</summary>
 
-按工作区的状态（`lastRunAt`、`watermark`、`lastStatus`、`lastSummary`、`lastMutations`）存放在 `tomato_memory_dreams` 版本 2 的 `workspaces` 表中（`compatibleVersions: [1]` 可平滑打开旧版全局游标文件）。多进程并发安全使用按 `(owner, workspace)` 隔离的锁文件，其 `mtime` 记录上次整合时间、正文记录持有者 PID：获取时写入 PID 后重读确认 CAS 胜出，成功的 `full` 运行清空 PID 并刷新 `mtime`，失败、中止或 `report` 干跑则清空 PID 并用 `utimes` 回滚 `mtime` 以免吞掉时间窗口。整合智能体直接通过 `ctx.llm.prepareCall` 执行而不向 `ctx.sessions` 注册新会话，从而避免递归触发 `session/event` 或污染会话列表。工具集提供记忆读写（`dream_memory_overview`、`dream_list_episodes`、支持可选 `occurredAt` 的 `dream_memory_save`、`dream_memory_confirm`、`dream_memory_delete`、`dream_memory_pin`、`dream_memory_link`）、限定当前工作区的窄范围会话检索（`dream_search_sessions`、`dream_read_session_snippet`）以及经 `realpath` 边界约束的只读代码核验（`dream_workspace_glob`、`dream_workspace_grep`、`dream_workspace_read`）；缺少可读本地目录时自动省略工作区文件工具。若模型第 1 步仅输出文本未调工具，循环会注入一次纠偏提示要求调用 `dream_memory_overview`，仍未调用则记 `skipped` 并回滚锁以免吞掉冷却窗口；预算用至 75% 或剩余最后 3 步时注入收尾提示以保证完成 Phase 3/4 写操作。每次运行都在触发会话写入 `plugin:memory-dream/run`（version 2），包含路由、提示词、有界工具轨迹与结构化结果。
+按工作区的状态（`lastRunAt`、`watermark`、`lastStatus`、`lastSummary`、`lastMutations`）存放在 `tomato_memory_dreams` 版本 2 的 `workspaces` 表中（`compatibleVersions: [1]` 可平滑打开旧版全局游标文件）。多进程并发安全使用按 `(owner, workspace)` 隔离的锁文件，其 `mtime` 记录上次整合时间、正文记录持有者 PID：获取时写入 PID 后重读确认 CAS 胜出，成功的 `full` 运行清空 PID 并刷新 `mtime`，失败、中止或 `report` 干跑则清空 PID 并用 `utimes` 回滚 `mtime` 以免吞掉时间窗口。整合智能体直接通过 `ctx.llm.prepareCall` 执行而不向 `ctx.sessions` 注册新会话，从而避免递归触发 `session/event` 或污染会话列表。工具集提供记忆读写（`dream_memory_overview`、`dream_list_episodes`、支持可选 `occurredAt` 的 `dream_memory_save`、`dream_memory_confirm`、`dream_memory_delete`、`dream_memory_pin`、`dream_memory_link`）、限定当前工作区的窄范围会话检索（`dream_search_sessions`、`dream_read_session_snippet`）以及经 `realpath` 边界约束的只读代码核验（`dream_workspace_glob`、`dream_workspace_grep`、`dream_workspace_read`）；缺少可读本地目录时自动省略工作区文件工具。若模型第 1 步仅输出文本未调工具，循环会注入一次纠偏提示要求调用 `dream_memory_overview`，仍未调用则记 `skipped` 并回滚锁以免吞掉冷却窗口；预算用至 75% 或剩余最后 3 步时注入收尾提示以保证完成 Phase 3/4 写操作。每次运行都在触发会话写入 `plugin:memory-dream/run`（version 2），包含路由、提示词、有界工具轨迹与结构化结果。`dream_memory_overview` 在独立的 16,000 字符分段预算内渲染：优先列出当前工作区的有效记录与未确认候选，完整值放不下时 Profile 记录退化为 `id` 与 `entity/key` 紧凑索引，最近摘要使用剩余空间；被省略的行会明确计数，而不是按原始字符硬截断。
 
 </details>
 
@@ -74,7 +75,7 @@ kind: "package-reference"
 
 #### Token effect
 
-独立于对话轮次：每次运行最多执行 `maxSteps` 步模型调用，受 `maxTokensPerStep`、`maxTotalTokens` 与 `timeoutMs` 硬顶限制。`maxTotalTokens` 只计入未缓存的输入 token 与输出 token，因此把只追加的前缀作为缓存重读不会消耗预算；若某一步的估算 prompt 加上输出放不进该路由声明的上下文窗口，则在发送前拒绝。单次工具输出截断在 `MAX_TOOL_OUTPUT_CHARS`（8000 字符），避免大型工作区撑爆上下文。
+独立于对话轮次：每次运行最多执行 `maxSteps` 步模型调用，受 `maxTokensPerStep`、`maxTotalTokens` 与 `timeoutMs` 硬顶限制。`maxTotalTokens` 只计入未缓存的输入 token 与输出 token，因此把只追加的前缀作为缓存重读不会消耗预算；若某一步的估算 prompt 加上输出放不进该路由声明的上下文窗口，则在发送前拒绝。常规工具输出截断在 `MAX_TOOL_OUTPUT_CHARS`（8000 字符），记忆总览使用独立的 16,000 字符分段预算，避免大型工作区撑爆上下文。
 
 #### KV Cache effect
 

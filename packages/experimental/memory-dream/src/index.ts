@@ -179,7 +179,7 @@ export const Config: z<ConfigInput, Config> = z.object({
   maxSteps: z.number().step(1).min(1).max(30).default(12).volatile(),
   maxTokensPerStep: z.number().step(1).min(256).max(16384).default(4096).volatile(),
   maxTotalTokens: z.number().step(1).min(2000).max(500_000).default(100_000).volatile(),
-  robotMaxTotalTokens: z.number().step(1).min(2000).max(500_000).default(30_000).volatile(),
+  robotMaxTotalTokens: z.number().step(1).min(2000).max(500_000).default(60_000).volatile(),
   maxUnitsPerRun: z.number().step(1).min(1).max(10).default(3).volatile(),
   timeoutMs: z.number().step(1).min(5_000).max(600_000).default(180_000).volatile(),
   pinnedBudget: z.number().step(1).min(1).max(100).default(20).volatile(),
@@ -222,7 +222,7 @@ export function resolveDreamLimits(config: Config): DreamLimits {
     maxSteps: current(config.maxSteps) ?? 12,
     maxTokensPerStep: current(config.maxTokensPerStep) ?? 4096,
     maxTotalTokens: current(config.maxTotalTokens) ?? 100_000,
-    robotMaxTotalTokens: current(config.robotMaxTotalTokens) ?? 30_000,
+    robotMaxTotalTokens: current(config.robotMaxTotalTokens) ?? 60_000,
     maxUnitsPerRun: current(config.maxUnitsPerRun) ?? 3,
     timeoutMs: current(config.timeoutMs) ?? 180_000,
     pinnedBudget: current(config.pinnedBudget) ?? 20,
@@ -505,22 +505,40 @@ export class MemoryDreamService extends Service {
       this.logRun(session, route, system, initialPrompt, result.trace, result.outcome)
 
       if (result.outcome.status === 'completed') {
+        const appliedMutations = result.outcome.mutations.filter(m => m.status === 'applied').length
+        const noProgress = result.outcome.exhausted === true && appliedMutations === 0
         if (applyMode === 'full') {
-          await lockHandle?.commit(now)
-          await this.saveWorkspaceState(view, {
-            lastRunAt: now,
-            // The watermark follows the units that finished: an exhausted run or a
-            // window with episodes left keeps it at this unit's boundary, so the
-            // remaining work stays inside the next activity scan.
-            watermark: result.outcome.exhausted === true || unit.remaining > 0 ? unit.nextWatermark : now,
-            lastStatus: unit.remaining > 0 || result.outcome.exhausted === true ? 'partial' : 'completed',
-            lastSummary: unit.remaining > 0
-              ? `${result.outcome.summary} (${String(unit.remaining)} more episodes wait for the next unit)`
-              : result.outcome.summary,
-            lastMutations: result.outcome.mutations.filter(m => m.status === 'applied').length,
-          })
-          if (options.manual !== true) {
-            this.postBackgroundNotice(session, result.outcome)
+          if (noProgress) {
+            // Exhausting the step or token budget before any write proves nothing about
+            // the unit's episodes: keep the previous watermark and release the cooldown so
+            // the same window is retried instead of being skipped forever.
+            await lockHandle?.rollback()
+            if (workspaceStateKey(view) !== undefined) {
+              await this.saveWorkspaceState(view, {
+                ...state,
+                lastStatus: 'failed',
+                lastSummary: `Stopped at the budget before any memory change; watermark kept. ${result.outcome.summary}`.slice(0, 1000),
+                lastMutations: 0,
+              })
+            }
+          } else {
+            await lockHandle?.commit(now)
+            await this.saveWorkspaceState(view, {
+              lastRunAt: now,
+              // The watermark follows the units that finished: a window with episodes left
+              // keeps it at this unit's boundary, so the remaining work stays inside the next
+              // activity scan. A partial or exhausted run that applied changes owns what it
+              // actually processed.
+              watermark: result.outcome.exhausted === true || unit.remaining > 0 ? unit.nextWatermark : now,
+              lastStatus: unit.remaining > 0 || result.outcome.exhausted === true ? 'partial' : 'completed',
+              lastSummary: unit.remaining > 0
+                ? `${result.outcome.summary} (${String(unit.remaining)} more episodes wait for the next unit)`
+                : result.outcome.summary,
+              lastMutations: appliedMutations,
+            })
+            if (options.manual !== true) {
+              this.postBackgroundNotice(session, result.outcome)
+            }
           }
         } else {
           // Dry-run (`report`) previews must not consume the consolidation schedule window.

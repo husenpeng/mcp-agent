@@ -82,8 +82,8 @@ export const SESSION_QUERY_SQLITE_MAX_LIMIT = 100
 /** Default maximum snippet length in Unicode code points. */
 export const SESSION_QUERY_SQLITE_SNIPPET_CHARS = 240
 
-// One transient source change gets a retry; repeated churn fails rather than monopolizing the queue.
-const STABLE_OBSERVATION_ATTEMPTS = 2
+// Transient source churn is retried a few times; repeated churn fails rather than monopolizing the queue.
+const STABLE_OBSERVATION_ATTEMPTS = 4
 
 /** SQLite module/handle opening phase; `never` disables full-text search entirely. */
 export type OpenAt = 'startup' | 'first-search' | 'never'
@@ -496,10 +496,19 @@ export class SqliteSessionQueryEngine extends SessionQueryEngine {
     indexed: ReadonlyMap<SessionId, IndexedPersistedRow>,
     signal: AbortSignal | undefined,
   ): Promise<Observation> {
+    // Cold reads already paid for by an earlier attempt of this observation.
+    // A concurrent durable write usually touches one session; retrying should
+    // reload only what changed rather than the whole corpus again.
+    let coldReads = new Map<SessionId, { readonly revision: SessionPersistenceRevision; readonly loaded: ObservedSession }>()
+    let coldReadsBinding: symbol | undefined
     for (let attempt = 0; attempt < STABLE_OBSERVATION_ATTEMPTS; attempt += 1) {
       assertNotAborted(signal)
       const persistenceBinding = this._persistenceBinding
       const persistence = persistenceBinding.service
+      if (coldReadsBinding !== persistenceBinding.identity) {
+        coldReads = new Map()
+        coldReadsBinding = persistenceBinding.identity
+      }
       const initiallyLive = new Set(this.ctx.sessions.list().map(session => session.id))
       let persisted = new Map<SessionId, ObservedPersistedSession>()
       if (persistence !== undefined) {
@@ -519,10 +528,17 @@ export class SqliteSessionQueryEngine extends SessionQueryEngine {
             // live-preferred.
             if (initiallyLive.has(entry.header.id) || this.ctx.sessions.get(entry.header.id) !== undefined) continue
             assertNotAborted(signal)
+            const cached = coldReads.get(entry.header.id)
+            if (cached !== undefined && cached.revision === entry.revision) {
+              entry.loaded = cached.loaded
+              continue
+            }
             const loaded = await readColdSessionLog(persistence, entry.header.id, signal)
             assertNotAborted(signal)
             assertSessionHeadersCompatible(entry.header, loaded.header)
-            entry.loaded = observeSession(loaded.header, loaded.inheritedEventCount, loaded.events)
+            const observed = observeSession(loaded.header, loaded.inheritedEventCount, loaded.events)
+            entry.loaded = observed
+            coldReads.set(entry.header.id, { revision: entry.revision, loaded: observed })
           }
           assertNotAborted(signal)
           const afterSnapshots = await persistence.list(listOptions)

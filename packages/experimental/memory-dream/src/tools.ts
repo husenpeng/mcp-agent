@@ -65,6 +65,56 @@ function boundOutput(text: string): string {
   return `${text.slice(0, MAX_TOOL_OUTPUT_CHARS - 24)}\n...[output truncated]`
 }
 
+/**
+ * Character budget for one `dream_memory_overview` result. It is larger than
+ * the generic tool cap because a workspace routinely holds dozens of active
+ * records plus candidates; the overview allocates this budget by section so the
+ * workspace records and candidates stay complete while profile index and
+ * summaries degrade gracefully.
+ */
+export const MAX_OVERVIEW_OUTPUT_CHARS = 16_000
+
+/** Space held back inside a section for its trailing omission marker. */
+const OVERVIEW_OMISSION_RESERVE_CHARS = 64
+
+/** One rendered overview section and what budget it leaves for later sections. */
+interface FittedOverviewSection {
+  readonly text: string
+  readonly remaining: number
+  readonly complete: boolean
+}
+
+/**
+ * Render one overview section within `remaining` characters, preferring every
+ * line and ending with an explicit omission count when the budget is tight.
+ * @param title - Markdown section heading.
+ * @param lines - complete section lines.
+ * @param remaining - character budget left after earlier sections.
+ * @returns fitted section text, leftover budget, and whether every line fit.
+ */
+function fitOverviewSection(title: string, lines: readonly string[], remaining: number): FittedOverviewSection {
+  const heading = `\n\n${title}\n`
+  const room = remaining - heading.length - OVERVIEW_OMISSION_RESERVE_CHARS
+  if (room < 0) return { text: '', remaining, complete: lines.length === 0 }
+  const shown: string[] = []
+  let used = 0
+  for (const line of lines) {
+    const cost = (shown.length === 0 ? 0 : 1) + line.length
+    if (used + cost > room) break
+    shown.push(line)
+    used += cost
+  }
+  const omitted = lines.length - shown.length
+  let text = heading
+  if (lines.length === 0) {
+    text += '(none)'
+  } else {
+    text += shown.join('\n')
+    if (omitted > 0) text += `\n... (${String(omitted)} more omitted)`
+  }
+  return { text, remaining: remaining - text.length, complete: omitted === 0 }
+}
+
 /** Format epoch ms as `YYYY-MM-DD`. */
 function isoDate(ms: number): string {
   return new Date(ms).toISOString().slice(0, 10)
@@ -214,6 +264,11 @@ function formatRecordLine(record: MemoryRecord): string {
     ...record.proposalFor !== undefined ? [`proposalFor=${record.proposalFor}`] : [],
   ]
   return `- id=${record.id} [${flags.join(', ')}] ${record.entity}/${record.key} (updated ${isoDate(record.updatedAt)}): ${record.value}`
+}
+
+/** Compact index line used when the profile section cannot fit its full values. */
+function formatRecordIndexLine(record: MemoryRecord): string {
+  return `- id=${record.id} ${record.entity}/${record.key}`
 }
 
 /** Build tool JSON schemas for the dream agent. */
@@ -411,10 +466,14 @@ export async function createDreamToolset(options: DreamToolsetOptions): Promise<
     ? undefined
     : { kind: 'workspace' as const, workspaceId: view.workspace.id, path: view.workspace.path }
 
-  const workspaceMatches = (cwd: string | undefined): boolean => {
-    if (view.workspace === undefined) return false
+  const belongsToView = (session: { readonly cwd?: string; readonly agentPreset?: string }): boolean => {
+    const workspace = view.workspace
+    if (workspace === undefined) return false
+    const cwd = session.cwd
     if (cwd === undefined) return false
-    return cwd === view.workspace.path || cwd.startsWith(`${view.workspace.path}/`)
+    if (cwd !== workspace.path && !cwd.startsWith(`${workspace.path}/`)) return false
+    if (view.pathScoped === true && session.agentPreset !== String(workspace.id)) return false
+    return true
   }
 
   async function execute(name: string, rawArguments: string): Promise<DreamToolOutcome> {
@@ -434,35 +493,44 @@ export async function createDreamToolset(options: DreamToolsetOptions): Promise<
             .sort((a, b) => b.createdAt - a.createdAt)
             .slice(0, summaryLimit)
 
-          const lines: string[] = [
+          const header = [
             `Workspace: ${view.workspace?.path ?? '(profile-only)'}`,
             `Watermark: ${watermark > 0 ? new Date(watermark).toISOString() : 'none (first run)'}`,
             `Counts: ${String(activeProfile.length)} active profile, ${String(activeWorkspace.length)} active workspace (${String(pinnedWorkspace.length)}/${String(pinnedBudget)} pinned), ${String(candidates.length)} unconfirmed candidates.`,
-            '',
-            '## Active Profile Memories',
-            ...activeProfile.length === 0 ? ['(none)'] : activeProfile.map(formatRecordLine),
-            '',
-            '## Active Workspace Memories',
-            ...activeWorkspace.length === 0 ? ['(none)'] : activeWorkspace.map(formatRecordLine),
-          ]
-          if (includeCandidates) {
-            lines.push(
-              '',
-              '## Unconfirmed Candidates',
-              ...candidates.length === 0 ? ['(none)'] : candidates.slice(0, 40).map(formatRecordLine),
-            )
-            if (candidates.length > 40) {
-              lines.push(`... (${String(candidates.length - 40)} more candidates omitted)`)
-            }
+          ].join('\n')
+          const parts: string[] = [header]
+          let remaining = MAX_OVERVIEW_OUTPUT_CHARS - header.length
+          const append = (title: string, lines: readonly string[]): void => {
+            const fitted = fitOverviewSection(title, lines, remaining)
+            if (fitted.text === '') return
+            parts.push(fitted.text)
+            remaining = fitted.remaining
           }
-          lines.push(
-            '',
-            `## Recent Summary Episodes (up to ${String(summaryLimit)})`,
-            ...summaries.length === 0
-              ? ['(none)']
-              : summaries.map(ep => `- id=${ep.id} date=${isoDate(ep.createdAt)} session=${ep.source.sessionId} title="${ep.title}"${ep.facts.length > 0 ? ` | facts: ${ep.facts.join('; ')}` : ''}`),
+
+          append('## Active Workspace Memories', activeWorkspace.map(formatRecordLine))
+          if (includeCandidates) {
+            const candidateLines = [
+              ...candidates.slice(0, 40).map(formatRecordLine),
+              ...candidates.length > 40 ? [`... (${String(candidates.length - 40)} more candidates omitted)`] : [],
+            ]
+            append('## Unconfirmed Candidates', candidateLines)
+          }
+          const fullProfile = fitOverviewSection(
+            '## Active Profile Memories',
+            activeProfile.map(formatRecordLine),
+            remaining,
           )
-          return { output: boundOutput(lines.join('\n')), isError: false }
+          if (fullProfile.complete) {
+            parts.push(fullProfile.text)
+            remaining = fullProfile.remaining
+          } else {
+            append('## Active Profile Memories', activeProfile.map(formatRecordIndexLine))
+          }
+          const summaryLines = summaries.map(ep =>
+            `- id=${ep.id} date=${isoDate(ep.createdAt)} session=${ep.source.sessionId} title="${ep.title}"${ep.facts.length > 0 ? ` | facts: ${ep.facts.join('; ')}` : ''}`,
+          )
+          append(`## Recent Summary Episodes (up to ${String(summaryLimit)})`, summaryLines)
+          return { output: parts.join(''), isError: false }
         }
 
         case 'dream_list_episodes': {
@@ -657,15 +725,18 @@ export async function createDreamToolset(options: DreamToolsetOptions): Promise<
           if (view.workspace === undefined) {
             return { output: 'No workspace in view; session search skipped.', isError: false }
           }
+          // Agent namespaces share their directory with project Sessions beside it:
+          // ask for a wider page, then keep only that agent's own Sessions.
+          const fetchLimit = view.pathScoped === true ? Math.min(50, limit * 5) : limit
           const page = await ctx.sessionQuery.searchSessions(
             {
               query: queryText,
               sessionFilters: [{ kind: 'cwd', values: [view.workspace.path] }],
-              limit,
+              limit: fetchLimit,
             },
             signal === undefined ? undefined : { signal },
           )
-          const scoped = page.items.filter(hit => workspaceMatches(hit.header.cwd))
+          const scoped = page.items.filter(hit => belongsToView(hit.header)).slice(0, limit)
           if (scoped.length === 0) {
             return { output: `No workspace session matches for "${queryText}".`, isError: false }
           }
@@ -679,7 +750,7 @@ export async function createDreamToolset(options: DreamToolsetOptions): Promise<
           const targetId = SessionId(asString(args.sessionId, 'sessionId'))
           const radius = asOptionalInt(args.radius, 4, 1, 10)
           const snapshot = await ctx.sessionQuery.readSession(targetId)
-          if (!workspaceMatches(snapshot.session.cwd)) {
+          if (!belongsToView(snapshot.session)) {
             return { output: `Session ${targetId} does not belong to this workspace.`, isError: true }
           }
           const events = snapshot.events

@@ -41,7 +41,7 @@ kind: "package-reference"
 <details>
 <summary>实现内部——点击展开</summary>
 
-**组合。** 每次 `prepare` 都按当前部署解析机器人绑定的规格：第一个工作区根、技能目录、插件清单、已配置的 MCP 服务器、已注册工具、所选模型路由或部署默认模型、规格的 `goal.maxOutputTokens` 输出上限与权限目录。它把规格的工具 deny 清单与未启用记忆时移除的记忆工具合并，剔除由 preset 自己挂载的基线能力（`read`、`write`、`edit`、本平台 shell、`web_search`、`web_fetch`），渲染包含 spec 配置技能的 mission 文本，并把 spec 的网络策略交给 preset，然后注册一个隐藏 preset：组合指纹与上次注册一致时复用它，指纹或绑定 revision 变化时替换 generation。注册失败会通过 preset registry 的诊断保持可读，页面因此能报告机器人为何无法组合，而不是静默回退默认组合。
+**组合。** 每次 `prepare` 都按当前部署解析机器人绑定的规格：第一个工作区根、技能目录、插件清单、已配置的 MCP 服务器、已注册工具、所选模型路由或部署默认模型、规格的 `goal.maxOutputTokens` 输出上限与权限目录。它把规格的工具 deny 清单与 `memory.enabled` 关闭时移除的记忆工具合并，剔除由 preset 自己挂载的基线能力（`read`、`write`、`edit`、本平台 shell、`web_search`、`web_fetch`），渲染包含 spec 配置技能的 mission 文本，并把 spec 的网络策略交给 preset，然后注册一个隐藏 preset：组合指纹与上次注册一致时复用它，指纹或绑定 revision 变化时替换 generation。注册失败会通过 preset registry 的诊断保持可读，页面因此能报告机器人为何无法组合，而不是静默回退默认组合。
 
 同一次注册还在基线行之外挂载压缩组：`compaction-basic`、`command-compact` 与 `tool-result-pruner`，并按随包 preset 的做法隔离它们发布的压缩服务。Web 组合把这几行交给 agent preset，因此缺少它们的 preset 会一直重放同一段不断增长的历史，直到路由模型以 `CONTEXT_WINDOW_EXCEEDED` 拒绝请求。
 
@@ -107,7 +107,7 @@ section 在同一 preset generation 内稳定。发布 revision、rebind 或改�
 
 #### 模型看到什么
 
-只有被 `capability.tools` 与选中的 MCP 服务器准入的工具可见：非空 `allow` 清单只保留这些名字，`deny` 移除名字，`mcp__<server>__*` 工具只出现在 `capability.mcpServers` 命名的服务器下。非空 `capability.skills` 清单会收窄技能目录。当 `memory.read`、`memory.write` 与可召回的 `memory.recall` 未同时存在时，五个 `memory_*` 工具被禁用。
+只有被 `capability.tools` 与选中的 MCP 服务器准入的工具可见：非空 `allow` 清单只保留这些名字，`deny` 移除名字，`mcp__<server>__*` 工具只出现在 `capability.mcpServers` 命名的服务器下。非空 `capability.skills` 清单会收窄技能目录。`memory.enabled: false` 会禁用五个 `memory_*` 工具；其余记忆字段仅为兼容旧规格而保留，不参与准入。
 
 #### Token 影响
 
@@ -143,8 +143,8 @@ section 在同一 preset generation 内稳定。发布 revision、rebind 或改�
 - **不执行预算** — token、时间、成本与工具调用预算只记录在规格中，不执行；`goal.maxOutputTokens` 是唯一作用到模型请求上的输出限制，它约束每次请求而非整个 run。会话历史的边界由挂载的压缩组决定，而不是规格里的预算。
 - **压缩行随部署而定** — preset 按名字挂载 `@tomato/compaction-basic`、`@tomato/command-compact` 与 `@tomato/compaction-tool-result-pruner`；未安装它们的部署会把该组合报告为不可用，而不是在缺少压缩的情况下运行。
 - **单进程认领** — 两个共享同一存储的 Host 可能执行同一个排队 run；没有跨进程租约。
-- **记忆依赖 Muse bundle** — 记忆服务与工具由 `@tomato/experimental-muse-bundle` 挂载；没有它们时规格的记忆字段不生效，`memory.retentionDays` 也不执行。
-- **记忆授权不完整即关闭记忆面** — 机器人不再获得记忆快照、turn 捕获与 dreaming，但已记录的失败教训仍会注入，既有记录也不会被删除。
+- **记忆依赖 Muse bundle** — 记忆服务与工具由 `@tomato/experimental-muse-bundle` 挂载；没有它们时机器人的记忆开关不生效。
+- **只有 `memory.enabled` 改变机器人记忆** — `memory.read`、`memory.write`、`memory.recall` 与 `memory.retentionDays` 仅为兼容旧规格而保留，不参与运行时解释；机器人始终使用专属的 `robot:<id>` 命名空间与部署的记忆策略。显式 `memory.enabled: false` 会关闭记忆面——不再获得记忆快照、turn 捕获与 dreaming——但已记录的失败教训仍会注入，既有记录也不会被删除。
 - **没有 agent-to-agent 传输** — A2A 规格字段只保存。
 - **基线能力来自 preset** — 机器人 preset 通过各自的包挂载 `read`、`write`、`edit`、本平台 shell、`web_search`、`web_fetch` 与 app、项目及用户技能目录；没有挂载 `fs`、`shell`、`web` 或 `skills` provider 的部署会把该组合报告为不可用，而不是在没有这些能力的情况下运行。
 - **配置技能是优先级而非过滤** — runtime 校验它们并写进 mission 文本，但会话技能目录仍列出 app 提供、项目内与用户目录中的全部技能，机器人才能回退到其他技能。

@@ -1037,11 +1037,12 @@ describe('SQLite reconciliation and source lifecycle', () => {
 
     const page = await ctx.sessionQuery.searchSessions({ query: 'needle' })
     expect(page.items.map(item => item.header.id).sort()).toEqual([added.id, first.id].sort())
-    expect(TestPersistence.reads.get(first.id)).toBe(2)
+    // The unchanged session's cold read is reused on the retry; only the new one is read.
+    expect(TestPersistence.reads.get(first.id)).toBe(1)
     expect(TestPersistence.reads.get(added.id)).toBe(1)
   })
 
-  it('fails after one retry when persistence snapshots keep changing', async () => {
+  it('fails after the bounded retries when persistence snapshots keep changing', async () => {
     const durable = header('continuous-mutation')
     TestPersistence.reset([{ meta: durable, events: messageEvents('durable needle') }])
     const ctx = await liveContext()
@@ -1054,7 +1055,9 @@ describe('SQLite reconciliation and source lifecycle', () => {
 
     await expect(ctx.sessionQuery.searchSessions({ query: 'needle' }))
       .rejects.toThrow(expectCode('SESSION_QUERY_PERSISTENCE_FAILED'))
-    expect(lists).toBe(4)
+    expect(lists).toBe(8)
+    // Each retry saw a new revision, so each attempt reloaded the changed session.
+    expect(TestPersistence.reads.get(durable.id)).toBe(4)
   })
 
   it('retries if the persistence binding changes while live sessions are observed', async () => {

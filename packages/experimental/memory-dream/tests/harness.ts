@@ -59,10 +59,13 @@ export class ScriptedDreamAdapter extends LlmAdapter {
   private readonly steps: ScriptedStep[]
   private cursor = 0
   readonly started = Promise.withResolvers<boolean>()
+  /** Model window this route declares; omitted leaves the window unknown to the caller. */
+  readonly contextWindow: number | undefined
 
-  constructor(steps: readonly ScriptedStep[]) {
+  constructor(steps: readonly ScriptedStep[], contextWindow?: number) {
     super()
     this.steps = [...steps]
+    this.contextWindow = contextWindow
   }
 
   override async resolveModel(provider: string, model: string): Promise<LlmResolvedModelInfo> {
@@ -73,6 +76,7 @@ export class ScriptedDreamAdapter extends LlmAdapter {
       reasoning: {
         efforts: [{ id: brandString<ReasoningEffortId>('low'), name: 'Low' }],
       },
+      ...this.contextWindow === undefined ? {} : { context: { contextWindow: this.contextWindow } },
     }
   }
 

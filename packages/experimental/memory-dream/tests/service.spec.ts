@@ -36,6 +36,7 @@ describe('MemoryDreamService configuration & helpers', () => {
       maxSteps: 12,
       maxTokensPerStep: 4096,
       maxTotalTokens: 100_000,
+      robotMaxTotalTokens: 60_000,
     })
     const custom = resolveDreamLimits({ enabled: false, applyMode: 'report', maxSteps: 5 })
     expect(custom.enabled).toBe(false)
@@ -95,7 +96,8 @@ describe('four-phase agent consolidation', () => {
     expect(outcome.status).toBe('completed')
     expect(outcome.steps).toBe(3)
     expect(outcome.toolCalls).toBe(2)
-    expect(outcome.inputTokens).toBe(900)
+    // Uncached prompt tokens only: the first step's 50 cached reads are excluded.
+    expect(outcome.inputTokens).toBe(850)
     expect(outcome.outputTokens).toBe(130)
     expect(outcome.mutations).toHaveLength(1)
     expect(outcome.mutations[0]?.status).toBe('applied')
@@ -130,14 +132,106 @@ describe('four-phase agent consolidation', () => {
     expect(test.dream.getWorkspaceState(test.view).lastRunAt).toBe(0)
   })
 
-  it('refuses a step whose prompt cannot fit the remaining budget', async () => {
-    const adapter = new ScriptedDreamAdapter([{ text: 'never sent' }])
-    const test = await harness({ adapter, config: { provider: 'test', model: 'm', enabled: false, maxTotalTokens: 50 } })
+  it('refuses a step whose prompt cannot fit the model window', async () => {
+    // 500-token window against a system prompt and transcript far above it.
+    const adapter = new ScriptedDreamAdapter([{ text: 'never sent' }], 500)
+    const test = await harness({ adapter, config: { provider: 'test', model: 'm', enabled: false } })
     const outcome = await test.dream.run(test.session, test.view, { manual: true })
     expect(adapter.requests).toHaveLength(0)
     expect(outcome.status).toBe('completed')
     expect(outcome.steps).toBe(0)
-    expect(outcome.summary).toContain('before a step whose prompt would exceed the token budget')
+    expect(outcome.exhausted).toBe(true)
+    expect(outcome.summary).toContain('would not fit the model window')
+  })
+
+  it('keeps a run going when its transcript is re-sent as cached prefix reads', async () => {
+    // The old accounting charged every cached re-read: 5_000 cached tokens per step
+    // would have closed a 2_000-token budget after one step.
+    const adapter = new ScriptedDreamAdapter([
+      { toolCalls: [{ id: 'c1', name: 'dream_memory_overview', arguments: {} }], usage: { inputTokens: 200, outputTokens: 100, cacheReadTokens: 5000 } },
+      { toolCalls: [{ id: 'c2', name: 'dream_memory_overview', arguments: {} }], usage: { inputTokens: 200, outputTokens: 100, cacheReadTokens: 5200 } },
+      { text: 'Nothing left to merge.', usage: { inputTokens: 200, outputTokens: 100, cacheReadTokens: 5400 } },
+    ], 200_000)
+    const test = await harness({ adapter, config: { provider: 'test', model: 'm', enabled: false, maxTotalTokens: 2000 } })
+    const outcome = await test.dream.run(test.session, test.view, { manual: true })
+    expect(outcome.status).toBe('completed')
+    expect(outcome.steps).toBe(3)
+    expect(outcome.exhausted).toBeUndefined()
+    expect(outcome.inputTokens).toBe(600)
+    expect(outcome.outputTokens).toBe(300)
+  })
+
+  it('caps an agent namespace run by robotMaxTotalTokens even when maxTotalTokens is larger', async () => {
+    const adapter = new ScriptedDreamAdapter([
+      { toolCalls: [{ id: 'c1', name: 'dream_memory_overview', arguments: {} }], usage: { inputTokens: 1500, outputTokens: 600 } },
+      { text: 'Should not reach step 2' },
+    ])
+    const test = await harness({
+      adapter,
+      config: { provider: 'test', model: 'm', enabled: false, maxTotalTokens: 100_000, robotMaxTotalTokens: 2000 },
+    })
+    const robotView = { ...test.view, pathScoped: true }
+    const outcome = await test.dream.run(test.session, robotView, { manual: true })
+    expect(outcome.status).toBe('completed')
+    expect(outcome.steps).toBe(1)
+    expect(outcome.exhausted).toBe(true)
+    expect(adapter.requests).toHaveLength(1)
+  })
+
+  it('keeps the watermark and releases the cooldown when budget exhaustion applied no mutations', async () => {
+    const adapter = new ScriptedDreamAdapter([
+      { toolCalls: [{ id: 'c1', name: 'dream_memory_overview', arguments: {} }], usage: { inputTokens: 1500, outputTokens: 600 } },
+    ])
+    const test = await harness({ adapter, config: { provider: 'test', model: 'm', enabled: false, maxTotalTokens: 2000 } })
+    await seedEpisodes(test.memory, test.view, 3)
+
+    const outcome = await test.dream.run(test.session, test.view, { manual: true })
+    expect(outcome.status).toBe('completed')
+    expect(outcome.exhausted).toBe(true)
+    expect(outcome.mutations.filter(m => m.status === 'applied')).toHaveLength(0)
+
+    const state = test.dream.getWorkspaceState(test.view)
+    expect(state.watermark).toBe(0)
+    expect(state.lastRunAt).toBe(0)
+    expect(state.lastStatus).toBe('failed')
+    expect(state.lastSummary).toContain('watermark kept')
+    expect(state.lastMutations).toBe(0)
+    const lockPath = lockPathForKey(test.lockDir!, workspaceStateKey(test.view)!)
+    await expect(stat(lockPath)).rejects.toMatchObject({ code: 'ENOENT' })
+  })
+
+  it('keeps profile-only exhausted runs free of workspace state writes', async () => {
+    const adapter = new ScriptedDreamAdapter([
+      { toolCalls: [{ id: 'c1', name: 'dream_memory_overview', arguments: {} }], usage: { inputTokens: 1500, outputTokens: 600 } },
+    ])
+    const test = await harness({ adapter, config: { provider: 'test', model: 'm', enabled: false, maxTotalTokens: 2000 } })
+    const outcome = await test.dream.run(test.session, { owner: test.view.owner }, { manual: true })
+    expect(outcome.status).toBe('completed')
+    expect(outcome.exhausted).toBe(true)
+    expect(test.dream.getWorkspaceState({ owner: test.view.owner })).toEqual({ lastRunAt: 0, watermark: 0 })
+  })
+
+  it('advances the watermark when an exhausted run still applied mutations', async () => {
+    const adapter = new ScriptedDreamAdapter([
+      {
+        toolCalls: [{
+          id: 'c1',
+          name: 'dream_memory_save',
+          arguments: { scope: 'workspace', kind: 'fact', entity: 'ci', key: 'node', value: 'Requires Node 24.9+' },
+        }],
+        usage: { inputTokens: 1500, outputTokens: 600 },
+      },
+    ])
+    const test = await harness({ adapter, config: { provider: 'test', model: 'm', enabled: false, maxTotalTokens: 2000 } })
+    await seedEpisodes(test.memory, test.view, 2)
+    const outcome = await test.dream.run(test.session, test.view, { manual: true })
+    expect(outcome.status).toBe('completed')
+    expect(outcome.exhausted).toBe(true)
+    expect(outcome.mutations.filter(m => m.status === 'applied')).toHaveLength(1)
+    const state = test.dream.getWorkspaceState(test.view)
+    expect(state.lastStatus).toBe('partial')
+    expect(state.watermark).toBeGreaterThan(0)
+    expect(state.lastMutations).toBe(1)
   })
 
   it('marks a window partial and keeps the watermark at the unit boundary', async () => {
