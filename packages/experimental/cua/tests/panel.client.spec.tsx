@@ -3,7 +3,7 @@
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { bindSnapshotSelector, makeTranslate } from '@tomato/client-test-runtime'
 import { createSnapshotStore } from '@tomato/client-store'
-import type { CuaApplicationId, CuaApplicationState, CuaSystemPermissionState } from '../src/access-types.ts'
+import type { CuaApplicationId, CuaApplicationState, CuaLiveControlStatus, CuaSystemPermissionState } from '../src/access-types.ts'
 import type { ConfigFormSnapshot } from '@tomato/client-ui-settings/client'
 import { afterEach, expect, it, vi } from 'vitest'
 import { PermissionPanel, PermissionSetup, PermissionToast, type PermissionPanelProps } from '../src/client/PermissionPanel.tsx'
@@ -476,4 +476,86 @@ it.each([[true, true], [false, true], [false, false], [null, true]] as const)('o
       : sessionLocked ? en.windowsSetupBody : en.windowsCaptureUnavailable
     expect(screen.getByText(explanation)).toBeTruthy()
   } else expect(onDismiss).toHaveBeenCalledOnce()
+})
+
+it('renders macOS Microphone permission and saves CUA Live primary/fallback/reviewer/blocklist settings', async () => {
+  const f = fixture()
+  const liveSettings = createSnapshotStore<ConfigFormSnapshot<{
+    primaryProvider?: string
+    primaryModel?: string
+    fallbackRoutes?: Array<{ provider: string; model: string }>
+    reviewerProvider?: string
+    reviewerModel?: string
+    privacyBlocklist?: string[]
+  }>>({
+    status: 'ready',
+    value: {
+      primaryProvider: 'gemini-live',
+      primaryModel: 'gemini-2.5-flash-native-audio-preview',
+      fallbackRoutes: [{ provider: 'blueai', model: 'gemini-4-neon' }],
+      reviewerProvider: 'blueai',
+      reviewerModel: 'DeepSeek-V4.1-Flash-1017',
+      privacyBlocklist: ['com.1password.1password'],
+    },
+    base: {}, user: {}, revision: 1, writable: true,
+  })
+  const saveLiveSettings = vi.fn(async () => true)
+  f.publish({ ...observe({ ...value, system: { ...value.system, microphone: false } }) })
+  render(<PermissionPanel {...f.props}
+    useCuaLiveSettings={bindSnapshotSelector(liveSettings)}
+    saveLiveSettings={saveLiveSettings} />)
+
+  const micGroup = screen.getByRole('group', { name: en.microphone })
+  fireEvent.click(within(micGroup).getByRole('button', { name: en.request }))
+  expect(f.props.request).toHaveBeenCalledWith('microphone')
+
+  const liveSection = screen.getByRole('region', { name: en.liveTitle })
+  fireEvent.change(within(liveSection).getByLabelText(`${en.livePrimary} ${en.liveProviderPlaceholder}`), { target: { value: 'openai-realtime' } })
+  fireEvent.change(within(liveSection).getByLabelText(`${en.livePrimary} ${en.liveModelPlaceholder}`), { target: { value: 'gpt-realtime' } })
+  fireEvent.change(within(liveSection).getByLabelText(en.liveFallback), { target: { value: 'blueai/gpt-6.1-terra\ngemini-live/gemini-2.5-flash-native-audio-preview' } })
+  fireEvent.click(within(liveSection).getByRole('button', { name: en.liveSave }))
+
+  await waitFor(() => { expect(saveLiveSettings).toHaveBeenCalledOnce() })
+  expect(saveLiveSettings).toHaveBeenCalledWith({
+    primaryProvider: 'openai-realtime',
+    primaryModel: 'gpt-realtime',
+    fallbackRoutes: [
+      { provider: 'blueai', model: 'gpt-6.1-terra' },
+      { provider: 'gemini-live', model: 'gemini-2.5-flash-native-audio-preview' },
+    ],
+    reviewerProvider: 'blueai',
+    reviewerModel: 'DeepSeek-V4.1-Flash-1017',
+    privacyBlocklist: ['com.1password.1password'],
+  })
+  expect(within(liveSection).getByText(en.liveSaved)).toBeTruthy()
+})
+
+it('reports start and stop toggle failures on the CUA Live detail page', async () => {
+  const f = fixture()
+  const liveSettings = createSnapshotStore<ConfigFormSnapshot<Record<string, never>>>({
+    status: 'ready', value: {}, base: {}, user: {}, revision: 1, writable: true,
+  })
+  const liveStatus = createSnapshotStore<CuaLiveControlStatus>({
+    supported: true, active: false, degraded: false, preempted: false, muted: false, cursorSpeed: 1,
+  })
+  const toggleLive = vi.fn(async () => {})
+  f.publish(observe(value))
+  render(<PermissionPanel {...f.props}
+    useCuaLiveSettings={bindSnapshotSelector(liveSettings)}
+    saveLiveSettings={vi.fn(async () => true)}
+    useCuaLiveStatus={bindSnapshotSelector(liveStatus)}
+    toggleLive={toggleLive} />)
+
+  toggleLive.mockRejectedValueOnce(new Error('no route configured'))
+  fireEvent.click(screen.getByRole('button', { name: en.liveStart }))
+  await waitFor(() => {
+    expect(screen.getByRole('alert').textContent).toBe(en.liveStartFailed.replace('{message}', 'no route configured'))
+  })
+
+  act(() => { liveStatus.set({ ...liveStatus.getSnapshot(), active: true }) })
+  toggleLive.mockRejectedValueOnce(new Error('helper offline'))
+  fireEvent.click(screen.getByRole('button', { name: en.liveStop }))
+  await waitFor(() => {
+    expect(screen.getByRole('alert').textContent).toBe(en.liveStopFailed.replace('{message}', 'helper offline'))
+  })
 })

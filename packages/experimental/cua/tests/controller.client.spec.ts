@@ -22,6 +22,10 @@ function fixture() {
     revoke: vi.fn<CuaRemote['revoke']>(async () => ({ ok: true, value: undefined })),
     retryApproval: vi.fn<CuaRemote['retryApproval']>(async () => ({ ok: true, value: undefined })),
     enablePersistentPtc: vi.fn<CuaRemote['enablePersistentPtc']>(async () => ({ ok: true, value: undefined })),
+    liveStatus: vi.fn<CuaRemote['liveStatus']>(async () => ({ ok: true, value: { supported: false, active: false, degraded: false, preempted: false, muted: false, cursorSpeed: 1 } })),
+    liveStart: vi.fn<CuaRemote['liveStart']>(async () => ({ ok: true, value: { supported: true, active: true, degraded: false, preempted: false, muted: false, cursorSpeed: 1 } })),
+    liveStop: vi.fn<CuaRemote['liveStop']>(async () => ({ ok: true, value: { supported: true, active: false, degraded: false, preempted: false, muted: false, cursorSpeed: 1 } })),
+    liveToggle: vi.fn<CuaRemote['liveToggle']>(async () => ({ ok: true, value: { supported: true, active: true, degraded: false, preempted: false, muted: false, cursorSpeed: 1 } })),
   }
   let locale = 'zh'
   const controller = new PermissionController(actions, () => locale)

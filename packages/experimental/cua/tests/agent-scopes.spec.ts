@@ -402,3 +402,26 @@ it.each([
   expect(prompt?.includes('cua comes from that bridge and is not a preinstalled global')).toBe(runtime.retainsState)
   expect(prompt?.includes('var cua = connectCua(() => tools.cua);')).toBe(runtime.retainsState)
 })
+
+it('registers cua_task and the desktop-routing rule when a driver route is configured', async () => {
+  const { ctx, create } = await setup(['standard', 'ptc'])
+  const mounted = await ctx.plugin(provider, { driverProvider: 'blueai', driverModel: 'vision-model' })
+  const standard = await create('cua-task-standard', 'standard')
+  const ptc = await create('cua-task-ptc', 'ptc')
+  expect(ctx.tools.get('cua_task', standard.agent)).toBeDefined()
+  expect(ctx.tools.get('cua_task', ptc.agent)).toBeDefined()
+  expect(ctx.tools.schemas(standard.agent).map(tool => tool.name)).toEqual(expect.arrayContaining(['cua_run_code', 'cua_task']))
+  const prompt = (await cuaPrompts(ctx, standard.agent)).join('\n')
+  expect(prompt).toContain('cua_task')
+  expect(prompt).toContain('你来操作我的电脑')
+  expect(prompt).toContain('operate my computer')
+  expect(ctx.tools.get('cua_task', standard.agent)?.description).toContain('operate their computer')
+  await mounted.dispose()
+  expect(ctx.tools.get('cua_task', standard.agent)).toBeUndefined()
+  expect(ctx.tools.get('cua_task', ptc.agent)).toBeUndefined()
+})
+
+it('rejects a half-configured driver route at load', async () => {
+  const { ctx } = await setup()
+  await expect(ctx.plugin(provider, { driverProvider: 'blueai' })).rejects.toThrow(/driverProvider and driverModel/)
+})

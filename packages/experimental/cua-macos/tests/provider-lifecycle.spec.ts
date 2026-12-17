@@ -91,6 +91,7 @@ const config = {
   standaloneRunCode: CuaConfig({}).standaloneRunCode,
   helperPath: resolve('fixture-helper'), sourceSigning: 'ad-hoc', buildTimeoutMs: 300_000, timeoutMs: 10_000, connectTimeoutMs: 5000, screenshotTimeoutMs: 5000, axTimeoutMs: 3000, maxRequestBytes: 1024, maxResponseBytes: 4096, maxClipboardBytes: 8192, pasteReadTimeoutMs: 1000, maxAppMatches: 20,
   graceMs: 10, textEventIntervalMs: 8, maxClickHoldMs: 7000, maxElements: 64, maxDepth: 8, dragDurationMs: 200, dragSteps: 10,
+  driverMaxTurns: 20, driverMaxDurationMs: 120_000, driverMaxTokens: 60_000, driverMaxOutputTokens: 600, driverWindowWaitMs: 5000,
 } satisfies Omit<NativeProvider.Config, 'allowedApps'>
 
 const { helperPath: _helperPath, ...automaticConfig } = config
@@ -923,12 +924,12 @@ it('adds an installation-owned bridge URL when persistent PTC is available', asy
   expect(await text()).toContain(new URL('../../cua/lib/bridge.js', import.meta.url).href)
 })
 
-it('keeps Cordis loading until preparation succeeds and reports preparation failure through the fiber', async () => {
+it('registers the permission service when preparation fails so the Client reports it per section', async () => {
   const f = await setup()
   await f.provider.dispose()
   const ready: PromiseWithResolvers<string> = Promise.withResolvers()
   const entered: PromiseWithResolvers<void> = Promise.withResolvers()
-  onTestFinished(() => { ready.resolve(resolve('prepared-helper')) })
+  onTestFinished(() => { ready.resolve(resolve('unused-helper')) })
   native.prepare.mockReset().mockImplementation(() => { entered.resolve(); return ready.promise })
   await f.ctx.plugin(Loader)
   f.ctx.loader.builtins.cua = NativeProvider
@@ -936,12 +937,13 @@ it('keeps Cordis loading until preparation succeeds and reports preparation fail
   const provider = entry.fiber!
   await entered.promise
   expect(provider.state).toBe(FiberState.LOADING)
-  expect(f.ctx.tools.schemas().some(tool => tool.name === 'cua')).toBe(false)
-  const failed = expect(provider.await()).rejects.toThrow('compiler unavailable')
   ready.reject(new Error('compiler unavailable'))
-  await failed
-  expect(provider.state).toBe(FiberState.FAILED)
-  expect(f.ctx.tools.schemas().some(tool => tool.name === 'cua')).toBe(false)
+  await provider.await()
+  // The remote stays registered: an absent service fails every permission query
+  // with "Service is unavailable" instead of a readable, per-section failure.
+  expect(provider.state).toBe(FiberState.ACTIVE)
+  expect(f.ctx.get('cuaAccess') !== undefined).toBe(true)
+  expect(f.ctx.tools.schemas().some(tool => tool.name === 'cua')).toBe(true)
   expect(native.instances).toHaveLength(0)
 })
 

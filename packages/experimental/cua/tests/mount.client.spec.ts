@@ -11,11 +11,22 @@ import { expect, it, vi } from 'vitest'
 import type { PermissionFace } from '../src/client/controller.ts'
 import { mountCuaPermissions, inject } from '../src/client/mount.ts'
 import type { ApplicationApprovalProps } from '../src/client/ApplicationApproval.tsx'
+import type { CuaLiveLaunchFace, CuaLiveNoticeFace } from '../src/client/LiveLauncher.tsx'
 
 const contribution: TypertRemoteContribution = { package: '@tomato/cua', descriptors: [] }
 const value: CuaApplicationState & { system: CuaSystemPermissionState } = {
   system: { platform: 'darwin' as const, accessibility: false, screenRecording: false, helper: { pid: 9 }, parent: { pid: 8 } },
   allowedApps: [], blockedApps: [], persistentAvailable: true }
+
+function liveSettingsOf(value: Record<string, unknown>): asserts value is Record<string, unknown> & Pick<CuaLiveLaunchFace, 'toggleLive' | 'hooks'> {
+  assert(typeof value.toggleLive === 'function')
+  assert(typeof value.hooks === 'object' && value.hooks !== null)
+}
+
+function noticeFaceOf(value: Record<string, unknown>): asserts value is Record<string, unknown> & CuaLiveNoticeFace {
+  assert(typeof value.dismissLiveNotice === 'function')
+  assert(typeof value.hooks === 'object' && value.hooks !== null)
+}
 
 function actionsOf(value: Record<string, unknown>): asserts value is Record<string, unknown> & PermissionFace {
   assert(typeof value.refresh === 'function' && typeof value.request === 'function' && typeof value.openSettings === 'function')
@@ -46,7 +57,11 @@ async function fixture(fail = false) {
     .mockResolvedValue({ ok: true, value: { persistent: false, writable: true } })
   const preset = createSnapshotStore({ status: 'ready' as const, value: { default: 'standard' },
     base: {}, user: {}, revision: 1, writable: true })
+  const liveForm = createSnapshotStore({ status: 'ready' as const, value: {},
+    base: {}, user: {}, revision: 1, writable: true })
+  const mutateLive = vi.fn(async () => true)
   ctx.provide('configForms', { get: (namespace: string) => {
+    if (namespace === 'cua-live') return { ...liveForm, set: vi.fn(async () => true), mutate: mutateLive, unset: vi.fn(async () => true) }
     expect(namespace).toBe('agent-preset-registry')
     return { ...preset, set: setDefault }
   } })
@@ -58,19 +73,38 @@ async function fixture(fail = false) {
   const openSettings = vi.fn<() => Promise<RemoteResult<void>>>().mockResolvedValue({ ok: true, value: undefined })
   const revoke = vi.fn<() => Promise<RemoteResult<void>>>().mockResolvedValue({ ok: true, value: undefined })
   const retryApproval = vi.fn<() => Promise<RemoteResult<void>>>().mockResolvedValue({ ok: true, value: undefined })
+  const liveStatus = vi.fn<() => Promise<RemoteResult<import('../src/access-types.ts').CuaLiveControlStatus>>>()
+    .mockResolvedValue({ ok: true, value: {
+      supported: true, active: false, degraded: false, preempted: false, muted: false, cursorSpeed: 1,
+    } })
+  const liveStart = vi.fn<() => Promise<RemoteResult<import('../src/access-types.ts').CuaLiveControlStatus>>>()
+    .mockResolvedValue({ ok: true, value: {
+      supported: true, active: true, degraded: false, preempted: false, muted: false, cursorSpeed: 1,
+    } })
+  const liveStop = vi.fn<() => Promise<RemoteResult<import('../src/access-types.ts').CuaLiveControlStatus>>>()
+    .mockResolvedValue({ ok: true, value: {
+      supported: true, active: false, degraded: false, preempted: false, muted: false, cursorSpeed: 1,
+    } })
+  const liveToggle = vi.fn<() => Promise<RemoteResult<import('../src/access-types.ts').CuaLiveControlStatus>>>()
+    .mockResolvedValue({ ok: true, value: {
+      supported: true, active: true, degraded: false, preempted: false, muted: false, cursorSpeed: 1,
+    } })
   ctx.provide('remote.cuaAccess', {
     ptcConfiguration: runtimeConfiguration, enablePersistentPtc: setPersistent,
-    applications: status, systemStatus, applicationIcons, requestPermission, openSettings, revoke, retryApproval })
+    applications: status, systemStatus, applicationIcons, requestPermission, openSettings, revoke, retryApproval,
+    liveStatus, liveStart, liveStop, liveToggle })
   ctx.provide('locale', new LocaleRuntime(ctx))
   await ctx.plugin(SlotRegistry)
   ctx.slots.register({ name: 'root', children: {
     'plugins.bundle.activation': { kind: 'keyed', scope: 'root' },
     'plugins.bundle.config': { kind: 'keyed', scope: 'root' }, 'shell.overlay': { kind: 'list', scope: 'root' },
     'conversation.composer': { kind: 'chain', scope: 'session' },
+    'conversation.input.right': { kind: 'list', scope: 'session' },
   } } as never, () => null)
   if (fail) vi.spyOn(ctx.slots, 'inject').mockImplementationOnce(() => { throw new Error('slot unavailable') })
   return { ctx, changes, unmount, status, systemStatus, applicationIcons,
     requestPermission, openSettings, revoke, retryApproval, setDefault, setPersistent, runtimeConfiguration,
+    liveStatus, liveToggle,
   }
 }
 
@@ -84,6 +118,7 @@ it('withdraws the permission Remote and all controls with the optional plugin', 
     expect(select({ pendingInteraction: undefined })).toBeNull()
     const presentation = approval.inject!() as Pick<ApplicationApprovalProps, 'resolveText'>
     expect(presentation.resolveText({ en: 'Localized', zh: 'Localized' })).toBe('Localized')
+    expect(f.ctx.slots.entries('conversation.input.right')).toHaveLength(0)
     const entry = f.ctx.slots.entries('plugins.bundle.config')[0]!
     const actions = entry.inject!()
     actionsOf(actions)
@@ -211,4 +246,51 @@ it('resumes queries when a management operation settles without a mounted permis
     f.changes.set(false)
     expect(f.status).toHaveBeenCalledOnce()
   } finally { await f.ctx.fiber.dispose() }
+})
+
+
+it('toggles CUA Live through the settings face and refreshes its status on failure', async () => {
+  const f = await fixture()
+  try {
+    await f.ctx.plugin({ inject: [...inject], apply: ctx => mountCuaPermissions(ctx, contribution) })
+    const settings = f.ctx.slots.entries('plugins.bundle.config')[0]!.inject!()
+    liveSettingsOf(settings)
+    const notice = f.ctx.slots.entries('shell.overlay').find(entry => entry.options.id === 'cua-live-notice')!.inject!()
+    noticeFaceOf(notice)
+    expect(notice.hooks.cuaLiveNotice.getSnapshot()).toBeNull()
+    await vi.waitFor(() => { expect(f.liveStatus).toHaveBeenCalledTimes(1) })
+    f.liveToggle.mockResolvedValueOnce({ ok: false, error: new RemoteError('gateway/internal', 'No CUA Live primary or fallback model route is configured', {}) })
+    await expect(settings.toggleLive('session-1')).rejects.toThrow('No CUA Live primary or fallback model route is configured')
+    await settings.toggleLive('session-1')
+    expect(notice.hooks.cuaLiveNotice.getSnapshot()).toBeNull()
+    expect(settings.hooks.cuaLiveStatus.getSnapshot().active).toBe(true)
+  } finally { await f.ctx.fiber.dispose() }
+})
+
+it('surfaces Desktop shortcut failures and clears the notice on the next successful toggle', async () => {
+  let toggle: (() => void) | undefined
+  const unsubscribe = vi.fn()
+  vi.stubGlobal('tomatoDesktop', {
+    cuaLive: { subscribeToggle: (cb: () => void) => { toggle = cb; return unsubscribe } },
+  })
+  const f = await fixture()
+  try {
+    await f.ctx.plugin({ inject: [...inject], apply: ctx => mountCuaPermissions(ctx, contribution) })
+    expect(toggle).toBeTypeOf('function')
+    const notice = f.ctx.slots.entries('shell.overlay').find(entry => entry.options.id === 'cua-live-notice')!.inject!()
+    noticeFaceOf(notice)
+    f.liveToggle.mockResolvedValueOnce({ ok: false, error: new RemoteError('gateway/internal', 'No CUA Live primary or fallback model route is configured', {}) })
+    toggle!()
+    await vi.waitFor(() => {
+      expect(notice.hooks.cuaLiveNotice.getSnapshot()).toMatchObject({
+        operation: 'start', message: 'No CUA Live primary or fallback model route is configured',
+      })
+    })
+    toggle!()
+    await vi.waitFor(() => { expect(notice.hooks.cuaLiveNotice.getSnapshot()).toBeNull() })
+  } finally {
+    await f.ctx.fiber.dispose()
+    vi.unstubAllGlobals()
+  }
+  expect(unsubscribe).toHaveBeenCalledOnce()
 })
