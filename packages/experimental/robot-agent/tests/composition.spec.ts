@@ -62,6 +62,8 @@ describe('robot agent preset composition', () => {
       ctx.provide('shell', { sandboxMode: undefined } as never)
       ctx.provide('shellEnv', {} as never)
       ctx.provide('workingDirectory', {} as never)
+      ctx.provide('subprocess', {} as never)
+      ctx.provide('sessionQuery', {} as never)
       ctx.provide('web', { searchReady: () => false, fetchReady: () => false } as never)
       ctx.tools.register(tool('read'))
       ctx.tools.register(tool('grep'))
@@ -83,7 +85,7 @@ describe('robot agent preset composition', () => {
       // The baseline rows activate asynchronously; resolving the preset awaits
       // the mounted tree before the catalog is read.
       expect(ctx.tools.definitions(scopeOf(scope.ctx)).map(definition => definition.name).sort())
-        .toEqual(['edit', SHELL, 'read', 'skill', 'web_fetch', 'web_search', 'write'].sort())
+        .toEqual(['edit', SHELL, 'read', 'glob', 'grep', 'skill', 'todo_write', 'web_fetch', 'web_search', 'write', 'session_search', 'session_event_search', 'session_trace', 'session_event_trace', 'session_event_read'].sort())
       await scope.dispose()
     } finally {
       await ctx.fiber.dispose()

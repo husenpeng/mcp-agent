@@ -57,15 +57,30 @@ async function bench() {
   ctx.provide('shell', { sandboxMode: undefined } as never)
   ctx.provide('shellEnv', {} as never)
   ctx.provide('web', { searchReady: () => false, fetchReady: () => false } as never)
+  // The robot preset's compaction and instruction rows read these providers at
+  // registration; the scripted model finishes in one short turn, so the bench
+  // states them instead of mounting the real token meter and command registry.
+  ctx.provide('tokenMeter', {} as never)
+  ctx.provide('commands', { register: () => () => {} } as never)
   // The robot preset names its row by package. The Loader would import the built
   // lib, so the row resolves to the source module this test imports; a preset row
   // reaches the module loader through import() alone.
+  // Every row the robot preset mounts, resolved to its real module; the Loader
+  // would import the built lib, so these rows resolve to the sources under test.
+  const presetRows: Record<string, () => Promise<unknown>> = {
+    '@tomato/robot-agent': async () => RobotAgent,
+    '@tomato/compaction-basic': () => import('@tomato/compaction-basic'),
+    '@tomato/command-compact': () => import('@tomato/command-compact'),
+    '@tomato/compaction-tool-result-pruner': () => import('@tomato/compaction-tool-result-pruner'),
+    '@tomato/agent-instructions': () => import('@tomato/agent-instructions'),
+  }
   const importer: ModuleLoaderV1 = {
     version: 'v1',
     loadCache: new Map() as ModuleLoaderV1['loadCache'],
     import: async (specifier: string) => {
-      if (specifier !== '@tomato/robot-agent') throw new Error(`unexpected preset row ${specifier}`)
-      return RobotAgent
+      const load = presetRows[specifier]
+      if (load === undefined) throw new Error(`unexpected preset row ${specifier}`)
+      return await load() as never
     },
     register: () => { throw new Error('a preset row registers no loader hook') },
     getModuleJobForImport: () => { throw new Error('a preset row imports its module directly') },

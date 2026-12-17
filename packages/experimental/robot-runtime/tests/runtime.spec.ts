@@ -16,7 +16,7 @@ import { DomainFacility } from '@tomato/storage-domain'
 import { describe, expect, it } from 'vitest'
 import { MemoryMediaPool, MemoryStorageBackend } from '../../../storage/storage-domain/tests/helpers/memory-backend.ts'
 import { apply, inject, name } from '../src/index.ts'
-import { ROBOT_COMPACTION_GROUP } from '../src/composition.ts'
+import { ROBOT_COMPACTION_GROUP, ROBOT_INSTRUCTION_ROW } from '../src/composition.ts'
 
 
 
@@ -42,7 +42,7 @@ const BASE = {
     maxConcurrentRuns: 1,
   },
   capability: {
-    tools: { allow: ['grep'], deny: ['todo_write'] },
+    tools: { allow: ['grep'], deny: ['custom_denied'] },
     mcpServers: [] as string[],
     plugins: [] as string[],
     skills: [] as string[],
@@ -364,11 +364,12 @@ describe('robot runtime', () => {
       expect(test.presetRegistrations).toHaveLength(1)
       expect(test.presetRegistrations[0]?.id).toMatch(/^robot:/)
       expect(test.presetRegistrations[0]?.hidden).toBe(true)
-      expect(test.presetRegistrations[0]?.config).toMatchObject({ allow: ['grep', 'mcp__github__create_issue'], deny: ['todo_write'] })
+      expect(test.presetRegistrations[0]?.config).toMatchObject({ allow: ['grep', 'mcp__github__create_issue'], deny: ['custom_denied'] })
       // Every robot preset composes the compaction group beside its capability baseline.
       expect(test.presetRegistrations[0]?.rows).toEqual([
         expect.objectContaining({ name: '@tomato/robot-agent' }),
         ROBOT_COMPACTION_GROUP,
+        ROBOT_INSTRUCTION_ROW,
       ])
     } finally {
       await test.ctx.fiber.dispose()
@@ -383,7 +384,7 @@ describe('robot runtime', () => {
     try {
       const run = await startRun(test.ctx.robots)
       await expect(waitForRun(test.ctx.robots, run.id)).resolves.toMatchObject({ state: 'succeeded' })
-      expect(presetConfigOf(test)).toMatchObject({ allow: ['grep'], deny: ['todo_write'] })
+      expect(presetConfigOf(test)).toMatchObject({ allow: ['grep'], deny: ['custom_denied'] })
     } finally {
       await test.ctx.fiber.dispose()
     }
@@ -476,7 +477,7 @@ describe('robot runtime', () => {
     try {
       const run = await startRun(test.ctx.robots, spec)
       await expect(waitForRun(test.ctx.robots, run.id)).resolves.toMatchObject({ state: 'succeeded' })
-      expect(presetConfigOf(test)).toMatchObject({ allow: ['read', 'bash', 'mcp__github__create_issue'], deny: ['todo_write'] })
+      expect(presetConfigOf(test)).toMatchObject({ allow: ['read', 'bash', 'mcp__github__create_issue'], deny: ['custom_denied'] })
     } finally {
       await test.ctx.fiber.dispose()
     }
@@ -489,7 +490,7 @@ describe('robot runtime', () => {
     try {
       const run = await startRun(test.ctx.robots, spec)
       await expect(waitForRun(test.ctx.robots, run.id)).resolves.toMatchObject({ state: 'succeeded' })
-      expect(presetConfigOf(test)).toMatchObject({ deny: ['todo_write'] })
+      expect(presetConfigOf(test)).toMatchObject({ deny: ['custom_denied'] })
       expect(presetConfigOf(test).allow).toBeUndefined()
     } finally {
       await test.ctx.fiber.dispose()
@@ -498,7 +499,7 @@ describe('robot runtime', () => {
 
   it('keeps the baseline capabilities out of a tool filter that names them', async () => {
     const spec = copy()
-    spec.capability.tools = { allow: ['read', 'grep'], deny: ['bash', 'web_fetch', 'todo_write'] }
+    spec.capability.tools = { allow: ['read', 'grep'], deny: ['bash', 'web_fetch', 'custom_denied'] }
     const test = await bench(completedText('reviewed'), {
       tools: [{ name: 'grep' }, { name: 'read' }, { name: 'bash' }],
     })
@@ -507,7 +508,41 @@ describe('robot runtime', () => {
       await expect(waitForRun(test.ctx.robots, run.id)).resolves.toMatchObject({ state: 'succeeded' })
       // The preset mounts the baseline itself, so only the rest of the catalog
       // stays filterable.
-      expect(presetConfigOf(test)).toMatchObject({ allow: ['grep'], deny: ['todo_write'] })
+      expect(presetConfigOf(test)).toMatchObject({ allow: ['grep'], deny: ['custom_denied'] })
+    } finally {
+      await test.ctx.fiber.dispose()
+    }
+  })
+
+  it('keeps the memory tools beside a narrowed allow list', async () => {
+    const spec = copy()
+    spec.capability.tools = { allow: ['grep'], deny: [] }
+    const test = await bench(completedText('reviewed'), {
+      tools: [{ name: 'grep' }, { name: 'memory_search' }, { name: 'memory_write' }],
+    })
+    try {
+      const run = await startRun(test.ctx.robots, spec)
+      await expect(waitForRun(test.ctx.robots, run.id)).resolves.toMatchObject({ state: 'succeeded' })
+      // Memory is a robot-wide capability, so a narrowed catalog keeps its tools.
+      expect(presetConfigOf(test)).toMatchObject({ allow: ['grep', 'memory_search', 'memory_write'], deny: [] })
+    } finally {
+      await test.ctx.fiber.dispose()
+    }
+  })
+
+  it('turns the memory tools off only when the specification disables memory', async () => {
+    const spec: RobotSpec = {
+      ...copy(),
+      memory: { enabled: false, read: [], write: [], recall: 'none' },
+      capability: { ...copy().capability, tools: { allow: ['grep'], deny: [] } },
+    }
+    const test = await bench(completedText('reviewed'), {
+      tools: [{ name: 'grep' }, { name: 'memory_search' }, { name: 'memory_write' }],
+    })
+    try {
+      const run = await startRun(test.ctx.robots, spec)
+      await expect(waitForRun(test.ctx.robots, run.id)).resolves.toMatchObject({ state: 'succeeded' })
+      expect(presetConfigOf(test)).toMatchObject({ allow: ['grep'], deny: ['memory_search', 'memory_write'] })
     } finally {
       await test.ctx.fiber.dispose()
     }
@@ -577,7 +612,7 @@ describe('robot runtime', () => {
       const run = await startRun(test.ctx.robots)
       await expect(waitForRun(test.ctx.robots, run.id)).resolves.toMatchObject({ state: 'succeeded', output: 'reviewed' })
       await waitUntil(() => test.disposed() === 1)
-      expect(presetConfigOf(test)).toMatchObject({ allow: ['grep'], deny: ['todo_write'] })
+      expect(presetConfigOf(test)).toMatchObject({ allow: ['grep'], deny: ['custom_denied'] })
       expect(presetConfigOf(test).promptText).toContain('## Robot mission\nReview changes')
       expect(test.presets).toEqual([])
       expect(test.created[0]?.meta).toEqual({ cwd: '/tmp/workspace', agentPreset: expect.stringMatching(/^robot:/) as string })
@@ -786,12 +821,12 @@ describe('robot runtime', () => {
 
   it('applies a deny-only tool filter and the permission preset', async () => {
     const spec = copy()
-    spec.capability.tools = { allow: [], deny: ['todo_write'] }
+    spec.capability.tools = { allow: [], deny: ['custom_denied'] }
     const test = await bench(completedText('reviewed'), { withPresets: true })
     try {
       const run = await startRun(test.ctx.robots, spec)
       await expect(waitForRun(test.ctx.robots, run.id)).resolves.toMatchObject({ state: 'succeeded' })
-      expect(presetConfigOf(test)).toMatchObject({ deny: ['todo_write'] })
+      expect(presetConfigOf(test)).toMatchObject({ deny: ['custom_denied'] })
       expect(presetConfigOf(test).allow).toBeUndefined()
       expect(test.presets).toEqual([[test.created[0]?.sessionId, 'workspace-write']])
     } finally {

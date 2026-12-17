@@ -126,6 +126,53 @@ describe('robot agent preset child', () => {
     }
   })
 
+  it('mounts goal, todo, and subagent baseline tools when host services are present', async () => {
+    const test = await bench()
+    const commands: string[] = []
+    const projections: string[] = []
+    const providers = new Map<string, { name: string; inheritsParentContext: boolean; capabilities: Record<string, boolean> }>([
+      ['spawn', { name: 'spawn', inheritsParentContext: false, capabilities: { agentOptions: true, agentPreset: true, outputSchema: true, depthLimit: true } }],
+      ['fork', { name: 'fork', inheritsParentContext: true, capabilities: { agentOptions: false, agentPreset: false, outputSchema: false, depthLimit: true } }],
+    ])
+    test.ctx.provide('subprocess', {} as never)
+    test.ctx.provide('sessionQuery', {} as never)
+    test.ctx.provide('goals', {} as never)
+    test.ctx.provide('commands', {
+      register: (definition: { readonly name: string }) => { commands.push(definition.name); return () => {} },
+    } as never)
+    test.ctx.provide('sessionProjections', {
+      register: async (definition: { readonly key: string }) => {
+        projections.push(definition.key)
+        return { stateOf: () => null, dispose: () => {} }
+      },
+    } as never)
+    test.ctx.provide('subagents', {
+      getProvider: (providerName: string) => providers.get(providerName),
+      resolveMaxDepth: () => 1,
+    } as never)
+    try {
+      await test.ctx.plugin({ name, inject, apply }, config())
+      await settle()
+      expect(commands).toContain('goal')
+      expect(projections).toContain('todos')
+      expect(test.registered).toEqual(expect.arrayContaining([
+        'get_goal',
+        'create_goal',
+        'update_goal',
+        'todo_write',
+        'subagent',
+        'subagent_fork',
+        'send_message',
+        'list_agents',
+        'wait_agent',
+        'list_subagent_models',
+      ]))
+      expect(test.registered).not.toContain('interrupt_agent')
+    } finally {
+      await test.ctx.fiber.dispose()
+    }
+  })
+
   it('requires a non-empty robot id and prompt text', () => {
     expect(() => Config(config({ robotId: '' }))).toThrow()
     expect(() => Config(config({ promptText: '' }))).toThrow()

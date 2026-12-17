@@ -112,7 +112,7 @@ describe('robot preset model requests', () => {
       expect(adapter.requests).toHaveLength(2)
       for (const request of adapter.requests) {
         expect(request.tools?.map(tool => tool.name).sort())
-          .toEqual([SHELL, 'edit', 'grep', 'read', 'skill', 'write'].sort())
+          .toEqual([SHELL, 'edit', 'glob', 'grep', 'read', 'skill', 'todo_write', 'write'].sort())
         expect(request.tools?.find(tool => tool.name === SHELL)?.parameters).toHaveProperty('properties.command')
       }
       const [first, second] = adapter.requests
