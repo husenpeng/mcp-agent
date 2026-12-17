@@ -11,9 +11,11 @@ import XCTest
 
 final class ComposerLayoutTests: XCTestCase {
     /// Launch pinned to one fixture conversation, paired against the test Host.
-    /// - Parameter sessionId: the fixture Session to pin, `s2` by default.
+    /// - Parameters:
+    ///   - sessionId: the fixture Session to pin, `s2` by default.
+    ///   - extraArguments: further launch arguments this test needs.
     /// - Returns: the launched application.
-    private func launch(_ sessionId: String = "s2") throws -> XCUIApplication {
+    private func launch(_ sessionId: String = "s2", extraArguments: [String] = []) throws -> XCUIApplication {
         guard let host = ProcessInfo.processInfo.environment["TOMATO_UITEST_HOST"], !host.isEmpty else {
             throw XCTSkip("TOMATO_UITEST_HOST is not set")
         }
@@ -26,7 +28,7 @@ final class ComposerLayoutTests: XCTestCase {
             // measure.
             "-TOMATO_OPEN_URL", "tomato://sessions",
             "-TOMATO_CHAT_FIXTURE", sessionId,
-        ]
+        ] + extraArguments
         app.launch()
         return app
     }
@@ -123,6 +125,32 @@ final class ComposerLayoutTests: XCTestCase {
             before.minY,
             accuracy: 8,
             "the grown dock moved the conversation up by \(before.minY - first.frame.minY) pt"
+        )
+    }
+
+    /// Typing must leave the input line above the keyboard. The screen places
+    /// the dock from the keyboard's own frame, so a 300 pt keyboard over the
+    /// window lifts the dock's bottom edge to that keyboard's top edge.
+    func testDockStaysAboveTheKeyboard() throws {
+        let app = try launch(extraArguments: ["-TOMATO_FAKE_KEYBOARD", "300"])
+        let field = app.descendants(matching: .any)["composer.input"]
+        XCTAssertTrue(field.waitForExistence(timeout: 20), "the composer did not open")
+        field.tap()
+        Thread.sleep(forTimeInterval: 2.5)
+        attach(app, "键盘上方")
+
+        let send = app.buttons["composer.send"]
+        XCTAssertTrue(send.exists, "the dock lost its send control")
+        let keyboardTop = app.windows.firstMatch.frame.maxY - 300
+        XCTAssertLessThanOrEqual(
+            send.frame.maxY,
+            keyboardTop,
+            "the dock's action sat under the keyboard: \(send.frame.maxY) vs keyboard top \(keyboardTop)"
+        )
+        XCTAssertGreaterThan(
+            send.frame.maxY,
+            keyboardTop - 60,
+            "the dock did not rise to the keyboard: \(send.frame.maxY) vs keyboard top \(keyboardTop)"
         )
     }
 
