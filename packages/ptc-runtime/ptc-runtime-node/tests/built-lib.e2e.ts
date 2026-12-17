@@ -1,5 +1,5 @@
 import { existsSync } from 'node:fs'
-import { copyFile, mkdtemp, rm } from 'node:fs/promises'
+import { copyFile, mkdir, mkdtemp, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -80,5 +80,42 @@ describe.skipIf(!built)('built lib real load path (plain node)', () => {
       env: [],
     })
     expect(result.output).toContainEqual({ type: 'text', text: 'halfway 42\n' })
+  })
+
+  it('starts the worker from the bootstrap the packaged shell names, not from patchable config', async () => {
+    const directory = await mkdtemp(join(tmpdir(), 'tomato-packaged-bootstrap-'))
+    onTestFinished(async () => { await rm(directory, { recursive: true, force: true }) })
+    const bootstrap = join(directory, 'runtime', 'ptc', 'process.mjs')
+    await mkdir(join(directory, 'runtime', 'ptc'), { recursive: true })
+    await copyFile(join(pkgDir, 'lib/process.js'), bootstrap)
+    // A profile patch replaces this entry's entire config, so the deployment-named
+    // bootstrap is the only one a sealed archive can still load.
+    const script = `
+      process.env.TOMATO_PTC_BOOTSTRAP = ${JSON.stringify(bootstrap)}
+      const { Context } = await import('@tomato/cordis')
+      const { NodePtcRuntime } = await import('@tomato/ptc-runtime-node')
+      const ctx = new Context()
+      for (const name of ['session-projection', 'fs-local', 'subprocess-local', 'sandbox-local']) {
+        const plugin = await import('@tomato/' + name)
+        await ctx.plugin(plugin.default, {})
+      }
+      const { default: SandboxPolicy } = await import('@tomato/sandbox-policy')
+      await ctx.plugin(SandboxPolicy, { mode: 'read-only' })
+      await ctx.plugin(NodePtcRuntime, { executionMode: 'per-call' })
+      const result = await ctx.ptcRuntime.run(ctx.ptcRuntime.resolve({
+        program: 'const { argv } = await import("node:process"); return argv[1]',
+        bindings: [{ global: 'tools', functions: { ping: async () => 'pong' } }],
+      }))
+      await ctx.fiber.dispose()
+      console.log(JSON.stringify(result))
+    `
+    const resultProcess = await execa(process.execPath, ['--input-type=module', '-e', script], {
+      cwd: pkgDir, stdin: 'ignore', timeout: 55_000, killSignal: 'SIGKILL', reject: false,
+    })
+    expect(resultProcess.timedOut).toBe(false)
+    expect(resultProcess.exitCode, resultProcess.stderr).toBe(0)
+    const result = JSON.parse(resultProcess.stdout.trim().split('\n').at(-1) ?? '') as { value?: unknown; error?: unknown }
+    expect(result.error).toBeUndefined()
+    expect(result.value).toBe(bootstrap)
   })
 })

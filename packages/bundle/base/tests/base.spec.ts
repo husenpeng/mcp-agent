@@ -46,6 +46,10 @@ describe('@tomato/base bundle', () => {
     expect(rows.find(row => row.id === 'web')?.config).toMatchObject({ fetchProviders: ['company', 'http'] })
     expect(rows.find(row => row.id === 'web-fetch-http')).toBeDefined()
     expect(rows.find(row => row.id === 'tool-web')?.config).toMatchObject({ fetch: true })
+    // The packaged program-worker bootstrap belongs to the provider's own environment: as
+    // patchable config, any profile patch that replaces this entry drops the only file a
+    // sealed archive cannot load, and every tool call fails to start.
+    expect(rows.find(row => row.id === 'ptc-runtime')?.config).toBeUndefined()
     expect(manifest.dependencies).not.toHaveProperty('@tomato/subagent-codex')
     expect(manifest.dependencies).not.toHaveProperty('@tomato/subagent-claude-code')
     expect(manifest.dependencies).toHaveProperty('@tomato/web-fetch-http')

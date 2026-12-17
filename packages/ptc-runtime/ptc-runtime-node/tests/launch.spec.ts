@@ -34,6 +34,23 @@ it('resolves the local carrier once while preserving an explicit remote script c
   expect(resolveLaunch()).toEqual({ kind: 'node-script', executable: process.execPath })
 })
 
+it('takes the packaged bootstrap the shell names and keeps an explicit choice', () => {
+  const prior = process.env.TOMATO_PTC_BOOTSTRAP
+  try {
+    process.env.TOMATO_PTC_BOOTSTRAP = '/app/Contents/Resources/runtime/ptc/process.mjs'
+    expect(resolveLaunch()).toEqual({
+      kind: 'node-script',
+      executable: process.execPath,
+      bootstrapPath: '/app/Contents/Resources/runtime/ptc/process.mjs',
+    })
+    expect(resolveLaunch({ kind: 'embedded', executable: '/remote/helper' }))
+      .toEqual({ kind: 'embedded', executable: '/remote/helper' })
+  } finally {
+    if (prior === undefined) delete process.env.TOMATO_PTC_BOOTSTRAP
+    else process.env.TOMATO_PTC_BOOTSTRAP = prior
+  }
+})
+
 it('selects embedded and script bootstrap arguments', () => {
   expect(bootstrapArgs(noMapping, { kind: 'embedded', executable: '/remote/helper' }, 2048))
     .toEqual(['2048'])
