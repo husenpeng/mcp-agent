@@ -13,6 +13,7 @@ import SystemPrompt from '@tomato/system-prompt'
 import ToolRuntime from '@tomato/tools'
 import McpResources from '@tomato/mcp-resources'
 import { ToolCallId } from '@tomato/llm'
+import { credentialRef } from '@tomato/credentials'
 import { TestCredentials } from './credential-fixture.ts'
 import type { Config } from '@tomato/mcp-client'
 
@@ -233,6 +234,24 @@ describe('reconnect supervisor', () => {
         expect(result.error.message).toContain('transport rejected [redacted]')
         expect(result.error.message).not.toContain('private-token')
       }
+    } finally {
+      await handle.dispose()
+    }
+  })
+
+  it('connects once the referenced credential arrives after a startup that lacked it', async () => {
+    await ctx.plugin(TestCredentials)
+    const config = { ...stdioConfig({ enabled: false }), env: { TOKEN: '${credential:MCP_TOKEN}' }, expandTemplates: true }
+    const handle = startConnection(ctx, config, resolveReconnectPolicy(config.reconnect, 'test'), new McpStatusCell(() => {}))
+    try {
+      const outcome = await handle.ready
+      const rejected = outcome.error instanceof Error ? outcome.error.message : String(outcome.error)
+      expect(rejected).toContain('credential "MCP_TOKEN" is not configured')
+      expect(mockConnect).not.toHaveBeenCalled()
+      ;(ctx.credentials as TestCredentials).values.set('MCP_TOKEN', 'secret')
+      ctx.emit('credentials/reference-updated', credentialRef('MCP_TOKEN'))
+      await sleep(30)
+      expect(mockConnect).toHaveBeenCalledTimes(1)
     } finally {
       await handle.dispose()
     }
