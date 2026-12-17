@@ -133,7 +133,7 @@ declare module '@tomato/cordis' {
 }
 
 export const name = 'experimental-tool-memory'
-export const inject = ['memory', 'tools', 'agents', 'commands', 'sessionProjections', 'llm']
+export const inject = ['memory', 'tools', 'agents', 'commands', 'sessionProjections', 'llm', 'sessions']
 
 /** Plugin record announcing the candidates that now need a decision. */
 export const PLUGIN_RECORD_CANDIDATES = 'plugin:tool-memory/candidates'
@@ -2168,7 +2168,9 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
 
   ctx.on('session/event', (session, event) => {
     if (event.type !== 'turn/end') return
-    void startFailureLessons(session)
+    void startFailureLessons(session).catch((error: unknown) => {
+      ctx.logger.warn(`experimental-tool-memory: recording failure lessons failed: ${error instanceof Error ? error.message : String(error)}`)
+    })
     startPromotion(session)
     void announceDueCandidates(session, event.data.turn)
   })
@@ -2318,7 +2320,12 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
         ctx.logger.warn(`experimental-tool-memory: promoting a pitfall failed: ${error instanceof Error ? error.message : String(error)}`)
       }
     }
-    if (outcomes.length > 0) appendPluginRecord(session, 'plugin:tool-memory/promotion', { records: outcomes })
+    if (outcomes.length === 0) return
+    if (ctx.sessions.get(session.id) !== session) {
+      ctx.logger.warn(`experimental-tool-memory: skipped promotion record for a disposed session: ${session.id}`)
+      return
+    }
+    appendPluginRecord(session, 'plugin:tool-memory/promotion', { records: outcomes })
   }
 
   ctx.effect(() => () => Promise.allSettled([...promotionOperations]).then(() => {}))

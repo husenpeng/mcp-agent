@@ -51,6 +51,20 @@ function plainConfig(config: object): Record<string, unknown> {
   return plain
 }
 
+/** One plain object, or undefined for every other JSON value. */
+function recordOf(value: unknown): Record<string, unknown> | undefined {
+  return typeof value === 'object' && value !== null && !Array.isArray(value)
+    ? value as Record<string, unknown>
+    : undefined
+}
+
+/** Model-facing description of one registered tool parameter, when its schema states one. */
+function parameterDescription(ctx: Context, tool: string, parameter: string): string | undefined {
+  const properties = recordOf(recordOf(ctx.tools.get(tool)?.parameters)?.['properties'])
+  const description = recordOf(properties?.[parameter])?.['description']
+  return typeof description === 'string' ? description : undefined
+}
+
 declare module '@tomato/llm' {
   interface MessageSourceMap {
     'memory-test': { kind: 'memory-test' } & ContextFormed
@@ -124,6 +138,7 @@ async function harness(
   config: Parameters<typeof memoryTools.Config>[0] = {},
   pool = new MemoryMediaPool(),
   model: ExpansionModel = new ExpansionModel(),
+  memoryConfig: Parameters<typeof MemoryService.Config>[0] = {},
 ): Promise<Harness> {
   const workspace = await mkdtemp(join(tmpdir(), 'tomato-memory-tools-'))
   directories.push(workspace)
@@ -147,7 +162,7 @@ async function harness(
   })
   await ctx.plugin(LlmRuntime)
   ctx.effect(() => ctx.llm.registerAdapter(['mock'], model))
-  await ctx.plugin(MemoryService, {})
+  await ctx.plugin(MemoryService, memoryConfig)
   const fiber = await ctx.plugin(memoryTools, config)
   const canonical = await realpath(workspace)
   return {
@@ -179,15 +194,10 @@ interface Live {
   readonly session: Session
 }
 
-/** Register one live agent whose Session belongs to the workspace, optionally as a delegated child. */
-async function live(test: Harness, options: { cwd?: string | null; owner?: Agent; model?: undefined } = {}): Promise<Live> {
-  const cwd = options.cwd === undefined ? test.workspace : options.cwd
-  const session = test.ctx.sessions.create(
-    SessionId(`memory-${Math.random()}`),
-    cwd === null ? {} : { meta: { cwd } },
-  )
+/** Create one loop-less Agent stub around a Session. */
+function agentStub(session: Session, options: { model?: undefined } = {}): Agent {
   let status: AgentStatus = 'running'
-  const agent: Agent = {
+  return {
     id: session.id,
     options: {},
     session,
@@ -203,9 +213,29 @@ async function live(test: Harness, options: { cwd?: string | null; owner?: Agent
     runMaintenance: task => task(new AbortController().signal),
     whenIdle: () => Promise.resolve(),
   }
+}
+
+/** Register one live agent whose Session belongs to the workspace, optionally as a delegated child. */
+async function live(test: Harness, options: { cwd?: string | null; owner?: Agent; model?: undefined } = {}): Promise<Live> {
+  const cwd = options.cwd === undefined ? test.workspace : options.cwd
+  const session = test.ctx.sessions.create(
+    SessionId(`memory-${Math.random()}`),
+    cwd === null ? {} : { meta: { cwd } },
+  )
+  const agent = agentStub(session, options)
   if (options.owner === undefined) await test.ctx.agents.register(agent)
   else test.ctx.agents.enter(agent, options.owner)
   return { agent, session }
+}
+
+/** Register one live agent whose Session can be detached from the store during the test. */
+async function liveDetachable(test: Harness): Promise<Live & { detach(): Promise<void> }> {
+  const session = test.ctx.sessions.prepare(SessionId(`memory-${Math.random()}`), { meta: { cwd: test.workspace } })
+  const detach = test.ctx.effect(() => test.ctx.sessions.enter(session))
+  test.ctx.sessions.announce(session)
+  const agent = agentStub(session)
+  await test.ctx.agents.register(agent)
+  return { agent, session, detach: async () => { await detach() } }
 }
 
 let turns = 0
@@ -504,13 +534,32 @@ describe('memory_write', () => {
   it('reports storage limits as structured failures and rethrows unexpected storage failures', async () => {
     const test = await harness()
     const { agent } = await live(test)
-    expect((await write(test, agent, { value: 'x'.repeat(2000) })).error?.info?.code).toBe('MEMORY_VALUE_TOO_LARGE')
+    const oversized = await write(test, agent, { value: 'x'.repeat(2000) })
+    expect(oversized.error?.info?.code).toBe('MEMORY_VALUE_TOO_LARGE')
+    expect(oversized.error?.message).toBe('a memory value is limited to 1024 UTF-8 bytes; this one is 2000 bytes. '
+      + 'Shorten it, or split the statement into several memories with distinct keys.')
     vi.spyOn(test.ctx.memory, 'remember').mockRejectedValueOnce(new MemoryError('full', 'workspace-full'))
     expect((await write(test, agent)).error?.info?.code).toBe('MEMORY_WORKSPACE_FULL')
     vi.spyOn(test.ctx.memory, 'remember').mockRejectedValueOnce(new MemoryError('full', 'profile-full'))
     expect((await write(test, agent, { scope: 'profile' })).error?.info?.code).toBe('MEMORY_PROFILE_FULL')
     vi.spyOn(test.ctx.memory, 'remember').mockRejectedValueOnce(new Error('disk failed'))
     expect((await write(test, agent)).error?.message).toBe('disk failed')
+  })
+
+  it('states the deployment value ceiling in the write schema and reports the bytes of a rejected value', async () => {
+    // A deployment ceiling below the default must reach the model, not stay a copy of 1024.
+    const test = await harness({}, undefined, undefined, { maxValueBytes: 600 })
+    expect(test.ctx.tools.get('memory_write')?.description)
+      .toContain('one fact within 600 UTF-8 bytes (about 200 Chinese characters)')
+    expect(parameterDescription(test.ctx, 'memory_write', 'value')).toBe(
+      "The statement to remember, in the user's language; one fact within 600 UTF-8 bytes (about 200 Chinese characters), "
+        + 'or split it into several memories with distinct keys.',
+    )
+    const { agent } = await live(test)
+    const oversized = await write(test, agent, { value: '一'.repeat(400) })
+    expect(oversized.error?.info?.code).toBe('MEMORY_VALUE_TOO_LARGE')
+    expect(oversized.error?.message).toBe('a memory value is limited to 600 UTF-8 bytes; this one is 1200 bytes. '
+      + 'Shorten it, or split the statement into several memories with distinct keys.')
   })
 })
 
@@ -3489,6 +3538,41 @@ describe('failure pitfalls', () => {
     await call(promoteTest.ctx, promoteRun.agent, 'po', 'edit', { failed: false })
     promoteRun.session.append('turn/end', { turn: 1, reason: { kind: 'completed' } } as never)
     await vi.waitFor(() => { expect(promoteWarn).toHaveBeenCalledWith(expect.stringContaining('link failed')) }, { timeout: 5000 })
+  })
+
+  it('contains a promotion record skipped when its Session is disposed during the pass', async () => {
+    const test = await harness({ lessonCapture: true, pitfallMinSessions: 1 })
+    const run = await liveDetachable(test)
+    const warn = vi.spyOn(test.ctx.logger, 'warn')
+    const promoted = test.ctx.memory.markEpisodesPromoted.bind(test.ctx.memory)
+    vi.spyOn(test.ctx.memory, 'markEpisodesPromoted').mockImplementationOnce(async (view, ids, recordId) => {
+      const linked = await promoted(view, ids, recordId)
+      await run.detach()
+      return linked
+    })
+    await call(test.ctx, run.agent, 'late-fail', 'edit', { failed: true, code: 'FS_NOT_OBSERVED' })
+    await call(test.ctx, run.agent, 'late-read', 'read', { failed: false })
+    await call(test.ctx, run.agent, 'late-ok', 'edit', { failed: false })
+    run.session.append('turn/end', { turn: 1, reason: { kind: 'completed' } } as never)
+    await vi.waitFor(() => {
+      expect(warn).toHaveBeenCalledWith(expect.stringContaining('skipped promotion record for a disposed session'))
+    }, { timeout: 5000 })
+    // The memory store still received the pitfall; only its Session record was skipped.
+    expect(test.ctx.memory.list(test.view).filter(record => record.entity === 'pitfall')).toHaveLength(1)
+  })
+
+  it('logs unexpected failures from the background failure-lesson pass without rejecting', async () => {
+    const test = await harness({ lessonCapture: true })
+    const run = await live(test)
+    const warn = vi.spyOn(test.ctx.logger, 'warn')
+    await call(test.ctx, run.agent, 'bg-fail', 'edit', { failed: true, code: 'FS_NOT_OBSERVED' })
+    await call(test.ctx, run.agent, 'bg-read', 'read', { failed: false })
+    await call(test.ctx, run.agent, 'bg-ok', 'edit', { failed: false })
+    vi.spyOn(test.ctx.memory, 'accessOf').mockRejectedValueOnce(new Error('memory view unavailable'))
+    run.session.append('turn/end', { turn: 1, reason: { kind: 'completed' } } as never)
+    await vi.waitFor(() => {
+      expect(warn).toHaveBeenCalledWith('experimental-tool-memory: recording failure lessons failed: memory view unavailable')
+    }, { timeout: 5000 })
   })
 
   it('contains a pitfall write that the store refuses and skips a pinned budget', async () => {
